@@ -6,3 +6,12 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # SamudrACEv2-ace2p5-muon-norandco2|rs1|01M8DQ30N1P02WRM10X9QF9VM5|training|best_inference_ckpt|normal|--min-runtime 8h
 
 # SamudrACEv2-ace2p5-muon-norandco2|rs2|01M8DQ3FW5MYE37YHACCY5XGBZ|training|best_inference_ckpt|normal|--min-runtime 8h
+
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_1pct-ic0001-130yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_piC-ic0151-200yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-1xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-1xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-2xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-2xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-4xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-4xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
