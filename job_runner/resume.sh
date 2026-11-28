@@ -38,8 +38,8 @@ validate_stats_args
 # Initialize script environment
 init_script_environment
 
-# Determine FME module based on experiment directory
-if is_coupled_experiment_dir "$EXPERIMENT_DIR"; then
+# Determine FME module based on EXPERIMENT_DIR/CONFIG_SUBDIR
+if is_coupled_experiment_dir "$EXPERIMENT_DIR/$CONFIG_SUBDIR"; then
     FME_MODULE="fme.coupled.train"
 else
     FME_MODULE="fme.ace.train"

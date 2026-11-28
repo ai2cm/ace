@@ -383,9 +383,9 @@ build_fme_launch() {
     fi
 }
 
-# True when a path component of EXPERIMENT_DIR starts with `coupled`
+# True when a path component of PATH starts with `coupled`
 # (`.../coupled`, `.../coupled_ft/...`), not `.../uncoupled` or `.../atmos_from_coupled`.
-# Args: EXPERIMENT_DIR
+# Args: PATH (EXPERIMENT_DIR/CONFIG_SUBDIR in {evaluate,inference,resume}.sh)
 is_coupled_experiment_dir() {
     local COUPLED_COMPONENT='(^|/)coupled'
     [[ "$1" =~ $COUPLED_COMPONENT ]]
