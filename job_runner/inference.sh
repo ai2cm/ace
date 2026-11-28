@@ -37,8 +37,8 @@ parse_config_dir_arg "$@"
 # Initialize script environment
 init_script_environment
 
-# Determine which fme module to use based on EXPERIMENT_DIR
-if is_coupled_experiment_dir "$EXPERIMENT_DIR"; then
+# Determine which fme module to use based on EXPERIMENT_DIR/CONFIG_SUBDIR
+if is_coupled_experiment_dir "$EXPERIMENT_DIR/$CONFIG_SUBDIR"; then
     FME_MODULE_VALIDATE="fme.coupled.validate_config"
     FME_MODULE_INFERENCE="fme.coupled.inference"
 else

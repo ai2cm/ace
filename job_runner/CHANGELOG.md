@@ -82,6 +82,12 @@ https://github.com/ai2cm/full-model/compare/job_runner
 - [ISSUE] `{evaluate,inference}.sh` chose `fme.coupled.*` for any `<experiment_dir>`
   containing `coupled`, including `.../uncoupled`; now only when a path component
   starts with `coupled`.
+- [ISSUE] `{evaluate,inference,resume}.sh <experiment_dir> <config_subdirectory>`
+  chose `fme.ace.*` when only `<config_subdirectory>` starts with `coupled` (e.g.
+  `evaluate.sh configs/experiments/<name> coupled_<tag>`), so coupled configs
+  failed `fme.ace.validate_config`; all three now apply the path-component rule
+  to `<experiment_dir>/<config_subdirectory>`;
+  `tests/test_{evaluate,inference_resume}_coupled_config_subdir.sh`
 - [ISSUE] `resume.sh` chose `fme.coupled.train` for any `<experiment_dir>`
   containing `coupled`; now the same path-component rule as `{evaluate,inference}.sh`.
 - [ISSUE] `inference.sh --dry-run` printed an empty `FME Module`.
