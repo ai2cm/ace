@@ -183,19 +183,30 @@ def atmo_dataset(paths, times) -> xr.Dataset:
 
 
 def _fetch_atmo_part(fs, ta, local, note) -> xr.Dataset:
-    """Primary bfg file valid at ``ta``; the previous cycle's copy if it is missing or
-    incomplete (a few are truncated in the archive, e.g. 19 in 1980)."""
-    try:
-        _fetch(fs, atmo_key(ta), local)
-        return _atmo_part(local, ta)
-    except (FileNotFoundError, KeyError, ValueError, OSError) as e:
-        logging.warning(
-            "bfg for %s unusable (%s: %s); using fallback", ta, type(e).__name__, e
-        )
-        _fetch(fs, atmo_key(ta, fallback=True), local)
-        part = _atmo_part(local, ta)
-        note.append(f"{ta:%Y%m%dT%H}")
+    """Primary bfg file valid at ``ta``; if it is missing or incomplete (a few are
+    truncated in the archive, e.g. 19 in 1980), the previous cycle's copy, then the
+    ``_prerechunk`` copies of both (1980-02-14 12Z has both regular copies truncated)."""
+    keys = [atmo_key(ta), atmo_key(ta, fallback=True)]
+    keys += [k + "_prerechunk" for k in keys]
+    for i, key in enumerate(keys):
+        try:
+            _fetch(fs, key, local)
+            part = _atmo_part(local, ta)
+        except (FileNotFoundError, KeyError, ValueError, OSError) as e:
+            if i == len(keys) - 1:
+                raise
+            logging.warning(
+                "bfg %s for %s unusable (%s: %s); trying the next copy",
+                key.rsplit("/", 1)[-1],
+                ta,
+                type(e).__name__,
+                e,
+            )
+            continue
+        if i > 0:
+            note.append(f"{ta:%Y%m%dT%H}" + ("" if i == 1 else f"_copy{i}"))
         return part
+    raise AssertionError("unreachable")
 
 
 _STATE: dict = {}
