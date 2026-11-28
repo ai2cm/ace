@@ -53,8 +53,8 @@ done
 # Initialize script environment
 init_script_environment
 
-# Determine which fme module to use: fme.ace.* when lifting, else from EXPERIMENT_DIR
-if [[ "$LIFT_COUPLED_ATMOSPHERE" != "true" ]] && is_coupled_experiment_dir "$EXPERIMENT_DIR"; then
+# Determine which fme module to use: fme.ace.* when lifting, else from EXPERIMENT_DIR/CONFIG_SUBDIR
+if [[ "$LIFT_COUPLED_ATMOSPHERE" != "true" ]] && is_coupled_experiment_dir "$EXPERIMENT_DIR/$CONFIG_SUBDIR"; then
     FME_MODULE_VALIDATE="fme.coupled.validate_config"
     FME_MODULE_EVALUATOR="fme.coupled.evaluator"
 else
