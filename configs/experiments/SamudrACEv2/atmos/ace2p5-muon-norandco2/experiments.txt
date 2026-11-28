@@ -15,3 +15,12 @@ SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2
 SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-2xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
 SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-4xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
 SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|wait_randco2-4xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_1pct-ic0001-130yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_piC-ic0151-200yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_randco2-1xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_randco2-1xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_randco2-2xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_randco2-2xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_randco2-4xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_randco2-4xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
