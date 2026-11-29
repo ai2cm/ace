@@ -7,14 +7,14 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 
 # SamudrACEv2-ace2p5-muon-norandco2|rs2|01M8DQ3FW5MYE37YHACCY5XGBZ|training|best_inference_ckpt|normal|--min-runtime 8h
 
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_1pct-ic0001-130yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_piC-ic0151-200yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_randco2-1xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_randco2-1xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_randco2-2xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_randco2-2xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_randco2-4xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|run_randco2-4xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_1pct-ic0001-130yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_piC-ic0151-200yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_randco2-1xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_randco2-1xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_randco2-2xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_randco2-2xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_randco2-4xCO2-ic3-sstblend|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-ace2p5-muon-norandco2-ft|rs0|01M8J033J0NHD7MNZEMDARHFCC|running_randco2-4xCO2-ic3|best_inference_ckpt|urgent|--min-runtime 8h||||||||1|
 
 SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_1pct-ic0001-130yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
 SamudrACEv2-ace2p5-muon-norandco2-ft|rs1|01M8J03Q9YHWPMB1C08TJHDM4F|wait_piC-ic0151-200yr-nofiles|best_inference_ckpt|urgent|--min-runtime 8h||||titan||||1|
