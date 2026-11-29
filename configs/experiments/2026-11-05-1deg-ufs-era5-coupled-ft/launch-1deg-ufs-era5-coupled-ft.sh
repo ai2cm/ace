@@ -33,8 +33,7 @@ OCEAN_STATS_DS="${OCEAN_STATS_DS:-01M6F9VRGMY0NYX19R37PRTW92}"     # 1deg UFS 20
 ATMOS_STATS_DS="${ATMOS_STATS_DS:-01KPC6VHH4H3D800KV4VX83KK9}"     # andrep/2026-03-19-era5-1deg-8layer-stats-1990-2019 (both atmospheres' own stats)
 FRAC_DS="${FRAC_DS:?surface-fraction store dataset (era5-1deg-6h-ufs-coupled-fractions-1994-2023)}"
 FRAC_ZARR=2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
-REC="${REC:-}"   # REC=1980: the 1980-record twins (configs *-1980.yaml from make_configs_1980.py); needs UFS1980_DS (ocean store at /ufs1980) and FRAC1980_DS (/era5frac1980)
-[ -z "$REC" ] || : "${UFS1980_DS:?REC needs UFS1980_DS}" "${FRAC1980_DS:?REC needs FRAC1980_DS}"
+REC="${REC:-}"   # REC=1980: the 1980-record twins (configs *-1980.yaml from make_configs_1980.py; ocean + fraction stores on weka)
 N_GPUS="${N_GPUS:-8}"
 PRIORITY="${PRIORITY:-high}"
 MIN_RUNTIME="${MIN_RUNTIME:-6h}"   # guaranteed time before Beaker may preempt (gantry --min-runtime; 1deg template)
@@ -74,7 +73,6 @@ out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --dataset "${OCEAN_DS}:${OCEAN_CKPT}:/ocean_ckpt.tar" \
   --dataset "${ATMOS_DS}:${ATMOS_CKPT}:/atmos_ckpt.tar" \
   --dataset "${FRAC_DS}:/era5frac/${FRAC_ZARR}" \
-  ${REC:+--dataset "${UFS1980_DS}:/ufs1980" --dataset "${FRAC1980_DS}:/era5frac1980"} \
   ${CKPT_DS:+--dataset "${CKPT_DS}:${CKPT_FILE:-training_checkpoints/best_inference_ckpt.tar}:/ckpt.tar"} \
   ${EXISTING_RESULTS_DS:+--dataset "${EXISTING_RESULTS_DS}:/existing-results"} \
   --gpus "$N_GPUS" --shared-memory 840GiB --budget ai2/atec-climate \

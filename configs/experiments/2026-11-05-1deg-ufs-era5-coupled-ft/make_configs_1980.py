@@ -6,8 +6,8 @@ Reads the generated configs of the 1994-record chain and rewrites only the data:
   ../2026-11-02-1deg-ufs-ftcm4/resid-ohc-ppad-sstdiag-fmean-ufsft.yaml      -> ...-ufsft-1980.yaml        (UFS ocean fine-tune)
   coupled/ufs1deg-ohc-uhm1p7-ace2p5cm4-fto-mse.yaml                          -> ...-fto-mse-1980.yaml      (FTO, MSE ocean)
   coupled/ufs1deg-ohc-uhm1p7-ace2p5cm4-fto-mse-then-alt.yaml                 -> ...-then-alt-1980.yaml     (alternating)
-(+ -resume twins of the coupled ones). Ocean store = Beaker dataset mounted at /ufs1980 (1980-01-09..2023-10-10, the
-raw-ingest 1980-1993 years joined to the 2026-10-06 store); fractions = /era5frac1980 (1980-2025). Stats, epochs, optimizer,
+(+ -resume twins of the coupled ones). Ocean store on weka, /climate-default (1980-01-09..2023-10-10, the
+raw-ingest 1980-1993 years joined to the 2026-10-06 store); fractions also on weka (1980-2025). Stats, epochs, optimizer,
 validation (2022-2023) and inline rollouts are unchanged.
 
 Training windows: 1980-01-09 .. 2001 and 2012 .. 2021, with
@@ -56,9 +56,9 @@ def segments(n_steps):
 def repath(node):
     if isinstance(node, dict):
         if node.get("file_pattern") == OLD_UFS:
-            node["file_pattern"], node["data_path"] = NEW_UFS, "/ufs1980"
+            node["file_pattern"], node["data_path"] = NEW_UFS, "/climate-default"
         elif node.get("file_pattern") == OLD_FRAC:
-            node["file_pattern"], node["data_path"] = NEW_FRAC, "/era5frac1980"
+            node["file_pattern"], node["data_path"] = NEW_FRAC, "/climate-default"
         for v in node.values():
             repath(v)
     elif isinstance(node, list):

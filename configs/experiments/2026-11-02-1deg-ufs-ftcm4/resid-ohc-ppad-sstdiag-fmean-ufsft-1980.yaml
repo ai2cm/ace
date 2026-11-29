@@ -23,7 +23,7 @@ inference:
       - '2013-01-05T18:00:00'
       - '2013-07-04T18:00:00'
     dataset:
-      data_path: /ufs1980
+      data_path: /climate-default
       file_pattern: 2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr
       engine: zarr
     num_data_workers: 4
@@ -41,19 +41,19 @@ train_loader:
   num_data_workers: 8
   dataset:
     concat:
-    - data_path: /ufs1980
+    - data_path: /climate-default
       file_pattern: 2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr
       engine: zarr
       subset:
         start_time: '1980-01-09T18:00:00'
         stop_time: '1993-11-26T18:00:00'
-    - data_path: /ufs1980
+    - data_path: /climate-default
       file_pattern: 2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr
       engine: zarr
       subset:
         start_time: '1994-01-25T18:00:00'
         stop_time: '2001-12-09T18:00:00'
-    - data_path: /ufs1980
+    - data_path: /climate-default
       file_pattern: 2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr
       engine: zarr
       subset:
@@ -68,7 +68,7 @@ validation:
     batch_size: 16
     num_data_workers: 8
     dataset:
-      data_path: /ufs1980
+      data_path: /climate-default
       file_pattern: 2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr
       engine: zarr
       subset:
