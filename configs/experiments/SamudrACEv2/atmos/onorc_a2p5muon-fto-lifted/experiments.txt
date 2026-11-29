@@ -7,12 +7,12 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # launch: ./job_runner/evaluate.sh configs/experiments/SamudrACEv2/atmos/onorc_a2p5muon-fto-lifted . --config-dir configs/experiments/SamudrACEv2/eval/atmos-randco2 --lift-coupled-atmosphere
 # --config-dir configs/experiments/SamudrACEv2/eval/atmos-randco2
 
-SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|wait_randco2-1xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|wait_randco2-1xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|wait_randco2-2xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|wait_randco2-2xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|wait_randco2-4xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
-SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|wait_randco2-4xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|run_randco2-1xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|run_randco2-1xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|run_randco2-2xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|run_randco2-2xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|run_randco2-4xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorc_a2p5muon-fto|o1a2rs0|01M8DN5MXTXBVCQCARBE3VVAE6|run_randco2-4xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
 SamudrACEv2-onorc_a2p5muon-fto|o0a2rs0|01M8CTRXNE22VC86PS64QYPYRW|running_randco2-1xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
 SamudrACEv2-onorc_a2p5muon-fto|o0a2rs0|01M8CTRXNE22VC86PS64QYPYRW|running_randco2-1xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
 SamudrACEv2-onorc_a2p5muon-fto|o0a2rs0|01M8CTRXNE22VC86PS64QYPYRW|running_randco2-2xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
