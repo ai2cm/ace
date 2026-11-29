@@ -368,8 +368,8 @@ atmosphere_inference:
   loader:
     dataset:
       merge:
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-1xCO2-ic_0003-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-1xCO2-ic_0003-atmosphere.zarr
         engine: zarr
       - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
         file_pattern: random-CO2-1xCO2-ic_0003.zarr
@@ -389,8 +389,8 @@ atmosphere_inference:
   loader:
     dataset:
       merge:
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-2xCO2-ic_0003-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-2xCO2-ic_0003-atmosphere.zarr
         engine: zarr
       - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
         file_pattern: random-CO2-2xCO2-ic_0003.zarr
@@ -410,8 +410,8 @@ atmosphere_inference:
   loader:
     dataset:
       merge:
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-4xCO2-ic_0003-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-4xCO2-ic_0003-atmosphere.zarr
         engine: zarr
       - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
         file_pattern: random-CO2-4xCO2-ic_0003.zarr
@@ -434,33 +434,33 @@ train_loader_uncoupled_atmosphere:
   dataset:
     merge:
     - concat:
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-1xCO2-ic_0001-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-1xCO2-ic_0001-atmosphere.zarr
         engine: zarr
         subset:
           start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-1xCO2-ic_0002-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-1xCO2-ic_0002-atmosphere.zarr
         engine: zarr
         subset:
           start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-2xCO2-ic_0001-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-2xCO2-ic_0001-atmosphere.zarr
         engine: zarr
         subset:
           start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-2xCO2-ic_0002-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-2xCO2-ic_0002-atmosphere.zarr
         engine: zarr
         subset:
           start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-4xCO2-ic_0001-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-4xCO2-ic_0001-atmosphere.zarr
         engine: zarr
         subset:
           start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-4xCO2-ic_0002-sea_ice.zarr
+      - data_path: /climate-default/2026-11-13-CM4-like-AM4-random-CO2-coupled
+        file_pattern: random-CO2-4xCO2-ic_0002-atmosphere.zarr
         engine: zarr
         subset:
           start_time: '0153-01-01T06:00:00'
