@@ -1,6 +1,7 @@
 #!/bin/bash
-# CPU Beaker job: ingest one period of raw UFS replay cycles (pipeline/raw_ingest.py) into a NEW
-# 6-hourly store in the job's results dataset, resumable with `beaker experiment resume` (finished timesteps are skipped).
+# CPU Beaker job: ingest one period of raw UFS replay cycles (pipeline/raw_ingest.py) into a new
+# 6-hourly store in the job's results dataset. Resumable with `beaker experiment resume`:
+# finished timesteps are skipped. See README.md, "Extending the record beyond NOAA's zarrs".
 #   YEAR=1985 ./launch-raw-ingest.sh
 #   START=1980-01-01T00 END=1980-01-01T18 LABEL=smoke ./launch-raw-ingest.sh
 set -euo pipefail

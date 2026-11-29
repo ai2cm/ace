@@ -2,8 +2,7 @@
 """5-day store from the per-year 6-hourly stores of raw_ingest.py, with the same snapshot/window
 classification as the 1994-2023 5-day store (scripts/data_process/configs/ufs-replay-ocean-1deg-19level-5day.yaml)
 and windows in phase with it (they end 5k days before 1994-01-05T18).  Optionally appends the four
-CM4-recipe fields the UFS replay lacks (hfgeou from the CM4 1deg ocean store; sfdsi/UI/VI zero over ocean),
-as build_cm4vars_store.py did for the 1994-2023 twin.  Runs on local disk.
+CM4-recipe fields the UFS replay lacks (cm4_fields.py).  Runs on local disk.
 
     python raw_ingest_5day.py <dir with YYYY.zarr> <out.zarr> [--cm4vars] [--config <5day yaml>]
 """
@@ -20,11 +19,24 @@ import xarray as xr
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "data_process"))
+from cm4_fields import add_cm4_fields, load_cm4_hfgeou  # noqa: E402
 from time_coarsen import TimeCoarsenConfig, coarsen  # noqa: E402
 
+# Last timestep of the first window of the 1994-2023 5-day store: every window
+# of every extension must end a whole number of windows away from it.
 REFERENCE_WINDOW_END = pd.Timestamp("1994-01-05T18")
-CM4_OCEAN = "gs://vcm-ml-intermediate/2026-07-15-om4-picontrol-1deg-ocean-5daily.zarr"
+STEP = pd.Timedelta(hours=6)
+
+
+def first_window_start(first_time: pd.Timestamp, factor: int) -> pd.Timestamp:
+    """First timestep of the first full ``factor``-step window at or after
+    ``first_time`` that is in phase with the reference store."""
+    window = factor * STEP
+    origin = REFERENCE_WINDOW_END + STEP  # a window start of the reference store
+    k = int(np.ceil((first_time - origin) / window))
+    return origin + k * window
 
 
 def main():
@@ -59,11 +71,8 @@ def main():
     assert (
         np.diff(t.values) == np.timedelta64(6, "h")
     ).all(), "6-hourly series has gaps"
-    step = pd.Timedelta(hours=6)
-    # first timestep of the first full window in phase with the reference store
-    window = cfg.factor * step
-    k = int(np.ceil((t[0] - (REFERENCE_WINDOW_END + step)) / window))
-    start = REFERENCE_WINDOW_END + step + k * window
+    window = cfg.factor * STEP
+    start = first_window_start(t[0], cfg.factor)
     ds = ds.sel(time=slice(start, None))
     n = (ds.sizes["time"] // cfg.factor) * cfg.factor
     ds = ds.isel(time=slice(0, n))
@@ -81,37 +90,7 @@ def main():
         flush=True,
     )
     if a.cm4vars:
-        import gcsfs
-
-        cm4 = xr.open_zarr(
-            gcsfs.GCSFileSystem().get_mapper(CM4_OCEAN), consolidated=False
-        )
-        assert np.allclose(cm4.lat.values, out.lat.values) and np.allclose(
-            cm4.lon.values, out.lon.values
-        )
-        out["hfgeou"] = (
-            cm4["hfgeou"]
-            .load()
-            .where(np.isfinite(out["deptho"].values))
-            .reset_coords(drop=True)
-            .assign_coords(lat=out.lat, lon=out.lon)
-            .assign_attrs(
-                long_name="Geothermal heat flux (CM4 map, same grid)",
-                units="W m-2",
-                source=CM4_OCEAN,
-            )
-        )
-        for v, ln in (
-            ("sfdsi", "sea ice salt flux"),
-            ("UI", "sea ice x velocity"),
-            ("VI", "sea ice y velocity"),
-        ):
-            out[v] = (
-                xr.zeros_like(out["sea_ice_volume"])
-                .where(out["sea_ice_volume"].notnull())
-                .astype("float32")
-                .assign_attrs(long_name=f"{ln} (not in UFS replay; zero)", units="")
-            )
+        out = add_cm4_fields(out, load_cm4_hfgeou())
     nlat, nlon = out.sizes["lat"], out.sizes["lon"]
     out = out.chunk({"time": 1, "lat": nlat, "lon": nlon})
     enc = {

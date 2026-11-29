@@ -110,6 +110,82 @@ state's own valid time), not the 09Z center-of-day label a pure mean — or
 this pipeline's daily output before it was simplified to always emit raw
 6-hourly data — would produce.
 
+## Extending the record beyond NOAA's zarrs (1980-1993)
+
+NOAA's analysis-ready zarrs start on 1994-01-01, but the raw per-cycle replay
+files on `s3://noaa-ufs-gefsv13replay-pds` go back to 1980. `pipeline/raw_ingest.py`
+turns those files into the same 6-hourly output as the main pipeline:
+
+1. Each raw MOM6 file is put on the 0.25-degree Gaussian grid the way NOAA's
+   `ufs2arco` did for `mom6.zarr` (`pipeline/tripolar.py`: conservative
+   regridding from the true cell corners, velocities and stresses moved to
+   tracer points and rotated to east/north). This matches the zarr to float
+   precision on 1994 files.
+2. The result goes through the main pipeline's own per-chunk functions, with
+   the masks and fill indices of the 1994-2023 production run, so the output
+   shares that store's grid, mask and variables.
+
+The build has five steps. The first runs on Beaker (one CPU job per year,
+about 20 GB each); the rest run on local disk through one script.
+
+```bash
+# 1. one job per year; each writes <YEAR>.zarr to its results dataset
+for y in $(seq 1980 1993); do YEAR=$y ./launch-raw-ingest.sh; done
+#    list "YEAR RESULTS_DATASET" in datasets/raw-ingest-1deg-1980-1993.txt
+
+# 2-4. fetch the years, coarsen to 5-day, join with 1994-2023, build fractions
+conda env create -f environment-raw-ingest.yaml && conda activate ufs-replay-raw-ingest
+WORK=/path/with/350GB ./build-extended-record.sh
+
+# 5. copy to GCS and weka (commands printed in the script header)
+```
+
+| Step | Code | Output |
+|------|------|--------|
+| Raw ingest | `pipeline/raw_ingest.py` | per-year 6-hourly zarr v3 stores |
+| 5-day coarsening | `pipeline/raw_ingest_5day.py` | 5-day store 1980-01-09 .. 1993-12-31, windows in phase with the 1994-2023 store |
+| Join | `pipeline/join_segments.py --cm4vars` | one 5-day store 1980-01-09 .. 2023-10-10 with the CM4 placeholder fields (`pipeline/cm4_fields.py`) |
+| Fractions | `pipeline/build_coupled_fractions.py` | 6-hourly `land_fraction` / `sea_ice_fraction` / `ocean_fraction` 1980-2025 for coupling to ERA5 |
+
+Stores built on 2026-11-29 with this code:
+
+- `gs://vcm-ml-intermediate/ufs-replay-ocean-1deg-19level-5day/2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr`
+- `gs://vcm-ml-intermediate/2026-11-29-era5-1deg-6h-ufs-coupled-fractions-1980-2025.zarr`
+
+Both are mirrored under `/climate-default/` with the same basename.
+
+### Defects in the raw archive
+
+- Some ocean files (days 9+ of 1985-01..11) are netCDF3 rather than
+  netCDF4; the reader picks the engine from the file's magic bytes.
+- A few FV3 surface (`bfg`) files are truncated. Each valid time exists in two
+  cycle directories, and each of those has a `_prerechunk` twin, so the ingest
+  tries the four copies in that order. A timestep that did not use the primary
+  copy leaves a marker in `<YEAR>.zarr/.fallback/`. In 1980-1993 this happened
+  for 20 timesteps of 1980 (one of them from a `_prerechunk` copy) and 2 of
+  1992.
+- A job that finds no usable copy lists the timestep in `.failed.json` and
+  exits non-zero; `beaker experiment resume` retries only the missing
+  timesteps.
+
+### The 1993/1994 join is not continuous
+
+The replay was run in segments and a new one starts on 1994-01-01. Across the
+join the global-mean sea level steps by about 3 cm and temperature differs by
+0.04-0.08 K rms beyond the ordinary 5-day change. `join_segments.py` prints
+the size of the step. Do not train on windows that cross it: give the
+training loader separate time subsets on each side, leaving out about a month
+(the 1980-record configs exclude the stamps 1993-12-21 .. 1994-01-20). Note
+that a loader subset bounds window start times, so the earlier subset must
+stop one window length before the excluded period.
+
+### Tests
+
+```bash
+cd pipeline && python -m pytest --rootdir . -c /dev/null \
+    test_raw_ingest.py test_extension.py test_vertical_levels.py
+```
+
 ## Quick Start
 
 ```bash

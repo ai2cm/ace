@@ -140,3 +140,14 @@ coarsen_daily:
 	cd ../data_process && \
 		conda run --no-capture-output -n $(LOCAL_ENVIRONMENT) \
 		python time_coarsen.py configs/ufs-replay-ocean-1deg-19level-daily.yaml 0
+
+# Record extension from the raw per-cycle files (1980-1993); see README.md,
+# "Extending the record beyond NOAA's zarrs".
+.PHONY: raw_ingest_year extended_record test_pipeline
+raw_ingest_year:
+	YEAR=$(YEAR) ./launch-raw-ingest.sh
+extended_record:
+	WORK=$(WORK) ./build-extended-record.sh
+test_pipeline:
+	cd pipeline && python -m pytest --rootdir . -c /dev/null \
+		test_raw_ingest.py test_extension.py test_vertical_levels.py
