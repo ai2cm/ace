@@ -1,8 +1,7 @@
-# FTalt, coupled stage 2: alternating ocean / atmosphere updates with random-CO2 uncoupled atmosphere
-# batches, from an FTO checkpoint (train-config-template.yaml). Recipe of wandb
-# ai2cm/ace-samudra-coupled-cm4/p7czybxj, with each component's FTO optimizer at the FTO LRs / 7 after a
-# linear warmup. Data, model and inference as FTO.
-# job_runner/coupled_finetune.sh configs/experiments/SamudrACEv2/coupled fto-ftalt-omuonnull-aadamw \
+# FTO, coupled stage 1: ocean trains, atmosphere frozen. Recipe of wandb
+# ai2cm/ace-samudra-coupled-cm4/no228urh, with each component's uncoupled pretraining optimizer and
+# LR, after a linear warmup. Init, data, model and inference as ../jointpairs.
+# job_runner/coupled_train.sh configs/experiments/SamudrACEv2/coupled fto-oadamw \
 #   --coupled_stats andrep/2026-11-13-om4-1pctco2-1deg-coupled-stats
 experiment_dir: /results
 save_checkpoint: true
@@ -12,7 +11,7 @@ validate_using_ema: true
 evaluate_before_training: true
 ema:
   decay: 0.999
-max_epochs: 3  # p7czybxj
+max_epochs: 4  # no228urh ran 8
 inference:
 - name: inference_piC
   weight: 1.0
@@ -228,47 +227,30 @@ validation:
           subset:
             start_time: '0236-01-06T00:00:00'
             stop_time: '0241-01-01T00:00:00'
-optimization:
-  atmosphere:  # FTO LR / 7 (1.0e-04 / 7)
-    optimizer_type: AdamW
+optimization:  # ocean only (atmosphere frozen): uncoupled pretraining optimizer and LR, ocean/hybridSSTdiag-fiz-adamw-norc/train-config.yaml
+  optimizer_type: AdamW
+  kwargs:
+    fused: true
+    weight_decay: 0.01
+  enable_automatic_mixed_precision: false
+  use_gradient_accumulation: true
+  max_grad_norm: 1.0
+  lr: 7.0e-05  # 0.7 x ocean pretraining lr 1.0e-04
+  scheduler:  # linear warmup to a constant LR, as no228urh and p7czybxj
+    type: LinearLR
+    step_each_iteration: true
     kwargs:
-      fused: true
-      weight_decay: 0.01
-    enable_automatic_mixed_precision: false
-    use_gradient_accumulation: true
-    max_grad_norm: 1.0
-    lr: 1.4285714285714285e-05
-    scheduler:  # linear warmup to a constant LR, as no228urh and p7czybxj
-      type: LinearLR
-      step_each_iteration: true
-      kwargs:
-        start_factor: 0.01
-        end_factor: 1
-        total_iters: 1460
-  ocean:  # FTO LR / 7 (1.5e-03 / 7, 3.0e-04 / 7)
-    optimizer_type: Muon
-    kwargs:
-      adjust_lr_fn: null
-      adamw_lr: 4.2857142857142856e-05
-      weight_decay: 0.01
-      adamw_weight_decay: 0.01
-    enable_automatic_mixed_precision: false
-    use_gradient_accumulation: true
-    max_grad_norm: 1.0
-    lr: 2.1428571428571427e-04
-    scheduler:  # linear warmup to a constant LR, as no228urh and p7czybxj
-      type: LinearLR
-      step_each_iteration: true
-      kwargs:
-        start_factor: 0.01
-        end_factor: 1
-        total_iters: 1460
+      start_factor: 0.01
+      end_factor: 1
+      total_iters: 1460
 stepper_training:
   n_coupled_steps: 4
   n_ensemble: 2
-  parameter_init:
-    checkpoint_path: /ckpt.tar  # FTO checkpoint, mounted by job_runner/coupled_finetune.sh
+  # Every batch updates the ocean only: no objective_per_batch, no joint pairs, no
+  # uncoupled atmosphere batches (no228urh).
   ocean:
+    parameter_init:
+      weights_path: /ocean_ckpt.tar
     n_steps: 4
     optimize_last_step_only: false
     loss_weight: 1.0
@@ -277,26 +259,15 @@ stepper_training:
       kwargs:
         crps_weight: 0.9
         energy_score_weight: 0.1
-  atmosphere:
-    n_steps:
-      outcomes:
-      - steps: 1
-        probability: 0.6
-      - steps: 2
-        probability: 0.2
-      - steps: 4
-        probability: 0.1
-      - steps: 12
-        probability: 0.05
-      - steps: 20
-        probability: 0.0125
-      - steps: 40
-        probability: 0.0125
-      - steps: 60
-        probability: 0.0125
-      - steps: 80
-        probability: 0.0125
-    loss_weight: 1.0
+  atmosphere:  # frozen, as no228urh
+    parameter_init:
+      weights_path: /atmos_ckpt.tar
+      parameters:
+      - frozen:
+          include:
+          - '*'
+    n_steps: 0
+    loss_weight: 0.0
     loss:
       type: EnsembleLoss
       kwargs:
@@ -304,39 +275,14 @@ stepper_training:
         energy_score_weight: 0.1
       weights:
         h500: 5
-    optimize_last_step_only: true
-  # p7czybxj: each coupled batch updates ocean or atmosphere, 50/50; random-CO2 batches are
-  # 0.3333 of each epoch. Here: ocean : atmosphere : uncoupled_atmosphere = 1 : 1 : 1, so
-  # uncoupled_atmosphere batches are 1/3 of each epoch and equal in number to ocean batches.
-  # No joint pairs (p7czybxj has none).
-  objective_per_batch:
-    ocean: 1.0
-    atmosphere: 1.0
-    uncoupled_atmosphere: 1.0
-  uncoupled_atmosphere:
-    loss:
-      type: EnsembleLoss
-      kwargs:
-        crps_weight: 0.9
-        energy_score_weight: 0.1
-      weights:
-        h500: 5
-    n_steps:
-      outcomes:
-      - steps: 1
-        probability: 0.6
-      - steps: 2
-        probability: 0.2
-      - steps: 4
-        probability: 0.1
-      - steps: 12
-        probability: 0.05
-      - steps: 20
-        probability: 0.05
-    optimize_last_step_only: true
-# Overrides only: job_runner/create_coupled_finetune_config.sh fills the rest of the stepper
-# from the coupled checkpoint's config.yaml (template values win).
+# Overrides only: job_runner/create_coupled_train_config.sh fills the rest of each component
+# stepper from its uncoupled checkpoint's config.yaml (template values win).
 stepper:
+  ocean_fraction_prediction:
+    land_fraction_name: land_fraction
+    sea_ice_fraction_name: ocean_sea_ice_fraction
+    sea_ice_fraction_name_in_atmosphere: sea_ice_fraction
+  sst_name: SST_degK
   ocean:
     timedelta: 5D
     stepper:
@@ -347,15 +293,9 @@ stepper:
               checkpoint_strategy: all
           corrector:
             config:
-              corrector_disabled_epochs: 0  # p7czybxj
+              corrector_disabled_epochs: 0  # no228urh ran 1
   atmosphere:
     timedelta: 6h
-    stepper:
-      step:
-        config:
-          builder:
-            config:
-              checkpointing: 3
 seed: 0
 checkpoint_every_n_batches: 250
 # Inline random-CO2 inference, kept from ../jointpairs (no228urh and p7czybxj have none).
@@ -423,72 +363,3 @@ atmosphere_inference:
   aggregator:
     zonal_mean:
       enabled: false
-train_loader_uncoupled_atmosphere:
-  batch_size: 8
-  num_data_workers: 4
-  prefetch_factor: 4
-  time_buffer: 10
-  dataset:
-    merge:
-    - concat:
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-1xCO2-ic_0001-sea_ice.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-1xCO2-ic_0002-sea_ice.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-2xCO2-ic_0001-sea_ice.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-2xCO2-ic_0002-sea_ice.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-4xCO2-ic_0001-sea_ice.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2-coupled
-        file_pattern: random-CO2-4xCO2-ic_0002-sea_ice.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-    - concat:
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
-        file_pattern: random-CO2-1xCO2-ic_0001.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
-        file_pattern: random-CO2-1xCO2-ic_0002.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
-        file_pattern: random-CO2-2xCO2-ic_0001.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
-        file_pattern: random-CO2-2xCO2-ic_0002.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
-        file_pattern: random-CO2-4xCO2-ic_0001.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'
-      - data_path: /climate-default/2026-10-11-CM4-like-AM4-random-CO2
-        file_pattern: random-CO2-4xCO2-ic_0002.zarr
-        engine: zarr
-        subset:
-          start_time: '0153-01-01T06:00:00'

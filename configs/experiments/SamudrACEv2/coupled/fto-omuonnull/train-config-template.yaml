@@ -1,7 +1,7 @@
 # FTO, coupled stage 1: ocean trains, atmosphere frozen. Recipe of wandb
 # ai2cm/ace-samudra-coupled-cm4/no228urh, with each component's uncoupled pretraining optimizer and
 # LR, after a linear warmup. Init, data, model and inference as ../jointpairs.
-# job_runner/coupled_train.sh configs/experiments/SamudrACEv2/coupled fto-ftalt-omuonnull-aadamw \
+# job_runner/coupled_train.sh configs/experiments/SamudrACEv2/coupled fto-omuonnull \
 #   --coupled_stats andrep/2026-11-13-om4-1pctco2-1deg-coupled-stats
 experiment_dir: /results
 save_checkpoint: true
@@ -11,7 +11,7 @@ validate_using_ema: true
 evaluate_before_training: true
 ema:
   decay: 0.999
-max_epochs: 8  # no228urh
+max_epochs: 4  # no228urh ran 8
 inference:
 - name: inference_piC
   weight: 1.0
@@ -227,41 +227,24 @@ validation:
           subset:
             start_time: '0236-01-06T00:00:00'
             stop_time: '0241-01-01T00:00:00'
-optimization:
-  atmosphere:  # uncoupled pretraining optimizer and LR, atmos/ace2p5-adamw/finetune-config-template.yaml; no effect while the atmosphere is frozen
-    optimizer_type: AdamW
+optimization:  # ocean only (atmosphere frozen): uncoupled pretraining optimizer and LR, ocean/hybridSSTdiag-fiz-norc-null-lr15e-4/train-config.yaml
+  optimizer_type: Muon
+  kwargs:
+    adjust_lr_fn: null
+    adamw_lr: 2.1e-04  # 0.7 x 3.0e-04
+    weight_decay: 0.01
+    adamw_weight_decay: 0.01
+  enable_automatic_mixed_precision: false
+  use_gradient_accumulation: true
+  max_grad_norm: 1.0
+  lr: 1.05e-03  # 0.7 x ocean pretraining lr 1.5e-03 (as fto-oadamw 7e-5/1e-4)
+  scheduler:  # linear warmup to a constant LR, as no228urh and p7czybxj
+    type: LinearLR
+    step_each_iteration: true
     kwargs:
-      fused: true
-      weight_decay: 0.01
-    enable_automatic_mixed_precision: false
-    use_gradient_accumulation: true
-    max_grad_norm: 1.0
-    lr: 1.0e-04
-    scheduler:  # linear warmup to a constant LR, as no228urh and p7czybxj
-      type: LinearLR
-      step_each_iteration: true
-      kwargs:
-        start_factor: 0.01
-        end_factor: 1
-        total_iters: 1460
-  ocean:  # uncoupled pretraining optimizer and LR, ocean/hybridSSTdiag-fiz-norc-null-lr15e-4/train-config.yaml
-    optimizer_type: Muon
-    kwargs:
-      adjust_lr_fn: null
-      adamw_lr: 3.0e-04
-      weight_decay: 0.01
-      adamw_weight_decay: 0.01
-    enable_automatic_mixed_precision: false
-    use_gradient_accumulation: true
-    max_grad_norm: 1.0
-    lr: 1.5e-03
-    scheduler:  # linear warmup to a constant LR, as no228urh and p7czybxj
-      type: LinearLR
-      step_each_iteration: true
-      kwargs:
-        start_factor: 0.01
-        end_factor: 1
-        total_iters: 1460
+      start_factor: 0.01
+      end_factor: 1
+      total_iters: 1460
 stepper_training:
   n_coupled_steps: 4
   n_ensemble: 2
@@ -312,15 +295,9 @@ stepper:
               checkpoint_strategy: all
           corrector:
             config:
-              corrector_disabled_epochs: 1  # no228urh
+              corrector_disabled_epochs: 0  # no228urh ran 1
   atmosphere:
     timedelta: 6h
-    stepper:
-      step:
-        config:
-          builder:
-            config:
-              checkpointing: 3
 seed: 0
 checkpoint_every_n_batches: 250
 # Inline random-CO2 inference, kept from ../jointpairs (no228urh and p7czybxj have none).
