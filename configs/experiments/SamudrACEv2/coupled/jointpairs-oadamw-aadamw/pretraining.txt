@@ -8,7 +8,7 @@ group|tag|ocean_project|ocean_wandb_id|ocean_ckpt_type|atmos_project|atmos_wandb
 SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a0rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|r9048fda|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o1a0rs0|ace-samudra-cm4|1dkjiz19|best_inference_ckpt|ace2-cm4-atmos-noLSM|r9048fda|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o2a0rs0|ace-samudra-cm4|qmbz61fr|best_inference_ckpt|ace2-cm4-atmos-noLSM|r9048fda|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
-SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a1rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a1rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|training|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o1a1rs0|ace-samudra-cm4|1dkjiz19|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o2a1rs0|ace-samudra-cm4|qmbz61fr|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a2rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|sf8cnq61|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||

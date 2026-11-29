@@ -1,0 +1,10 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus
+
+# Random-CO2 evals (prescribed SST + sea ice) of the lifted atmosphere of SamudrACEv2-oadamwnorc_a2p5adamw-fto (configs/experiments/SamudrACEv2/coupled/fto-oadamw), o0a1rs0 01M8JY62TRN0Q6CDHMDTKRW1C7:
+# ema_ckpt_0001 only; the atmosphere is frozen during FTO (train-config-template.yaml), so every EMA checkpoint holds the same atmosphere.
+SamudrACEv2-oadamwnorc_a2p5adamw-fto|o0a1rs0|01M8JY62TRN0Q6CDHMDTKRW1C7|wait_randco2-1xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-oadamwnorc_a2p5adamw-fto|o0a1rs0|01M8JY62TRN0Q6CDHMDTKRW1C7|wait_randco2-1xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-oadamwnorc_a2p5adamw-fto|o0a1rs0|01M8JY62TRN0Q6CDHMDTKRW1C7|wait_randco2-2xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-oadamwnorc_a2p5adamw-fto|o0a1rs0|01M8JY62TRN0Q6CDHMDTKRW1C7|wait_randco2-2xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-oadamwnorc_a2p5adamw-fto|o0a1rs0|01M8JY62TRN0Q6CDHMDTKRW1C7|wait_randco2-4xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-oadamwnorc_a2p5adamw-fto|o0a1rs0|01M8JY62TRN0Q6CDHMDTKRW1C7|wait_randco2-4xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
