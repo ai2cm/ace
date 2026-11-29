@@ -9,6 +9,8 @@ CKPT_FILE="${CKPT_FILE:-training_checkpoints/best_inference_ckpt.tar}"
 NAME="${NAME:?job label, e.g. ace2s6h-fto-then-ftalt}"
 FRAC_DS="${FRAC_DS:?surface-fraction store dataset}"
 FRAC_ZARR=2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
+OCEAN_DS="${OCEAN_DS:-}"     # optional: dataset holding a non-weka ocean store, mounted at /ufs1980 (1980-start runs)
+FRAC1980_DS="${FRAC1980_DS:-}"   # optional: dataset holding the 1980-2025 fraction store, mounted at /era5frac1980
 CFG="${CFG:-coupled-evaluator-config-ufs1deg-era5-fullrecord-1994-singleckpt.yaml}"
 HINDCAST_YEARS="${HINDCAST_YEARS:-}"
 CFG_SUFFIX="${CFG_SUFFIX:-}"   # e.g. -nocorr: hindcast configs coupled-evaluator-config-...-hindcast-<Y>-singleckpt${CFG_SUFFIX}.yaml
@@ -34,6 +36,7 @@ launch() {  # job name, config file
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
     --dataset "${CKPT_DS}:${CKPT_FILE}:/ckpt.tar" \
     --dataset "${FRAC_DS}:/era5frac/${FRAC_ZARR}" \
+    $([ -n "$OCEAN_DS" ] && printf -- "--dataset %s:/ufs1980 " "$OCEAN_DS") $([ -n "$FRAC1980_DS" ] && printf -- "--dataset %s:/era5frac1980 " "$FRAC1980_DS") \
     --gpus 1 --shared-memory 200GiB --budget ai2/atec-climate \
     --allow-dirty --system-python --install "pip install --no-deps ." \
     -- python -I -m fme.coupled.evaluator "${SCRIPT_PATH}/eval/${C}" 2>&1) || true
