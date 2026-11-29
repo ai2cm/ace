@@ -1,0 +1,16 @@
+group|tag|ocean_project|ocean_wandb_id|ocean_ckpt_type|atmos_project|atmos_wandb_id|atmos_ckpt_type|skip_or_train|priority|cluster|n_gpus|shared_mem|retries|workspace|override|min_runtime|results_dataset_ocean|results_dataset_atmos
+
+# naming conventions (loose; see cm4_1pct_46to125_piC_156to235/coupled/pretraining.txt):
+# - group: SamudrACEv2-<ocean>_<atmos>-<stage>, stage: jointpairs
+# - ocean codes: oadamwnorc = ocean/hybridSSTdiag-fiz-adamw-norc
+# - atmos codes: a2p5adamw = atmos/ace2p5-adamw fine-tune (SamudrACEv2-ace2p5-adamw-ft)
+# - tags: o0a0rs0 = ocean rs0 + atmos rs0 + coupled rs0 (seed info only)
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a0rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|r9048fda|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o1a0rs0|ace-samudra-cm4|1dkjiz19|best_inference_ckpt|ace2-cm4-atmos-noLSM|r9048fda|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o2a0rs0|ace-samudra-cm4|qmbz61fr|best_inference_ckpt|ace2-cm4-atmos-noLSM|r9048fda|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a1rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o1a1rs0|ace-samudra-cm4|1dkjiz19|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o2a1rs0|ace-samudra-cm4|qmbz61fr|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o0a2rs0|ace-samudra-cm4|g4svrpll|best_inference_ckpt|ace2-cm4-atmos-noLSM|sf8cnq61|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o1a2rs0|ace-samudra-cm4|1dkjiz19|best_inference_ckpt|ace2-cm4-atmos-noLSM|sf8cnq61|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACEv2-oadamwnorc_a2p5adamw-jointpairs|o2a2rs0|ace-samudra-cm4|qmbz61fr|best_inference_ckpt|ace2-cm4-atmos-noLSM|sf8cnq61|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
