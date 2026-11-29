@@ -3,3 +3,5 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 SamudrACEv2-ace2p5-adamw-norandco2|rs0|01M8JJQFE74GK63SCCWG8QR7QN|training|best_inference_ckpt|normal|--min-runtime 8h
 
 SamudrACEv2-ace2p5-adamw-norandco2|rs1|01M8JJQZ632R1EV015R4Z000P2|training|best_inference_ckpt|normal|--min-runtime 8h
+
+SamudrACEv2-ace2p5-adamw-norandco2|rs2|01M8JJREYD0X6Q3WPC64BZBPWG|training|best_inference_ckpt|normal|--min-runtime 8h
