@@ -15,6 +15,8 @@ dependencies:
   - pip:
     - apache_beam[gcp]==2.71.0
     - cftime
+    - dacite
+    - pyyaml
     - dask
     - gcsfs
     - numpy
