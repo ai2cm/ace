@@ -70,6 +70,7 @@ loader:
   num_data_workers: 4
 aggregator:
   log_histograms: false
+  log_step_means: []
 data_writer:
   save_prediction_files: true
   save_monthly_files: false
