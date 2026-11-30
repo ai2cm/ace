@@ -1,0 +1,9 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus
+# Uncoupled ACE atmosphere tb6xf0ju (ai2cm/ace2-cm4-atmos-noLSM; X6 1a5waenz's /atmos_ckpt.tar init), best_inference_ckpt.
+# Counterpart of X6's lifted-atmosphere row (coupled_randco2ft_x6 Run 2, tag seaice; wandb silsdwqx): same evaluator config file,
+# no --lift-coupled-atmosphere (uncoupled checkpoint, mounted as /ckpt.tar directly). This dir name has no "coupled" component, so evaluate.sh runs fme.ace.evaluator.
+# results_dataset 01M5JJTWWGYYSACGH3VY6GN6RF: tb6xf0ju's exit-0 job, the dataset X6 mounted; its best_inference_ckpt.tar has the same SHA256 as the
+# failed job's 01M55CYWQKSFSB8GBCVM6WK59P (analysis/2026-11-15-2110-coupled-ft-enso-randco2-training/data/U11_atmos_init_epochs.yaml).
+# Run: ./job_runner/evaluate.sh configs/experiments/cm4_1pct_46to125_piC_156to235/atmos_tb6xf0ju_paper . --config-dir configs/experiments/cm4_eval/atmos/paper
+# MJO lag regression, out-of-sample piControl 0330-0350, daily tropics, -coupled-sea_ice.zarr forcing (paper/evaluator-config-piC-ic0330-21yr-mjo.yaml)
+rco2v2_ic12_1pct_46to125_piC_156to235-ace2s_origLR-ft|rs1-seaice|01M55CYWQ60CYEZYRXCQBQE2J2|run_piC-ic0330-21yr-mjo|best_inference_ckpt|high|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-11-24-coupled-ft-enso-randco2-paper-eval/atmos-uncoupled/tb6xf0ju/piC-ic0330-21yr-mjo-seaice|01M5JJTWWGYYSACGH3VY6GN6RF||
