@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import xarray as xr
 
+from fme.core.distributed import Distributed
 from fme.core.metrics import quantile
 from fme.core.typing_ import TensorMapping
 
@@ -238,6 +239,86 @@ class DynamicHistogram:
         return self.bin_edges
 
 
+def merge_histograms(histograms: Sequence[_Histogram], n_bins: int) -> _Histogram:
+    """
+    Merge histograms of constant-width bins, as kept by DynamicHistogram, into
+    one histogram of n_bins constant-width bins.
+
+    If all histograms have the same bin edges the counts are summed, which is
+    exact. Otherwise the merged bins span all of the histograms, with the
+    width of the widest input bin doubled until n_bins bins cover that span.
+    A merged bin is then at least as wide as any input bin, so each input bin
+    overlaps at most two merged bins, and its count is split between them in
+    proportion to the overlap (as if its values were spread uniformly over the
+    bin). Total counts are preserved exactly.
+
+    Args:
+        histograms: histograms to merge. Ones whose bin edges are NaN (no
+            finite values were added) are ignored.
+        n_bins: number of bins of the merged histogram.
+
+    Returns:
+        The merged histogram. Its bin edges are NaN if no histogram had finite
+        bin edges.
+    """
+    finite = [h for h in histograms if np.all(np.isfinite(h.bin_edges))]
+    if len(finite) == 0:
+        return _Histogram(np.zeros(n_bins, dtype=np.int64), np.full(n_bins + 1, np.nan))
+    first = finite[0]
+    if all(
+        len(h.bin_edges) == len(first.bin_edges)
+        and np.array_equal(h.bin_edges, first.bin_edges)
+        for h in finite
+    ):
+        return _Histogram(
+            np.sum([h.counts for h in finite], axis=0).astype(np.int64),
+            first.bin_edges.copy(),
+        )
+    start = min(float(h.bin_edges[0]) for h in finite)
+    stop = max(float(h.bin_edges[-1]) for h in finite)
+    width = max(float(np.max(np.diff(h.bin_edges))) for h in finite)
+    while start + n_bins * width < stop:
+        width *= 2
+    edges = start + width * np.arange(n_bins + 1)
+    counts = np.zeros(n_bins, dtype=np.int64)
+    for h in finite:
+        source_counts = np.asarray(h.counts, dtype=np.int64)
+        lower, upper = h.bin_edges[:-1], h.bin_edges[1:]
+        # merged bin holding each input bin's lower edge; the small offset
+        # keeps a lower edge that equals a merged edge in the bin above it
+        i_lower = np.clip(
+            np.floor((lower - start) / width + 1e-9).astype(np.int64), 0, n_bins - 1
+        )
+        boundary = edges[i_lower + 1]
+        fraction_below = np.clip((boundary - lower) / (upper - lower), 0.0, 1.0)
+        # an input bin ending at (or within rounding of) the merged boundary
+        # lies wholly in the lower merged bin
+        fraction_below[upper <= boundary + 1e-9 * width] = 1.0
+        below = np.rint(source_counts * fraction_below).astype(np.int64)
+        np.add.at(counts, i_lower, below)
+        np.add.at(counts, np.minimum(i_lower + 1, n_bins - 1), source_counts - below)
+    return _Histogram(counts, edges)
+
+
+def _merge_rank_histograms(
+    per_rank: Sequence[Mapping[str, _Histogram] | None], n_bins: int
+) -> dict[str, _Histogram] | None:
+    """Merge each variable's histograms over ranks (None: no data on a rank)."""
+    with_data = [h for h in per_rank if h is not None]
+    if len(with_data) == 0:
+        return None
+    names = list(with_data[0])
+    for h in with_data[1:]:
+        if set(h) != set(names):
+            raise ValueError(
+                "ranks recorded histograms of different variables: "
+                f"{sorted(names)} and {sorted(h)}"
+            )
+    return {
+        name: merge_histograms([h[name] for h in with_data], n_bins) for name in names
+    }
+
+
 class DynamicHistogramAggregator:
     def __init__(
         self,
@@ -249,6 +330,7 @@ class DynamicHistogramAggregator:
         self.percentiles = [99.9999] if percentiles is None else percentiles
         self.histograms: Mapping[str, DynamicHistogram] | None = None
         self.nan_masks = nan_masks
+        self._global_histograms: dict[str, _Histogram] | None = None
 
     def set_nan_masks(self, data: TensorMapping):
         if self.nan_masks is None:
@@ -277,6 +359,7 @@ class DynamicHistogramAggregator:
 
     @torch.no_grad()
     def record_batch(self, data: TensorMapping):
+        self._global_histograms = None
         self.set_nan_masks(data)
         if self.histograms is None:
             self.histograms = {
@@ -287,28 +370,58 @@ class DynamicHistogramAggregator:
             value = self._remove_nans(k, data[k])
             self.histograms[k].add([value])
 
-    def get_histograms(self) -> dict[str, _Histogram]:
-        if self.histograms is None:
+    def _get_global_histograms(self) -> dict[str, _Histogram]:
+        """
+        Histograms of the data recorded on all data-parallel ranks, with the
+        full set of n_bins bins (untrimmed). Bin edges are NaN for a variable
+        with no finite values.
+
+        Ranks are typically given different data (e.g. different times), so
+        their histograms are merged with merge_histograms. This is a collective
+        operation: every data-parallel rank must call it, which the getters of
+        this class do. The result is cached until the next record_batch.
+        """
+        if self._global_histograms is not None:
+            return self._global_histograms
+        local: dict[str, _Histogram] | None = None
+        if self.histograms is not None:
+            local = {
+                k: _Histogram(h.counts[0, :].copy(), h.get_bin_edges().copy())
+                for k, h in self.histograms.items()
+            }
+        dist = Distributed.get_instance()
+        if dist.total_data_parallel_ranks == 1:
+            merged = local
+        else:
+            gathered = dist.data_parallel_gather_object(local)
+            merged_on_root: dict[str, _Histogram] | None = None
+            if dist.is_data_parallel_root():
+                assert gathered is not None
+                merged_on_root = _merge_rank_histograms(gathered, self.n_bins)
+            # the result is wrapped so that "no data on any rank" (None) can
+            # be broadcast too
+            merged = dist.data_parallel_broadcast_object([merged_on_root])[0]
+        if merged is None:
             raise ValueError("No data has been added to the histogram")
+        self._global_histograms = merged
+        return merged
+
+    def get_histograms(self) -> dict[str, _Histogram]:
         return_dict: dict[str, _Histogram] = {}
-        for k, histogram in self.histograms.items():
-            counts, bin_edges = trim_zero_bins(
-                histogram.counts[0, :], histogram.get_bin_edges()
-            )
+        for k, histogram in self._get_global_histograms().items():
+            counts, bin_edges = trim_zero_bins(histogram.counts, histogram.bin_edges)
             return_dict[k] = _Histogram(counts, bin_edges)
         return return_dict
 
     def get_dataset(self) -> xr.Dataset:
-        if self.histograms is None:
-            raise ValueError("No data has been added to the histogram")
         data = {}
-        for var_name, histogram in self.histograms.items():
+        for var_name, histogram in self._get_global_histograms().items():
             data[var_name] = xr.DataArray(
-                histogram.counts[0, :],
+                histogram.counts,
                 dims=("bin",),
             )
             data[f"{var_name}_bin_edges"] = xr.DataArray(
-                histogram.get_bin_edges(),
+                histogram.bin_edges,
                 dims=("bin_edges",),
             )
         return xr.Dataset(data)

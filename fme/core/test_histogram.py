@@ -5,14 +5,18 @@ import numpy as np
 import pytest
 import torch
 
+from fme.core.distributed import Distributed
 from fme.core.histogram import (
     ComparedDynamicHistograms,
     ComparedDynamicTailsHistograms,
     DynamicHistogram,
     DynamicHistogramAggregator,
+    _Histogram,
     _normalize_histogram,
     histogram,
+    merge_histograms,
 )
+from fme.core.metrics import quantile
 
 
 def test__normalize_histogram():
@@ -438,3 +442,116 @@ def test_compared_dynamic_tails_histograms_prediction_frac_is_prediction_over_ta
     assert wandb_result[
         "prediction_frac_of_target/1.0th-percentile/lower"
     ] == pytest.approx(2.0)
+
+
+def _dynamic_histogram_of(values: torch.Tensor, n_bins: int) -> _Histogram:
+    h = DynamicHistogram(n_series=1, n_bins=n_bins)
+    for chunk in values.split(1000):
+        h.add([chunk])
+    return _Histogram(h.counts[0].copy(), h.get_bin_edges().copy())
+
+
+def test_merge_histograms_same_edges_sums_counts():
+    edges = np.linspace(0.0, 1.0, 5)
+    a = _Histogram(np.array([1, 2, 3, 4]), edges)
+    b = _Histogram(np.array([10, 0, 5, 1]), edges.copy())
+    merged = merge_histograms([a, b], n_bins=4)
+    np.testing.assert_array_equal(merged.counts, [11, 2, 8, 5])
+    np.testing.assert_array_equal(merged.bin_edges, edges)
+
+
+def test_merge_histograms_aligned_bins_are_exact():
+    # bins of width 1 on [0, 4] and width 2 on [0, 8]: every width-1 bin lies
+    # wholly in one width-2 bin
+    a = _Histogram(np.array([1, 2, 3, 4]), np.linspace(0.0, 4.0, 5))
+    b = _Histogram(np.array([5, 6, 7, 8]), np.linspace(0.0, 8.0, 5))
+    merged = merge_histograms([a, b], n_bins=4)
+    np.testing.assert_allclose(merged.bin_edges, np.linspace(0.0, 8.0, 5))
+    np.testing.assert_array_equal(merged.counts, [1 + 2 + 5, 3 + 4 + 6, 7, 8])
+
+
+def test_merge_histograms_splits_straddling_bin_in_proportion():
+    # the bin [0.5, 1.5] straddles the merged edge at 1.0 halfway
+    a = _Histogram(np.array([10, 4]), np.array([0.5, 1.5, 2.5]))
+    b = _Histogram(np.array([0, 0]), np.array([0.0, 1.0, 2.0]))
+    merged = merge_histograms([a, b], n_bins=3)
+    np.testing.assert_allclose(merged.bin_edges, [0.0, 1.0, 2.0, 3.0])
+    np.testing.assert_array_equal(merged.counts, [5, 7, 2])
+
+
+def test_merge_histograms_ignores_and_handles_no_finite_values():
+    empty = _Histogram(np.zeros(4, dtype=np.int64), np.full(5, np.nan))
+    a = _Histogram(np.array([1, 2, 3, 4]), np.linspace(0.0, 1.0, 5))
+    merged = merge_histograms([empty, a, empty], n_bins=4)
+    np.testing.assert_array_equal(merged.counts, a.counts)
+    np.testing.assert_array_equal(merged.bin_edges, a.bin_edges)
+    merged = merge_histograms([empty, empty], n_bins=4)
+    np.testing.assert_array_equal(merged.counts, np.zeros(4))
+    assert np.all(np.isnan(merged.bin_edges))
+
+
+def test_merge_histograms_of_dynamic_histograms_matches_all_data():
+    """Merging histograms of separate parts of the data (e.g. from separate
+    ranks) keeps every count and gives percentiles within one merged bin of
+    the percentiles of all the data."""
+    torch.manual_seed(0)
+    n_bins = 300
+    # parts with different ranges, so their dynamic bins differ
+    parts = [
+        torch.randn(20_000),
+        3.0 + 2.0 * torch.randn(20_000),
+        -5.0 + 0.1 * torch.randn(5_000),
+    ]
+    merged = merge_histograms(
+        [_dynamic_histogram_of(part, n_bins) for part in parts], n_bins
+    )
+    all_values = torch.cat(parts)
+    assert merged.counts.sum() == all_values.numel()
+    assert len(merged.counts) == n_bins
+    width = merged.bin_edges[1] - merged.bin_edges[0]
+    assert merged.bin_edges[0] <= all_values.min().item()
+    assert merged.bin_edges[-1] >= all_values.max().item()
+    for q in (0.0001, 0.01, 0.5, 0.99, 0.9999):
+        expected = torch.quantile(all_values, q).item()
+        actual = quantile(merged.bin_edges, merged.counts, q)
+        assert abs(actual - expected) <= width, (q, actual, expected, width)
+
+
+@pytest.mark.parallel
+def test_dynamic_histogram_aggregator_combines_ranks():
+    """Each data-parallel rank records a different contiguous block of the
+    data, as with ContiguousDistributedSampler; the histograms, percentiles
+    and dataset must describe all of the data, identically on every rank."""
+    dist = Distributed.get_instance()
+    n_ranks = dist.total_data_parallel_ranks
+    n_bins = 300
+    generator = torch.Generator().manual_seed(0)
+    n_times = 6 * n_ranks
+    # a trend in time makes each rank's block have a different range
+    trend = torch.linspace(0.0, 20.0, n_times).reshape(n_times, 1, 1)
+    data = {
+        "x": trend + torch.randn(n_times, 8, 16, generator=generator),
+        "y": torch.rand(n_times, 8, 16, generator=generator),
+    }
+    block = slice(6 * dist.data_parallel_rank, 6 * (dist.data_parallel_rank + 1))
+    aggregator = DynamicHistogramAggregator(n_bins, percentiles=[99.0])
+    for t in range(block.start, block.stop, 2):  # two time steps per batch
+        aggregator.record_batch({k: v[t : t + 2] for k, v in data.items()})
+
+    histograms = aggregator.get_histograms()
+    dataset = aggregator.get_dataset()
+    gathered = dist.data_parallel_gather_object(
+        {k: (h.counts.tolist(), h.bin_edges.tolist()) for k, h in histograms.items()}
+    )
+    if gathered is not None:
+        assert all(g == gathered[0] for g in gathered)
+    for name, values in data.items():
+        h = histograms[name]
+        assert h.counts.sum() == values.numel()
+        assert int(dataset[name].sum()) == values.numel()
+        assert len(dataset[name]) == n_bins
+        width = h.bin_edges[1] - h.bin_edges[0]
+        for q in (0.01, 0.5, 0.99):
+            expected = torch.quantile(values.flatten(), q).item()
+            actual = quantile(h.bin_edges, h.counts, q)
+            assert abs(actual - expected) <= width, (name, q, actual, expected)
