@@ -1,0 +1,95 @@
+experiment_dir: /results
+n_forward_steps: 1
+forward_steps_in_memory: 1
+checkpoint_path: /ckpt.tar
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  log_to_file: true
+  project: ace-samudra-cm4
+  entity: ai2cm
+loader:
+  start_indices:
+    times:
+    - '0151-01-06T00:00:00'
+    - '0151-06-05T00:00:00'
+    - '0151-11-02T00:00:00'
+    - '0152-04-01T00:00:00'
+    - '0152-08-29T00:00:00'
+    - '0153-01-26T00:00:00'
+    - '0153-06-25T00:00:00'
+    - '0153-11-22T00:00:00'
+    - '0154-04-21T00:00:00'
+    - '0154-09-18T00:00:00'
+    - '0155-02-15T00:00:00'
+    - '0155-07-15T00:00:00'
+    - '0155-12-12T00:00:00'
+    - '0156-05-11T00:00:00'
+    - '0156-10-08T00:00:00'
+    - '0157-03-07T00:00:00'
+    - '0157-08-04T00:00:00'
+    - '0158-01-01T00:00:00'
+    - '0158-05-31T00:00:00'
+    - '0158-10-28T00:00:00'
+    - '0159-03-27T00:00:00'
+    - '0159-08-24T00:00:00'
+    - '0160-01-21T00:00:00'
+    - '0160-06-20T00:00:00'
+    - '0160-11-17T00:00:00'
+    - '0161-04-16T00:00:00'
+    - '0161-09-13T00:00:00'
+    - '0162-02-10T00:00:00'
+    - '0162-07-10T00:00:00'
+    - '0162-12-07T00:00:00'
+    - '0163-05-06T00:00:00'
+    - '0163-10-03T00:00:00'
+    - '0164-03-02T00:00:00'
+    - '0164-07-30T00:00:00'
+    - '0164-12-27T00:00:00'
+    - '0165-05-26T00:00:00'
+    - '0165-10-23T00:00:00'
+    - '0166-03-22T00:00:00'
+    - '0166-08-19T00:00:00'
+    - '0167-01-16T00:00:00'
+    - '0167-06-15T00:00:00'
+    - '0167-11-12T00:00:00'
+    - '0168-04-11T00:00:00'
+    - '0168-09-08T00:00:00'
+    - '0169-02-05T00:00:00'
+    - '0169-07-05T00:00:00'
+    - '0169-12-02T00:00:00'
+    - '0170-05-01T00:00:00'
+  dataset:
+    merge:
+    - data_path: /climate-default
+      file_pattern: 2026-07-15-om4-picontrol-1deg-coupled-ocean.zarr
+      engine: zarr
+    - data_path: /climate-default
+      file_pattern: 2026-07-15-om4-picontrol-1deg-ocean-5daily.zarr
+      engine: zarr
+  num_data_workers: 4
+aggregator:
+  log_histograms: false
+data_writer:
+  save_prediction_files: true
+  save_monthly_files: false
+  names:
+  - thetao_0
+  - thetao_1
+  - thetao_2
+  - thetao_3
+  - thetao_4
+  - thetao_5
+  - thetao_6
+  - thetao_7
+  - thetao_8
+  - thetao_9
+  - thetao_10
+  - thetao_11
+  - thetao_12
+  - thetao_13
+  - thetao_14
+  - thetao_15
+  - thetao_16
+  - thetao_17
+  - thetao_18
