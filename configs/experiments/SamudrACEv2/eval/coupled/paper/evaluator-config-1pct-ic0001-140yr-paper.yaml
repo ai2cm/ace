@@ -2,7 +2,8 @@
 #   --config-dir configs/experiments/SamudrACEv2/eval/coupled/paper
 # ../evaluator-config-1pct-ic0001-130yr.yaml plus the outputs of
 # configs/experiments/cm4_eval/coupled/evaluator-config-1pct-ic0001-130yr-{maps,amoc,chgmaps}.yaml
-# in one rollout, regional ocean writers replaced by global maps: zarr writers, global
+# in one rollout extended to the full 140-yr 1pctCO2 record (years 0131-0140 included,
+# so no 1pctCO2 year stays held out), regional ocean writers replaced by global maps: zarr writers, global
 # monthly ocean maps (SST_degK, hfds_total_area, OHC, sea ice, thetao_0..18), global
 # monthly TMP2m and PRATEsfc, tropical Pacific monthly surface fluxes and wind stress,
 # 5-day vo_0..18 on the 26.5N Atlantic row (AMOC). Prediction only: CM4 targets are read
@@ -10,9 +11,13 @@
 # experiment_dir is not set here: each experiments.txt row must set a unique GCS
 # directory in its override column (space-separated key=value, passed to
 # --override), e.g.
-#   experiment_dir=gs://vcm-ml-experiments/jamesd/<YYYY-MM-DD>-samudracev2-paper-eval/coupled/<training wandb run id>/1pct-ic0001-130yr-paper
-n_coupled_steps: 9488  # --min-runtime 7h
-coupled_steps_in_memory: 16
+#   experiment_dir=gs://vcm-ml-experiments/jamesd/<YYYY-MM-DD>-samudracev2-paper-eval/coupled/<training wandb run id>/1pct-ic0001-140yr-paper
+# 10218 steps x 5 days = 0001-01-06 -> 0140-12-27 (73 steps/noleap year, 140 x 73 - 2),
+# the last snapshot of year 0140; the ocean stores end one step later (0141-01-01) and the
+# 6-hourly atmosphere stores at 0141-01-01T00. coupled_steps_in_memory must divide
+# n_coupled_steps (10218 = 13 x 786).
+n_coupled_steps: 10218  # --min-runtime 8h
+coupled_steps_in_memory: 13
 checkpoint_path: /ckpt.tar
 logging:
   log_to_screen: true
