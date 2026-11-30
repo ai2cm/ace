@@ -1,11 +1,15 @@
-"""Progress table for the FM training runs currently tracked (ROWS): the
-1deg, 6-hourly SFNO v2 runs (create_fm_1deg_jobs.py, wandb group
-ace2-fm-1deg-2026-11-13), one row per arm (fm-e3sm-balanced, fm-era5), three
-seeds each. They were not submitted from the agent VM, so on the gantry
-backend (which sees only its own jobs) they come from the beaker shim instead
+"""Progress table for the FM training runs currently tracked (ROWS), the
+1deg, 6-hourly runs, three seeds each:
+- the SFNO v2 runs (create_fm_1deg_jobs.py, wandb group
+  ace2-fm-1deg-2026-11-13), one row per arm (fm-e3sm-balanced, fm-era5);
+- the v3 runs (create_fm_1deg_v3_jobs.py, wandb group
+  ace2-fm-1deg-v3-2026-12-01), one row per architecture (SFNO v3 balanced
+  mask off, Swin v2.2 v3 temperature mask on).
+They were not submitted from the agent VM, so on the gantry backend (which
+sees only its own jobs) they come from the beaker shim instead
 (foreign_backend): the newest experiment of each name in its listing, its
 jobs from `experiment get` (restarts: every started job but the latest), and
-per-epoch timings from the W&B run of the same name in that group.
+per-epoch timings from the W&B run of the same name in those groups.
 
 Two backends:
 - beaker (where the real `beaker` CLI is on PATH): one `beaker workspace
@@ -114,6 +118,10 @@ from create_fm_1deg_jobs import ARMS as ONE_DEG_ARMS  # noqa: E402
 from create_fm_1deg_jobs import SEEDS as ONE_DEG_SEEDS  # noqa: E402
 from create_fm_1deg_jobs import parent_path as one_deg_parent  # noqa: E402
 from create_fm_1deg_jobs import run_config_name as one_deg_config  # noqa: E402
+from create_fm_1deg_v3_jobs import ARCHS as ONE_DEG_V3_ARCHS  # noqa: E402
+from create_fm_1deg_v3_jobs import PARENT as ONE_DEG_V3_PARENT  # noqa: E402
+from create_fm_1deg_v3_jobs import WANDB_GROUP as ONE_DEG_V3_WANDB_GROUP  # noqa: E402
+from create_fm_1deg_v3_jobs import runs as one_deg_v3_runs  # noqa: E402
 from submit_fm_1deg_jobs import LIST_TEXT as ONE_DEG_LIST_TEXT  # noqa: E402
 from submit_fm_1deg_jobs import WANDB_GROUP as ONE_DEG_WANDB_GROUP  # noqa: E402
 from submit_fm_c96amip_jobs import RECORD_PATH as C96AMIP_RECORD  # noqa: E402
@@ -204,6 +212,15 @@ def _rows() -> list[Row]:
             yaml.safe_load(one_deg_parent(arm).read_text())["max_epochs"],
         )
         for arm in ONE_DEG_ARMS
+    ] + [
+        Row(
+            # e.g. 1deg-nc-sfno-v3-fm-e3sm-balanced-c2-cellloss-maskoff
+            "1deg-" + rs[0].stem.replace(f"-s{rs[0].seed}-", "-"),
+            tuple(r.job_name for r in rs),
+            yaml.safe_load(ONE_DEG_V3_PARENT.read_text())["max_epochs"],
+        )
+        for arch in ONE_DEG_V3_ARCHS
+        if (rs := one_deg_v3_runs((arch,)))
     ]
 
 
@@ -213,7 +230,7 @@ def one_deg_run_names(arm: str) -> list[str]:
 
 
 ROWS = _rows()
-ONE_DEG_NAMES = frozenset(n for arm in ONE_DEG_ARMS for n in one_deg_run_names(arm))
+ONE_DEG_NAMES = frozenset(n for row in ROWS for n in row.names)
 
 
 @dataclass
@@ -703,7 +720,10 @@ def foreign_backend(
         )
     tracked = {name: _foreign_tracked(e) for name, e in experiments.items()}
     histories = _fetch_histories(
-        {"group": ONE_DEG_WANDB_GROUP, "display_name": {"$in": names}},
+        {
+            "group": {"$in": [ONE_DEG_WANDB_GROUP, ONE_DEG_V3_WANDB_GROUP]},
+            "display_name": {"$in": names},
+        },
         lambda run: run.name if run.name in max_epochs else None,
     )
     progress: dict[str, Progress] = {}
