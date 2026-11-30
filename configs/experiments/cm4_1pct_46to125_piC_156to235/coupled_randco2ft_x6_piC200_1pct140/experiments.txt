@@ -19,7 +19,8 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 
 # Own-state 1pctCO2 ensemble: 140-yr ramps branched from the v2 run's restarts at 0291/0311/0331-01-06
 # (forcing: make_branch_forcing.py; configs inference-config-1pct-own-ic<YYYY>.yaml). With v2's own ramp from 0351,
-# four own-state starts for the spread of the 1pctCO2 response.
-1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0291|01M7RXG2MDBGVVTRC7XZ3FMCRJ|run_inf_1pct-own-ic0291|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0291|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
-1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0311|01M7RXG2MDBGVVTRC7XZ3FMCRJ|run_inf_1pct-own-ic0311|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0311|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
-1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0331|01M7RXG2MDBGVVTRC7XZ3FMCRJ|run_inf_1pct-own-ic0331|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0331|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
+# four own-state starts for the spread of the 1pctCO2 response. Launched 2026-11-30 from 1ce3ed484: beaker
+# 01M8PZT9KHT32EMQ21ABEK59N0 (own0291), 01M8PZTFC9GW3W8C7XGMCBJ0Q5 (own0311), 01M8PZTNMAFW8J1K76PFPJGXPE (own0331).
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0291|01M7RXG2MDBGVVTRC7XZ3FMCRJ|running_inf_1pct-own-ic0291|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0291|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0311|01M7RXG2MDBGVVTRC7XZ3FMCRJ|running_inf_1pct-own-ic0311|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0311|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0331|01M7RXG2MDBGVVTRC7XZ3FMCRJ|running_inf_1pct-own-ic0331|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0331|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
