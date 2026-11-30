@@ -10,6 +10,13 @@ seeds and 120 epochs per run:
   of the 2026-11-18 sfno-v3 runs (records/fm_v3_jobs.json); and its
   single-source cohort, one row per architecture x arm (fm-c96amip,
   fm-era5-1979), c1-cellloss, masking off.
+- The 1deg, 6-hourly SFNO v2 runs (create_fm_1deg_jobs.py, wandb group
+  ace2-fm-1deg-2026-11-13), one row per arm (fm-e3sm-balanced, fm-era5).
+  They were not submitted from the agent VM, so on the gantry backend
+  (which sees only its own jobs) they come from the beaker shim instead
+  (foreign_backend): the newest experiment of each name in its listing, its
+  jobs from `experiment get` (restarts: every started job but the latest),
+  and per-epoch timings from the W&B run of the same name in that group.
 
 Two backends:
 - beaker (where the real `beaker` CLI is on PATH): one `beaker workspace
@@ -87,8 +94,18 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import yaml
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from _agent_vm import AGENT_PREFIX, GANTRY_RUNNING, GantryJob, on_agent_vm  # noqa: E402
+from _agent_vm import (  # noqa: E402
+    AGENT_PREFIX,
+    BEAKER,
+    GANTRY_RUNNING,
+    LOOKUP_THREADS,
+    GantryJob,
+    beaker_listing,
+    on_agent_vm,
+)
 from _agent_vm import gantry as _gantry  # noqa: E402
 from _agent_vm import gantry_job as _gantry_job  # noqa: E402
 from _agent_vm import gantry_list as _gantry_list  # noqa: E402
@@ -115,9 +132,16 @@ from _inference_common import (  # noqa: E402
     inference_run_names,
     v3_grid_run_names,
 )
+from create_fm_1deg_jobs import ARMS as ONE_DEG_ARMS  # noqa: E402
+from create_fm_1deg_jobs import SEEDS as ONE_DEG_SEEDS  # noqa: E402
+from create_fm_1deg_jobs import parent_path as one_deg_parent  # noqa: E402
+from create_fm_1deg_jobs import run_config_name as one_deg_config  # noqa: E402
 from create_fm_c96amip_jobs import MAX_EPOCHS as MAX_EPOCHS_C96AMIP  # noqa: E402
 from create_fm_v3_jobs import MAX_EPOCHS as MAX_EPOCHS_V3  # noqa: E402
+from submit_fm_1deg_jobs import LIST_TEXT as ONE_DEG_LIST_TEXT  # noqa: E402
+from submit_fm_1deg_jobs import WANDB_GROUP as ONE_DEG_WANDB_GROUP  # noqa: E402
 from submit_fm_c96amip_jobs import RECORD_PATH as C96AMIP_RECORD  # noqa: E402
+from submit_fm_jobs import config_to_job_name  # noqa: E402
 
 # The submit scripts' records, each naming the latest submission of its jobs.
 RECORDS = (C96AMIP_RECORD, V3_GRID_RECORD_PATH, V3_RECORD_PATH)
@@ -211,10 +235,24 @@ def _rows() -> list[Row]:
         Row(arch, tuple(inference_run_names(arch)), MAX_EPOCHS_V3)
         for arch in V3_SINGLE_SOURCE_ARCHS
     ]
+    rows += [
+        Row(
+            f"sfno-v2-1deg-{arm.removeprefix('fm-')}",
+            tuple(one_deg_run_names(arm)),
+            yaml.safe_load(one_deg_parent(arm).read_text())["max_epochs"],
+        )
+        for arm in ONE_DEG_ARMS
+    ]
     return rows
 
 
+def one_deg_run_names(arm: str) -> list[str]:
+    """Job names of the 1deg runs of `arm`, e.g. ace2-fm-1deg-nc-sfno-v2-fm-era5-s0."""
+    return [config_to_job_name(one_deg_config(arm, seed)) for seed in ONE_DEG_SEEDS]
+
+
 ROWS = _rows()
+ONE_DEG_NAMES = frozenset(n for arm in ONE_DEG_ARMS for n in one_deg_run_names(arm))
 
 
 @dataclass
@@ -531,15 +569,24 @@ def _wandb_histories(experiments: dict[str, str]) -> dict[str, list[dict]]:
     """
     if not experiments:
         return {}
+    dirs = {f"{AGENT_OUTPUT_ROOT}/{exp}": name for name, exp in experiments.items()}
+    return _fetch_histories(
+        {"config.experiment_dir": {"$in": list(dirs)}},
+        lambda run: dirs.get(run.config.get("experiment_dir")),
+    )
+
+
+def _fetch_histories(filters: dict, name_of) -> dict[str, list[dict]]:
+    """Job name (`name_of(run)`, None to skip) -> per-epoch history rows of
+    the W&B runs matching `filters`; {} if W&B is unreachable.
+    """
     try:
         import wandb
 
         api = wandb.Api(timeout=60)
-        dirs = {f"{AGENT_OUTPUT_ROOT}/{exp}": name for name, exp in experiments.items()}
         found: dict[str, object] = {}
-        filters = {"config.experiment_dir": {"$in": list(dirs)}}
         for run in api.runs(WANDB_PATH, filters=filters, per_page=100):
-            name = dirs.get(run.config.get("experiment_dir"))
+            name = name_of(run)
             if name is not None:
                 found[name] = run
 
@@ -646,6 +693,73 @@ def gantry_backend(rows: list[Row]) -> tuple[dict[str, Tracked], dict[str, Progr
     return tracked, progress
 
 
+# --- foreign runs on the gantry backend (1deg) -----------------------------------
+
+
+def _beaker_experiment_json(experiment_id: str) -> dict:
+    proc = subprocess.run(
+        [BEAKER, "experiment", "get", experiment_id, "--format", "json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def _foreign_tracked(experiment: dict) -> Tracked:
+    jobs = [job for task in experiment.get("tasks") or [] for job in task["jobs"]]
+    jobs.sort(key=lambda job: job.get("created") or "")
+    status, queued = _gantry_status((experiment.get("status") or "").lower())
+    if status == OK and jobs and jobs[-1].get("exit_code") not in (0, None):
+        status = "failed"
+    if status == "running" and jobs and not jobs[-1].get("started"):
+        queued = True
+    restarts = max(sum(bool(job.get("started")) for job in jobs) - 1, 0)
+    return Tracked(status, queued, restarts)
+
+
+def foreign_backend(
+    rows: list[Row],
+) -> tuple[dict[str, Tracked], dict[str, Progress]]:
+    """The tracked 1deg runs, which gantry does not see (not submitted from
+    this VM): status from the beaker shim, timings from W&B by run name.
+    """
+    max_epochs = {n: row.max_epochs for row in rows for n in row.names}
+    names = [n for n in max_epochs if n in ONE_DEG_NAMES]
+    if not names:
+        return {}, {}
+    newest: dict[str, GantryJob] = {}
+    for job in beaker_listing(ONE_DEG_LIST_TEXT):
+        if job.name in names and (
+            job.name not in newest or job.created > newest[job.name].created
+        ):
+            newest[job.name] = job
+    with ThreadPoolExecutor(LOOKUP_THREADS) as ex:
+        experiments = dict(
+            zip(
+                newest, ex.map(_beaker_experiment_json, [j.id for j in newest.values()])
+            )
+        )
+    tracked = {name: _foreign_tracked(e) for name, e in experiments.items()}
+    histories = _fetch_histories(
+        {"group": ONE_DEG_WANDB_GROUP, "display_name": {"$in": names}},
+        lambda run: run.name if run.name in max_epochs else None,
+    )
+    progress: dict[str, Progress] = {}
+    for name in names:
+        t = tracked.get(name)
+        finished = t is not None and t.status == OK
+        if name in histories:
+            progress[name], _ = _wandb_progress(
+                histories[name], finished, max_epochs[name]
+            )
+        else:
+            progress[name] = (max_epochs[name] if finished else 0, NO_SECONDS, 0.0)
+        if t is not None and t.queued:
+            t.preempted_at_epoch = progress[name][0]
+    return tracked, progress
+
+
 # --- table -----------------------------------------------------------------------
 
 
@@ -656,6 +770,9 @@ def main() -> None:
         tracked, prog = beaker_backend(rows)
     else:
         tracked, prog = gantry_backend(rows)
+        foreign_tracked, foreign_prog = foreign_backend(rows)
+        tracked.update(foreign_tracked)
+        prog.update(foreign_prog)
     count_rows = []
     timing_rows = []
     for row in rows:
@@ -716,7 +833,8 @@ def main() -> None:
         print()
         print(
             "Source: gantry shim (agent VM: its beaker CLI is a read-only shim; "
-            "gantry sees only jobs submitted from this VM) and W&B (timings, "
+            "gantry sees only jobs submitted from this VM; the 1deg runs, "
+            "submitted elsewhere, come from the beaker shim) and W&B (timings, "
             "train time, restarts)."
         )
 
