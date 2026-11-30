@@ -8,7 +8,7 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # diagnostics used cos(lat) weights instead of the paper evals' areacello x sea_surface_fraction.
 1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju||01M7RXG2MDBGVVTRC7XZ3FMCRJ|canceled_inf_piC200-1pct140|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-24-x6-piC200-1pct140|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|17
 # v2 (beaker 01M8AA63CGN82FH86XT0MG3CJN): same run with areacello in the forcing store (2026-11-25-x6-piC200-1pct140-forcing-v2).
-1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|v2|01M7RXG2MDBGVVTRC7XZ3FMCRJ|running_inf_piC200-1pct140|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-25-x6-piC200-1pct140|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|17
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|v2|01M7RXG2MDBGVVTRC7XZ3FMCRJ|done_inf_piC200-1pct140|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-25-x6-piC200-1pct140|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|17
 
 # smoke test (beaker 01M8827N7261SRF6313HR6HY82): 2 segments x 72 steps (~1 yr each) to a scratch dir. Failed: all-NaN
 # from step 1, because coupled inference never derives insolation and read the store's NaN DSWRFtoa placeholder.
@@ -16,3 +16,10 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 
 # smoke2 (beaker 01M89ZKW6XEYXNV2XNJR7TBKQ8): as smoke, with CM4's DSWRFtoa (one year, n_repeats: 341) from the 2026-11-25 forcing store; checks no NaNs, restart hop, GCS writers
 1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|smoke2|01M7RXG2MDBGVVTRC7XZ3FMCRJ|done_inf_piC200-1pct140|best_inference_ckpt|high|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-25-x6-piC200-1pct140-smoke2 n_coupled_steps=72|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|2
+
+# Own-state 1pctCO2 ensemble: 140-yr ramps branched from the v2 run's restarts at 0291/0311/0331-01-06
+# (forcing: make_branch_forcing.py; configs inference-config-1pct-own-ic<YYYY>.yaml). With v2's own ramp from 0351,
+# four own-state starts for the spread of the 1pctCO2 response.
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0291|01M7RXG2MDBGVVTRC7XZ3FMCRJ|run_inf_1pct-own-ic0291|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0291|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0311|01M7RXG2MDBGVVTRC7XZ3FMCRJ|run_inf_1pct-own-ic0311|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0311|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
+1deg-hybridsstdiag-randco2ft-x6-pclr-replay-jointpairs-tb6xf0ju|own0331|01M7RXG2MDBGVVTRC7XZ3FMCRJ|run_inf_1pct-own-ic0331|best_inference_ckpt|high|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-11-30-x6-1pct-own-ic0331|01M7RXG2MMXQZF5ZWNR1Z9G29Q||jupiter+titan||||1|7
