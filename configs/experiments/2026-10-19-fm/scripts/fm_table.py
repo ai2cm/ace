@@ -1,22 +1,11 @@
-"""Progress table for the FM training runs currently tracked (ROWS), three
-seeds and 120 epochs per run:
-- The six C96 AMIP-only FM runs and the six ERA5-1979 runs trained on ERA5
-  over the same years (a separate cohort; create_fm_c96amip_jobs.py), one row
-  per cohort and architecture (SFNO v2 and Swin v2.2 v2).
-- The 2026-11-25 v3 grid (wandb group ace2-fm-v3-grid-2026-11-25), SFNO v3 and
-  Swin v2.2 v3 (_inference_common.V3_GRID_TRAIN_ARCHS): its 5-source cohort,
-  one row per architecture x arm (fm-e3sm-balanced, fm-e3sm-temperature) x
-  masking (on, off), all c2-cellloss, whose sfno balanced maskoff row is three
-  of the 2026-11-18 sfno-v3 runs (records/fm_v3_jobs.json); and its
-  single-source cohort, one row per architecture x arm (fm-c96amip,
-  fm-era5-1979), c1-cellloss, masking off.
-- The 1deg, 6-hourly SFNO v2 runs (create_fm_1deg_jobs.py, wandb group
-  ace2-fm-1deg-2026-11-13), one row per arm (fm-e3sm-balanced, fm-era5).
-  They were not submitted from the agent VM, so on the gantry backend
-  (which sees only its own jobs) they come from the beaker shim instead
-  (foreign_backend): the newest experiment of each name in its listing, its
-  jobs from `experiment get` (restarts: every started job but the latest),
-  and per-epoch timings from the W&B run of the same name in that group.
+"""Progress table for the FM training runs currently tracked (ROWS): the
+1deg, 6-hourly SFNO v2 runs (create_fm_1deg_jobs.py, wandb group
+ace2-fm-1deg-2026-11-13), one row per arm (fm-e3sm-balanced, fm-era5), three
+seeds each. They were not submitted from the agent VM, so on the gantry
+backend (which sees only its own jobs) they come from the beaker shim instead
+(foreign_backend): the newest experiment of each name in its listing, its
+jobs from `experiment get` (restarts: every started job but the latest), and
+per-epoch timings from the W&B run of the same name in that group.
 
 Two backends:
 - beaker (where the real `beaker` CLI is on PATH): one `beaker workspace
@@ -120,24 +109,11 @@ from _beaker_listing import (  # noqa: E402
     job_status,
     list_experiments,
 )
-from _inference_common import (  # noqa: E402
-    C96AMIP_ARCHS,
-    ERA5_1979_ARCHS,
-    V3_GRID_ARMS,
-    V3_GRID_MASKS,
-    V3_GRID_RECORD_PATH,
-    V3_GRID_TRAIN_ARCHS,
-    V3_RECORD_PATH,
-    V3_SINGLE_SOURCE_ARCHS,
-    inference_run_names,
-    v3_grid_run_names,
-)
+from _inference_common import V3_GRID_RECORD_PATH, V3_RECORD_PATH  # noqa: E402
 from create_fm_1deg_jobs import ARMS as ONE_DEG_ARMS  # noqa: E402
 from create_fm_1deg_jobs import SEEDS as ONE_DEG_SEEDS  # noqa: E402
 from create_fm_1deg_jobs import parent_path as one_deg_parent  # noqa: E402
 from create_fm_1deg_jobs import run_config_name as one_deg_config  # noqa: E402
-from create_fm_c96amip_jobs import MAX_EPOCHS as MAX_EPOCHS_C96AMIP  # noqa: E402
-from create_fm_v3_jobs import MAX_EPOCHS as MAX_EPOCHS_V3  # noqa: E402
 from submit_fm_1deg_jobs import LIST_TEXT as ONE_DEG_LIST_TEXT  # noqa: E402
 from submit_fm_1deg_jobs import WANDB_GROUP as ONE_DEG_WANDB_GROUP  # noqa: E402
 from submit_fm_c96amip_jobs import RECORD_PATH as C96AMIP_RECORD  # noqa: E402
@@ -221,21 +197,7 @@ class Row:
 
 
 def _rows() -> list[Row]:
-    rows = [
-        Row(arch, tuple(inference_run_names(arch)), MAX_EPOCHS_C96AMIP)
-        for arch in (*C96AMIP_ARCHS, *ERA5_1979_ARCHS)
-    ]
-    for base, token in V3_GRID_TRAIN_ARCHS.items():
-        for arm in V3_GRID_ARMS:
-            for mask in V3_GRID_MASKS:
-                label = f"{base}-{arm.removeprefix('fm-')}-{mask}"
-                names = tuple(v3_grid_run_names(token, (arm,), (mask,)))
-                rows.append(Row(label, names, MAX_EPOCHS_V3))
-    rows += [
-        Row(arch, tuple(inference_run_names(arch)), MAX_EPOCHS_V3)
-        for arch in V3_SINGLE_SOURCE_ARCHS
-    ]
-    rows += [
+    return [
         Row(
             f"sfno-v2-1deg-{arm.removeprefix('fm-')}",
             tuple(one_deg_run_names(arm)),
@@ -243,7 +205,6 @@ def _rows() -> list[Row]:
         )
         for arm in ONE_DEG_ARMS
     ]
-    return rows
 
 
 def one_deg_run_names(arm: str) -> list[str]:
@@ -769,7 +730,10 @@ def main() -> None:
     if use_beaker:
         tracked, prog = beaker_backend(rows)
     else:
-        tracked, prog = gantry_backend(rows)
+        # gantry sees none of the foreign (1deg) runs; skip it when only they
+        # are tracked.
+        own = [r for r in rows if not ONE_DEG_NAMES.issuperset(r.names)]
+        tracked, prog = gantry_backend(own) if own else ({}, {})
         foreign_tracked, foreign_prog = foreign_backend(rows)
         tracked.update(foreign_tracked)
         prog.update(foreign_prog)
