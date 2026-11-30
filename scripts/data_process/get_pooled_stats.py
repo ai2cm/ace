@@ -1151,6 +1151,10 @@ def submit(args):
     ]
     for cluster in args.beaker_cluster:
         cmd += ["--cluster", cluster]
+    if args.cpus is not None:
+        cmd += ["--cpus", str(args.cpus)]
+    if args.memory is not None:
+        cmd += ["--memory", args.memory]
     cmd += [
         "--",
         "python",
@@ -1210,6 +1214,17 @@ def main():
     p_submit.add_argument("--shard", default=None, help=shard_help)
     p_submit.add_argument(
         "--workers", type=int, default=DEFAULT_WORKERS, help=workers_help
+    )
+    p_submit.add_argument(
+        "--cpus",
+        type=float,
+        default=None,
+        help="CPU cores to reserve for the job (default: none reserved).",
+    )
+    p_submit.add_argument(
+        "--memory",
+        default=None,
+        help="Memory to reserve for the job, e.g. 512GiB (default: none reserved).",
     )
     p_submit.add_argument(
         "--dry-run", action="store_true", help="Print the gantry command only."
