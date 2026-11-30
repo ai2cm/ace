@@ -47,8 +47,20 @@ were resumed from their latest checkpoints.
 (default 20, 30, 36) it copies each fine-tune's `best_ckpt.tar` (EMA weights, lowest validation
 loss, rewritten at every epoch that improves it) into a dataset
 `<date>-<experiment name>-epoch<E>-best-ckpt`, E being the first improving epoch at or after the
-target. It runs unattended (on the GCP VM) until every target is copied. A first test copied control
-randco2 rs1 at epoch 8: `01M8AC8VVE1DF7HM2G7V6YA7PD`.
+target. It ran unattended on the GCP VM from 2026-11-25 to 2026-11-28. It took a preempted job
+(finalized with a nonzero exit before its retry starts) for a finished run, copied that run's
+current `best_ckpt.tar` and stopped watching it, so three fine-tunes have one early copy only; it
+is left unfixed, and a later round would set `ema_checkpoint_save_epochs` in the fine-tune configs
+instead. A first test copied control randco2 rs1 at epoch 8: `01M8AC8VVE1DF7HM2G7V6YA7PD`.
+
+| run | snapshot datasets (epoch: dataset) |
+|---|---|
+| `cm4-control-pic-1pct-randco2-rs0` | 20: `01M8BTG58E7ZA7K6Z6TCP92RVX`, 30: `01M8DZNSX7TQK6PX7AC8VT09N5`, 37: `01M8F4R3KKKFD5NTPSZ790H4CB` |
+| `cm4-control-pic-1pct-randco2-rs1` | 16: `01M8CA33RA8FQS9G554R245K1G` |
+| `cm4-masked-naive-pic-1pct-randco2-rs0` | 20: `01M8DP8J0D8VS4GR7DTAZ8X9HM`, 30: `01M8F1P38QCM8XM08X0MSTTPPQ`, 36: `01M8FW8H7NDCMRAAAVAVYN2VJV` |
+| `cm4-masked-naive-pic-1pct-randco2-rs1` | 18: `01M8C80FEKST6R1GXTE23E39Z9` |
+| `cm4-control-pic-1pct-rs1` | 20: `01M8BKAJS0DQP23NA2BBS99W60`, 34: `01M8E3DQ02FC8S91CBMJYTPPS5`, 43: `01M8F9KGMC9HH99N04TN9YYDBX` |
+| `cm4-masked-naive-pic-1pct-rs1` | 19: `01M8CA8D08QPXF4D8VS2XCN1FY` |
 
 ## Data
 
@@ -111,12 +123,12 @@ experiment records its commit. The checkpoint dataset is a stage-1 or stage-2 jo
 | `ace2s-snowfix-cm4-masked-naive-pic-1pct-randco2-daily-1-step-pretrain-rs1` | `01M83GRMGE1Y2BK66XR4X7J0B0` | `01M83GRMGHFDCV6ZKTNK75FK33` |
 | `ace2s-snowfix-cm4-control-pic-1pct-daily-1-step-pretrain-rs1` | `01M83GRTDJ767PEWMA5X2395YD` | `01M83GRTDSWVMXEJM0F10J8QN4` |
 | `ace2s-snowfix-cm4-masked-naive-pic-1pct-daily-1-step-pretrain-rs1` | `01M83GS09Y2RKK1SW40Z6W7Z70` | `01M83GS0A7NFC52V59M6XDGZQN` |
-| `ace2s-snowfix-cm4-control-pic-1pct-randco2-daily-multi-step-finetune-rs0` | `01M88FMZWZS7QX7Z64AG1KG4YK` |  |
-| `ace2s-snowfix-cm4-control-pic-1pct-randco2-daily-multi-step-finetune-rs1` | `01M8933WVRQWGJKKEZKV6RG4RT` |  |
-| `ace2s-snowfix-cm4-masked-naive-pic-1pct-randco2-daily-multi-step-finetune-rs0` | `01M88N6DX04BJ89A6MH1ZZCS70` |  (2) |
-| `ace2s-snowfix-cm4-masked-naive-pic-1pct-randco2-daily-multi-step-finetune-rs1` | `01M88N7E62PQS4NRY8GGHC1F93` |  |
-| `ace2s-snowfix-cm4-control-pic-1pct-daily-multi-step-finetune-rs1` | `01M88BXVZ03EHDCN1DBXYBBHKB` |  (3) |
-| `ace2s-snowfix-cm4-masked-naive-pic-1pct-daily-multi-step-finetune-rs1` | `01M88BY243219XCJR63JY2TJ58` |  (3) |
+| `ace2s-snowfix-cm4-control-pic-1pct-randco2-daily-multi-step-finetune-rs0` | `01M88FMZWZS7QX7Z64AG1KG4YK` | `01M8EY5JPAHSB3CNVWJ0W2806A` |
+| `ace2s-snowfix-cm4-control-pic-1pct-randco2-daily-multi-step-finetune-rs1` | `01M8933WVRQWGJKKEZKV6RG4RT` | `01M8GSZ0GTKERJ33SY8BCCT064` |
+| `ace2s-snowfix-cm4-masked-naive-pic-1pct-randco2-daily-multi-step-finetune-rs0` | `01M88N6DX04BJ89A6MH1ZZCS70` | `01M8GT14RQ4E817675PJQ7FC3Z` (2) |
+| `ace2s-snowfix-cm4-masked-naive-pic-1pct-randco2-daily-multi-step-finetune-rs1` | `01M88N7E62PQS4NRY8GGHC1F93` | `01M8H0WKJRVNVQ98W50CTSKG7S` |
+| `ace2s-snowfix-cm4-control-pic-1pct-daily-multi-step-finetune-rs1` | `01M88BXVZ03EHDCN1DBXYBBHKB` | `01M8E6Z3Q75ZGA97ZX04EV2C37` (3) |
+| `ace2s-snowfix-cm4-masked-naive-pic-1pct-daily-multi-step-finetune-rs1` | `01M88BY243219XCJR63JY2TJ58` | `01M8H0YECPRZHBJDZ9JER630PX` (3) |
 | `ace2s-snowfix-cm4-control-pic-1pct-randco2-1xco2-eval` | `01M83H9SB1R4KXF15PMQTHJWY1` | `01M4RE0QHT2DE8V0QRCEWM43VA` (input) |
 | `ace2s-snowfix-cm4-control-pic-1pct-randco2-2xco2-eval` | `01M83H9Z5YXXXHZAXHHX7YZSX3` | `01M4RE0QHT2DE8V0QRCEWM43VA` (input) |
 | `ace2s-snowfix-cm4-control-pic-1pct-randco2-4xco2-eval` | `01M83HA4WTYC8QSNM5Q3H53ENR` | `01M4RE0QHT2DE8V0QRCEWM43VA` (input) |
@@ -128,6 +140,25 @@ experiment records its commit. The checkpoint dataset is a stage-1 or stage-2 jo
 to start) and resumed from its latest checkpoint; the dataset is the resumed job's result.
 (2) Crashed in epoch 3 on 2026-11-25 (CUDA/NCCL abort) and resumed (job `01M89KGZ8J80D93C8H5QGC2MZG`).
 (3) Stopped by the plateau rule after epochs 8-9 on 2026-11-25 and resumed the same day (see Runs).
+
+All six fine-tunes ran to `max_epochs`, finishing 2026-11-27/28. Each was preempted several times
+(5-7 jobs per experiment) and resumed automatically from its latest checkpoint; the dataset is the
+last job's result.
+
+### Full evaluations
+
+From each fine-tune's final `best_inference_ckpt.tar` (the result datasets above), with field
+writes. The two control fine-tunes that finished first launched 2026-11-27 from commit
+`fb29c4b67`, the other four 2026-11-29 from `aa24d5829`.
+
+| run | `1pctco2` | `picontrol` | `randco2-{1x,2x,4x}co2` |
+|---|---|---|---|
+| `cm4-control-pic-1pct-rs1` | `01M8GD304R9VZ4SHZ3DJQGA6AH` | `01M8GD36A6B2JV27RABBEJM4MN` | `01M8GD3C8CAV0D9RZ2BY69P6S9`, `01M8GD3J35D3NBGMQQVAA4D4JN`, `01M8GD3QPV97JVTJY2WZV0C7SR` |
+| `cm4-masked-naive-pic-1pct-rs1` | `01M8N5WP27RFAF8SHCX81T7ETH` | `01M8N5WVXXFPYJJH4CBHY1ZTP4` | `01M8N5X1TRC5KA5W88Y29V7JWX`, `01M8N5X7W1WXN5EM1FTHZYCJFW`, `01M8N5XDQDQMC7G1KZBJ5J38EA` |
+| `cm4-control-pic-1pct-randco2-rs0` | `01M8GD4VM0MWX256ZBWAQ345ND` | `01M8GD51N3DFJ9VTNKFEM0DW4N` | `01M8GD57S0TQM49YV49GKS70HP`, `01M8GD5DXX29AG2R2J9Z2E3WRH`, `01M8GD5KQC5S5TDB4N2EFH4FNZ` |
+| `cm4-control-pic-1pct-randco2-rs1` | `01M8N5VRA1JX3EWWM2YV6MBCHK` | `01M8N5VY63MK7N27S9TN3XNYWX` | `01M8N5W40NG3PBVGY690D5EA2S`, `01M8N5WA1ZNWK4YMY6P1F1C31S`, `01M8N5WG06Y8CPK2P746VS60D6` |
+| `cm4-masked-naive-pic-1pct-randco2-rs0` | `01M8N5XKWXA85RTDQ4CR2HBFPQ` | `01M8N5XSZ9NAXFQHDN6B7CS24Y` | `01M8N5Y039Z0DQDWJ89AT8Z6VF`, `01M8N5Y6KRPZ9WDCX5G7WMYCAD`, `01M8N5YCA5KMR50MSZNCERDA7E` |
+| `cm4-masked-naive-pic-1pct-randco2-rs1` | `01M8N5YJNHGKTBW9Q87E8SK140` | `01M8N5YRAF3D8GS0DGMP7Y35VB` | `01M8N5YY28MZVEWFCBNP4D5KWP`, `01M8N5Z3P3Y23M7K17TJV2DMN1`, `01M8N5Z9TWNGZ64T11RN931KE1` |
 
 ### Epoch-1 evaluations (2026-11-24/25)
 
