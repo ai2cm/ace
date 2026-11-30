@@ -114,3 +114,7 @@ evaluate_randco2_members cm4-masked-naive-pic-1pct 01M4J32EDGBPFNG7W8PSANBFQN
 # "<run>-" filter, so the lines above are not resubmitted).
 evaluate_all_scenarios cm4-control-pic-1pct-rs1           01M8E6Z3Q75ZGA97ZX04EV2C37
 evaluate_all_scenarios cm4-control-pic-1pct-randco2-rs0   01M8EY5JPAHSB3CNVWJ0W2806A
+evaluate_all_scenarios cm4-control-pic-1pct-randco2-rs1   01M8GSZ0GTKERJ33SY8BCCT064
+evaluate_all_scenarios cm4-masked-naive-pic-1pct-rs1      01M8H0YECPRZHBJDZ9JER630PX
+evaluate_all_scenarios cm4-masked-naive-pic-1pct-randco2-rs0 01M8GT14RQ4E817675PJQ7FC3Z
+evaluate_all_scenarios cm4-masked-naive-pic-1pct-randco2-rs1 01M8H0WKJRVNVQ98W50CTSKG7S
