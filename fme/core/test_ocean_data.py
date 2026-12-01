@@ -433,17 +433,19 @@ def _wright97_ocean_data(data, deptho=DEPTHO, cell_area=True) -> OceanData:
 
 def _expected_eta_mano(data, deptho=DEPTHO) -> torch.Tensor:
     """eta - <eta>, eta = zos + C / RHO_0, by hand: dz from idepth and deptho,
-    area mean over mask_0 > 0 and finite zos.
+    area mean over mask_0 > 0, finite zos and finite rho at every wet level.
     """
     mask = _wright97_mask()
     C = torch.zeros_like(data["zos"])
+    wet_levels_finite = torch.ones_like(data["zos"], dtype=torch.bool)
     for k in range(N_LEVELS):
         z_top, z_bot = float(IDEPTH[k]), float(IDEPTH[k + 1])
         dz = (deptho.clamp(z_top, z_bot) - z_top) * mask[..., k]
         p = torch.tensor(RHO_0 * G_EARTH * 0.5 * (z_top + z_bot))
         rho = wright97_anomaly(S=data[f"so_{k}"], theta=data[f"thetao_{k}"], p=p)
         C = C + torch.where((mask[..., k] > 0) & rho.isfinite(), rho * dz, 0.0)
-    wet = (mask[..., 0] > 0) & data["zos"].isfinite()
+        wet_levels_finite &= (mask[..., k] == 0) | rho.isfinite()
+    wet = (mask[..., 0] > 0) & data["zos"].isfinite() & wet_levels_finite
     w = _cell_area().area_weights_m2 * wet
     eta = data["zos"].nan_to_num() + C / RHO_0
     mean = (eta * w).sum((-2, -1), keepdim=True) / w.sum((-2, -1), keepdim=True)
@@ -509,14 +511,17 @@ def test_manometric_sea_level_wright97_nan_zos_in_wet_cell():
     assert eta_mano[0, 0, 1:].isfinite().sum() == (N_LAT - 1) * N_LON - 1
 
 
-def test_manometric_sea_level_wright97_nan_wet_level_counts_as_zero():
+def test_manometric_sea_level_wright97_nan_wet_level_is_nan():
+    clean = _wright97_ocean_data(_wright97_data()).manometric_sea_level_wright97
     data = _wright97_data()
     data["thetao_1"][0, 0, 3, 2] = torch.nan
     ocean_data = _wright97_ocean_data(data)
     eta_mano = ocean_data.manometric_sea_level_wright97
-    assert eta_mano[0, 0, 3, 2].isfinite()
     torch.testing.assert_close(eta_mano, _expected_eta_mano(data), equal_nan=True)
-    # unlike eta_mano, any non-finite wet-level input makes the column's MLD NaN
+    nan_expected = clean.isnan()
+    nan_expected[0, 0, 3, 2] = True
+    assert torch.equal(eta_mano.isnan(), nan_expected)
+    torch.testing.assert_close(eta_mano[1], clean[1], equal_nan=True)
     assert ocean_data.mld_wright97[0, 0, 3, 2].isnan()
 
 
