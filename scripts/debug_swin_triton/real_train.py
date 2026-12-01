@@ -10,7 +10,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from repro import _install_hooks  # noqa: E402
+import os  # noqa: E402
+
+from repro import _install_hooks, _patch_merging_s2d  # noqa: E402
 
 if __name__ == "__main__":
     config, kernel_dir = sys.argv[1], sys.argv[2]
@@ -18,6 +20,8 @@ if __name__ == "__main__":
     if overrides and overrides[0] == "--override":
         overrides = overrides[1:]
     _install_hooks(kernel_dir)
+    if os.environ.get("DEBUG_PATCH_MERGING") == "s2d":
+        _patch_merging_s2d()
 
     from fme.ace.train.train import main
     from fme.core.distributed.distributed import Distributed
