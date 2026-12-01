@@ -74,6 +74,9 @@ VARIANTS = {
     "mlp": _spec(mlp_layer="mlp"),
     "nocpbscale": _spec(use_cpb_scaling=False),
     "noskipproj": _spec(skip_projection=False),
+    # candidate fixes, same model as "full"
+    "full_nolsr": _spec(env={"DISABLE_LLVM_OPT": "disable-lsr"}),
+    "full_noscale": _spec(env={"TORCHINDUCTOR_DYNAMIC_SCALE_RBLOCK": "0"}),
     # forward only under no_grad in eval mode (the inference/validation graph)
     "full_eval": _spec(eval_only=True),
 }
@@ -93,12 +96,73 @@ def _set_inductor_config(settings):
         print(f"INDUCTOR_CONFIG {dotted}={value!r}", flush=True)
 
 
+def _install_hooks(kernel_dir):
+    """Save every Triton kernel source before it is compiled, and print every
+    autotuner config before it is compiled, so the last ones seen before an
+    abort identify the kernel and config that crashed the compiler."""
+    from torch._inductor import async_compile
+    from torch._inductor.runtime import triton_heuristics
+
+    if kernel_dir is not None:
+        kernel_dir = pathlib.Path(kernel_dir)
+        kernel_dir.mkdir(parents=True, exist_ok=True)
+        counter = [0]
+        original_triton = async_compile.AsyncCompile.triton
+
+        def triton(self, kernel_name, source_code, *a, **kw):
+            path = kernel_dir / f"{counter[0]:04d}__{kernel_name}.py"
+            path.write_text(source_code)
+            counter[0] += 1
+            return original_triton(self, kernel_name, source_code, *a, **kw)
+
+        async_compile.AsyncCompile.triton = triton
+
+    original_precompile = triton_heuristics.CachingAutotuner._precompile_config
+
+    def _precompile_config(self, cfg):
+        name = self.inductor_meta.get("kernel_name", "?")
+        print(f"PRECOMPILE {name} {cfg} size_hints={self.size_hints}", flush=True)
+        result = original_precompile(self, cfg)
+        print(f"PRECOMPILED {name}", flush=True)
+        return result
+
+    triton_heuristics.CachingAutotuner._precompile_config = _precompile_config
+
+
+def kernel(args):
+    """Compile one saved inductor Triton kernel source on its own."""
+    import torch
+    from torch._inductor.codecache import _load_triton_kernel_from_source
+    from torch._inductor.runtime.compile_tasks import _set_triton_ptxas_path
+
+    _set_inductor_config(json.loads(args.inductor) if args.inductor else {})
+    _install_hooks(None)
+    path = pathlib.Path(args.path)
+    name = args.name or path.stem.split("__", 1)[1]
+    torch.cuda.init()
+    props = torch.cuda.get_device_properties(0)
+    print(f"INFO gpu={props.name} sm={props.major}.{props.minor} "
+          f"sms={props.multi_processor_count}", flush=True)
+    _set_triton_ptxas_path()
+    autotuner = _load_triton_kernel_from_source(name, path.read_text())
+    autotuner.set_compile_info(None, False)
+    print(f"STAGE kernel_loaded {name} configs={len(autotuner.configs)}", flush=True)
+    autotuner.precompile(warm_cache_only=False)
+    print(f"STAGE kernel_precompiled n={len(autotuner.compile_results)}", flush=True)
+    print("STAGE done", flush=True)
+
+
 def child(args):
     import torch
 
     spec = json.loads(args.spec)
     torch.set_float32_matmul_precision("high")
     _set_inductor_config(spec.get("inductor", {}))
+    _install_hooks(args.kernel_dir)
+    if torch.cuda.is_available():
+        props = torch.cuda.get_device_properties(0)
+        print(f"INFO gpu={props.name} sm={props.major}.{props.minor} "
+              f"sms={props.multi_processor_count}", flush=True)
 
     from fme.ace.registry.swin_transformer import (
         NoiseConditionedSwinTransformerBuilder,
@@ -199,6 +263,8 @@ def _run_one(name, spec, out_dir, timeout):
         "child",
         "--spec",
         json.dumps(spec),
+        "--kernel-dir",
+        str(var_dir / "kernels"),
     ]
     start = time.time()
     with open(log, "w") as f:
@@ -211,9 +277,70 @@ def _run_one(name, spec, out_dir, timeout):
     return name, returncode, time.time() - start, log
 
 
+KERNEL_RUNS = {
+    "plain": {},
+    "llvm_dump": {"LLVM_IR_ENABLE_DUMP": "1"},
+    "no_lsr": {"DISABLE_LLVM_OPT": "disable-lsr"},
+    "no_scale_rblock": {"TORCHINDUCTOR_DYNAMIC_SCALE_RBLOCK": "0"},
+}
+
+
+def _kernel_followup(name, out_dir, timeout=600):
+    """Recompile the last kernel a failed variant saved, standalone."""
+    var_dir = out_dir / name
+    kernels = sorted((var_dir / "kernels").glob("*.py"))
+    if not kernels:
+        print(f"KERNEL {name}: no kernels saved")
+        return
+    last = kernels[-1]
+    print(f"KERNEL {name}: last kernel saved before failure: {last.name} "
+          f"({len(kernels)} saved)")
+    print(f"----- source of {last.name} -----")
+    print(last.read_text())
+    for run, extra_env in KERNEL_RUNS.items():
+        env = os.environ.copy()
+        env["TORCHINDUCTOR_COMPILE_THREADS"] = "1"
+        env["TORCHINDUCTOR_CACHE_DIR"] = f"/tmp/inductor_cache_{name}_k_{run}"
+        env["TRITON_KERNEL_DUMP"] = "1"
+        env["TRITON_DUMP_DIR"] = str(var_dir / f"kernel_{run}_triton_dump")
+        env.update(extra_env)
+        log = var_dir / f"kernel_{run}.log"
+        cmd = [sys.executable, "-X", "faulthandler",
+               str(pathlib.Path(__file__).resolve()), "kernel", "--path", str(last)]
+        with open(log, "w") as f:
+            try:
+                returncode = subprocess.run(
+                    cmd, stdout=f, stderr=subprocess.STDOUT, env=env, timeout=timeout
+                ).returncode
+            except subprocess.TimeoutExpired:
+                returncode = "TIMEOUT"
+        lines = log.read_text(errors="replace").splitlines()
+        print("-" * 100)
+        print(f"KERNEL_RUN {name} {run} env={extra_env} returncode={returncode} "
+              f"log_lines={len(lines)}")
+        if run == "llvm_dump":
+            headers = [line for line in lines if "IR Dump" in line or "Machine code" in line]
+            print(f"  {len(headers)} IR dump headers; last 25:")
+            for line in headers[-25:]:
+                print("  " + line[:300])
+            keep = [line for line in lines
+                    if line.startswith(("STAGE", "INFO", "PRECOMPILE", "python",
+                                        "Fatal", "  File", "Current thread"))
+                    or "Assertion" in line]
+            for line in keep[-60:]:
+                print("  " + line[:400])
+        else:
+            for line in lines[-60:]:
+                print("  " + line[:400])
+        sys.stdout.flush()
+
+
 def _report(name, returncode, seconds, log, spec, tail_lines):
     lines = log.read_text(errors="replace").splitlines()
     stages = [line for line in lines if line.startswith(("STAGE", "INFO", "INDUCTOR"))]
+    precompiles = [line for line in lines if line.startswith("PRECOMPILE ")]
+    if precompiles:
+        stages.append("LAST " + precompiles[-1])
     n_kernels = sum("Triton Kernel:" in line for line in lines)
     print("=" * 100)
     print(
@@ -232,7 +359,7 @@ def _report(name, returncode, seconds, log, spec, tail_lines):
         )
         if last is not None:
             print(f"----- last kernel logged before failure ({name}) -----")
-            for line in lines[last : last + 400]:
+            for line in lines[last : last + 150]:
                 print(line[:400])
         print(f"----- log tail ({name}) -----")
         for line in lines[-tail_lines:]:
@@ -278,6 +405,8 @@ def driver(args):
             results[name] = _report(
                 name, returncode, seconds, log, specs[name], args.tail
             )
+            if not results[name] and name in args.followup.split(","):
+                _kernel_followup(name, out_dir)
     print("=" * 100)
     print("SUMMARY")
     for name in specs:
@@ -290,6 +419,11 @@ def main():
     p_child = sub.add_parser("child")
     p_child.add_argument("--spec", required=True)
     p_child.add_argument("--no-compile", action="store_true")
+    p_child.add_argument("--kernel-dir", default=None)
+    p_kernel = sub.add_parser("kernel")
+    p_kernel.add_argument("--path", required=True)
+    p_kernel.add_argument("--name", default=None)
+    p_kernel.add_argument("--inductor", default="")
     p_driver = sub.add_parser("driver")
     p_driver.add_argument("--variants", default="")
     p_driver.add_argument("--extra", default="", help="JSON {name: spec overrides}")
@@ -297,9 +431,13 @@ def main():
     p_driver.add_argument("--timeout", type=int, default=1500)
     p_driver.add_argument("--tail", type=int, default=60)
     p_driver.add_argument("--out", default="/results")
+    p_driver.add_argument("--followup", default="full",
+                          help="variants whose last kernel is recompiled alone on failure")
     args = parser.parse_args()
     if args.command == "child":
         child(args)
+    elif args.command == "kernel":
+        kernel(args)
     else:
         driver(args)
 
