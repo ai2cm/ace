@@ -1,12 +1,16 @@
 # job_runner/evaluate.sh configs/experiments/<exper> . \
 #   --config-dir configs/experiments/cm4_eval/coupled/paper
 # Out-of-sample piControl (all training/validation dates < 0241-01-01), 6-h TC tracker
-# inputs and 5-day sst over |lat| <= 60 for TC wake statistics. Length and IC:
-# analysis/2026-11-11-1356-samudrace2-paper-figures/tc_eval_storage.py option (c)
-# (workspace repo): years_boot rounded up to a multiple of coupled_steps_in_memory,
-# latest YYYY-01-06 IC that fits before the stores' end.
+# inputs and 5-day sst over |lat| <= 60 for TC wake statistics. Length: 74 North Atlantic
+# season-years, L_req(NA) of Fig 09m.3 (analysis/2026-11-11-1356-samudrace2-paper-figures/
+# 09m-tc-enso-regression.md, workspace repo), rounded up to a multiple of
+# coupled_steps_in_memory; IC: latest YYYY-01-06 that fits before the stores' end.
+# Each experiments.txt row overrides experiment_dir with a unique GCS directory, e.g.
+#   experiment_dir=gs://vcm-ml-experiments/jamesd/<YYYY-MM-DD>-<slug>-paper-eval/coupled/<run>/piC-ic0276-74yr-tc
+# 5418 steps x 5 days = 0276-01-06 -> 0350-03-27 (74 x 73 = 5402 rounded up to 18 x 301);
+# the stores end at 0351-01-01, so an IC of 0277-01-06 does not fit.
 experiment_dir: /results
-n_coupled_steps: 3510  # --min-runtime 4h
+n_coupled_steps: 5418  # --min-runtime 7h
 coupled_steps_in_memory: 18
 checkpoint_path: /ckpt.tar
 logging:
@@ -36,7 +40,7 @@ loader:
           engine: zarr
   start_indices:
     times:
-    - '0302-01-06T00:00:00'
+    - '0276-01-06T00:00:00'
 data_writer:
   ocean:
     save_prediction_files: false
