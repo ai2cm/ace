@@ -408,11 +408,12 @@ def header(run: Run) -> str:
     ]
     if run.arch == SWIN:
         lines += [
-            "# Inductor compiles in the training process, not a worker pool: with",
-            "# the default pool all three first submissions died compiling the",
-            "# backward pass ('A compilation subprocess exited unexpectedly'),",
-            "# likely host OOM from 8 ranks' pools compiling the 1deg Swin at once.",
-            "# arg: --env TORCHINDUCTOR_COMPILE_THREADS=1",
+            "# Triton 3.6.0's LLVM Loop Strength Reduction aborts ('Value is not",
+            "# SCEVable!', llvm/llvm-project#114029, fixed upstream by #214902) on",
+            "# one backward kernel of the 1deg Swin (layer-norm + PatchMerging",
+            "# slice + DropPath backward at embed_dim 320); disable only LSR.",
+            "# Debugged on branch debug/swin-1deg-triton-scev.",
+            "# arg: --env DISABLE_LLVM_OPT=disable-lsr",
         ]
     return "\n".join(lines) + "\n"
 
