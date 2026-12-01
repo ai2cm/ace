@@ -49,7 +49,16 @@ BASE_4DEG = dict(
 def _spec(base=BASE_1DEG, img=(180, 360), **overrides):
     cfg = copy.deepcopy(base)
     extra = {}
-    for key in ("inductor", "env", "eval_only", "torch_logs", "triton_dump", "batch"):
+    for key in (
+        "inductor",
+        "env",
+        "eval_only",
+        "torch_logs",
+        "triton_dump",
+        "batch",
+        "timing_steps",
+        "patch_merging",
+    ):
         if key in overrides:
             extra[key] = overrides.pop(key)
     cfg.update(overrides)
@@ -77,6 +86,23 @@ VARIANTS = {
     # candidate fixes, same model as "full"
     "full_nolsr": _spec(env={"DISABLE_LLVM_OPT": "disable-lsr"}),
     "full_noscale": _spec(env={"TORCHINDUCTOR_DYNAMIC_SCALE_RBLOCK": "0"}),
+    "full_eval_nolsr": _spec(eval_only=True, env={"DISABLE_LLVM_OPT": "disable-lsr"}),
+    # default inductor compile worker pool (as in the first failed submission)
+    "full_pool": _spec(env={"TORCHINDUCTOR_COMPILE_THREADS": None}),
+    "full_nolsr_pool": _spec(
+        env={"TORCHINDUCTOR_COMPILE_THREADS": None, "DISABLE_LLVM_OPT": "disable-lsr"}
+    ),
+    # PatchMerging as a reshape/permute space-to-depth instead of four strided
+    # slices (monkeypatched here, same function), no env fix
+    "full_s2d": _spec(patch_merging="s2d"),
+    # 4deg at the effective batch of its training runs (2 per GPU x 2 members)
+    "4deg_b4": _spec(BASE_4DEG, (45, 90), batch=4),
+    "4deg_b4_nolsr": _spec(
+        BASE_4DEG, (45, 90), batch=4, env={"DISABLE_LLVM_OPT": "disable-lsr"}
+    ),
+    "nodroppath_nolsr": _spec(
+        drop_path_rate=0.0, env={"DISABLE_LLVM_OPT": "disable-lsr"}
+    ),
     # forward only under no_grad in eval mode (the inference/validation graph)
     "full_eval": _spec(eval_only=True),
 }
@@ -139,6 +165,9 @@ def kernel(args):
     _install_hooks(None)
     path = pathlib.Path(args.path)
     name = args.name or path.stem.split("__", 1)[1]
+    import triton
+
+    print(f"INFO triton={triton.__version__} at {triton.__file__}", flush=True)
     torch.cuda.init()
     props = torch.cuda.get_device_properties(0)
     print(f"INFO gpu={props.name} sm={props.major}.{props.minor} "
@@ -152,6 +181,35 @@ def kernel(args):
     print("STAGE done", flush=True)
 
 
+def _patch_merging_s2d():
+    """Replace PatchMerging.forward by an equivalent space-to-depth built from
+    reshape/permute, and check it against the strided-slice original."""
+    import torch
+
+    from fme.core.models.swin_transformer.swin_layers import PatchMerging
+
+    original = PatchMerging.forward
+
+    def forward(self, x):
+        B, H, W, C = x.shape
+        # (B, h, i, w, j, C) -> (B, h, w, j, i, C): channel block 2 * j + i,
+        # the order of cat([x[0::2, 0::2], x[1::2, 0::2], x[0::2, 1::2],
+        # x[1::2, 1::2]]) in the original
+        x = x.reshape(B, H // 2, 2, W // 2, 2, C)
+        x = x.permute(0, 1, 3, 4, 2, 5).reshape(B, H // 2, W // 2, 4 * C)
+        x = self.norm(x)
+        x = self.reduction(x)
+        return x
+
+    torch.manual_seed(1)
+    merge = PatchMerging(6, out_dim=5)
+    x = torch.randn(2, 8, 12, 6)
+    equal = torch.equal(original(merge, x), forward(merge, x))
+    print(f"INFO patch_merging=s2d equal_to_original={equal}", flush=True)
+    assert equal
+    PatchMerging.forward = forward
+
+
 def child(args):
     import torch
 
@@ -159,6 +217,8 @@ def child(args):
     torch.set_float32_matmul_precision("high")
     _set_inductor_config(spec.get("inductor", {}))
     _install_hooks(args.kernel_dir)
+    if spec.get("patch_merging") == "s2d":
+        _patch_merging_s2d()
     if torch.cuda.is_available():
         props = torch.cuda.get_device_properties(0)
         print(f"INFO gpu={props.name} sm={props.major}.{props.minor} "
@@ -239,10 +299,28 @@ def child(args):
             flush=True,
         )
         module.zero_grad()
+    n_timing = spec.get("timing_steps", args.timing_steps)
+    if n_timing:
+        times = []
+        for _ in range(n_timing + 3):
+            sync()
+            start = time.time()
+            forward(x, labels=labels).square().mean().backward()
+            sync()
+            times.append(time.time() - start)
+            module.zero_grad()
+        times = sorted(times[3:])
+        peak = torch.cuda.max_memory_allocated() / 2**30 if device.type == "cuda" else 0
+        print(
+            f"TIMING steps={n_timing} median_ms={1e3 * times[len(times) // 2]:.1f} "
+            f"min_ms={1e3 * times[0]:.1f} max_ms={1e3 * times[-1]:.1f} "
+            f"peak_mem_gib={peak:.1f}",
+            flush=True,
+        )
     print("STAGE done", flush=True)
 
 
-def _run_one(name, spec, out_dir, timeout):
+def _run_one(name, spec, out_dir, timeout, timing_steps=0):
     var_dir = out_dir / name
     var_dir.mkdir(parents=True, exist_ok=True)
     log = var_dir / "log.txt"
@@ -254,7 +332,11 @@ def _run_one(name, spec, out_dir, timeout):
     if spec.get("triton_dump"):
         env["TRITON_KERNEL_DUMP"] = "1"
         env["TRITON_DUMP_DIR"] = str(var_dir / "triton_dump")
-    env.update(spec.get("env", {}))
+    for key, value in spec.get("env", {}).items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
     cmd = [
         sys.executable,
         "-X",
@@ -265,6 +347,8 @@ def _run_one(name, spec, out_dir, timeout):
         json.dumps(spec),
         "--kernel-dir",
         str(var_dir / "kernels"),
+        "--timing-steps",
+        str(timing_steps),
     ]
     start = time.time()
     with open(log, "w") as f:
@@ -297,7 +381,32 @@ def _kernel_followup(name, out_dir, timeout=600):
           f"({len(kernels)} saved)")
     print(f"----- source of {last.name} -----")
     print(last.read_text())
-    for run, extra_env in KERNEL_RUNS.items():
+    _kernel_runs(name, last, var_dir, KERNEL_RUNS, timeout)
+
+
+def _kernel_file(args, out_dir):
+    """Compile a saved kernel standalone: as is, without LSR, and with other
+    triton versions installed to a side directory."""
+    path = pathlib.Path(args.kernel_file).resolve()
+    runs = {"plain": {}, "no_lsr": {"DISABLE_LLVM_OPT": "disable-lsr"}}
+    for version in filter(None, args.triton_versions.split(",")):
+        target = f"/tmp/triton_{version}"
+        pip = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-deps", "--target", target,
+             f"triton=={version}"],
+            capture_output=True, text=True,
+        )
+        print(f"PIP triton=={version} returncode={pip.returncode} "
+              f"{pip.stdout.strip().splitlines()[-1:]} {pip.stderr.strip()[-300:]}")
+        if pip.returncode == 0:
+            runs[f"triton_{version}"] = {"PYTHONPATH": target}
+    var_dir = out_dir / "kernel_file"
+    var_dir.mkdir(parents=True, exist_ok=True)
+    _kernel_runs("kernel_file", path, var_dir, runs, 600)
+
+
+def _kernel_runs(name, last, var_dir, kernel_runs, timeout):
+    for run, extra_env in kernel_runs.items():
         env = os.environ.copy()
         env["TORCHINDUCTOR_COMPILE_THREADS"] = "1"
         env["TORCHINDUCTOR_CACHE_DIR"] = f"/tmp/inductor_cache_{name}_k_{run}"
@@ -337,7 +446,9 @@ def _kernel_followup(name, out_dir, timeout=600):
 
 def _report(name, returncode, seconds, log, spec, tail_lines):
     lines = log.read_text(errors="replace").splitlines()
-    stages = [line for line in lines if line.startswith(("STAGE", "INFO", "INDUCTOR"))]
+    stages = [
+        line for line in lines if line.startswith(("STAGE", "INFO", "INDUCTOR", "TIMING"))
+    ]
     precompiles = [line for line in lines if line.startswith("PRECOMPILE ")]
     if precompiles:
         stages.append("LAST " + precompiles[-1])
@@ -383,7 +494,10 @@ def driver(args):
     if torch.cuda.is_available():
         print(f"gpu {torch.cuda.get_device_name(0)}")
     print(f"cpus {len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count()}")
-    names = args.variants.split(",")
+    if args.kernel_file:
+        _kernel_file(args, out_dir)
+        return
+    names = [name for name in args.variants.split(",") if name]
     specs = {}
     for name in names:
         specs[name] = copy.deepcopy(VARIANTS[name])
@@ -397,7 +511,7 @@ def driver(args):
     results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.parallel) as pool:
         futures = [
-            pool.submit(_run_one, name, spec, out_dir, args.timeout)
+            pool.submit(_run_one, name, spec, out_dir, args.timeout, args.timing_steps)
             for name, spec in specs.items()
         ]
         for future in concurrent.futures.as_completed(futures):
@@ -420,6 +534,7 @@ def main():
     p_child.add_argument("--spec", required=True)
     p_child.add_argument("--no-compile", action="store_true")
     p_child.add_argument("--kernel-dir", default=None)
+    p_child.add_argument("--timing-steps", type=int, default=0)
     p_kernel = sub.add_parser("kernel")
     p_kernel.add_argument("--path", required=True)
     p_kernel.add_argument("--name", default=None)
@@ -430,6 +545,11 @@ def main():
     p_driver.add_argument("--parallel", type=int, default=4)
     p_driver.add_argument("--timeout", type=int, default=1500)
     p_driver.add_argument("--tail", type=int, default=60)
+    p_driver.add_argument("--timing-steps", type=int, default=0)
+    p_driver.add_argument("--kernel-file", default="",
+                          help="compile this saved kernel standalone instead of variants")
+    p_driver.add_argument("--triton-versions", default="",
+                          help="also compile --kernel-file with these triton versions")
     p_driver.add_argument("--out", default="/results")
     p_driver.add_argument("--followup", default="full",
                           help="variants whose last kernel is recompiled alone on failure")
