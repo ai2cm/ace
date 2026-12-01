@@ -1,0 +1,26 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus
+# lifted randCO2 evals of coupled fto-jointunc-omuonnull-aadamw o0a1rs0 (SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc, 01M8R5EWRRGGM2CP69J6654BW0)
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3-sstblend|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3-sstblend|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3-sstblend|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-1xCO2-ic3|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3-sstblend|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3-sstblend|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3-sstblend|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-2xCO2-ic3|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3-sstblend|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3-sstblend|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3-sstblend|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3-sstblend|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3|ema_ckpt_0001|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_randco2-4xCO2-ic3|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
