@@ -188,3 +188,24 @@ rs1), `01M8ABJX8XWY2A3KDZX4NSM2G7` (control `pic-1pct` rs1), `01M8ABK2RFCJTN5ZG6
 (masked-naive randco2 rs0), `01M8ABK80JEZ3YX3CFZV2HC36F` (control randco2 rs0),
 `01M8ABKD5Y1ZRBVKDS4CMPQEGV` (masked-naive randco2 rs1), `01M8ABKJWMFSC43CTHEANXB6HY` (control
 randco2 rs1).
+
+### Snapshot evaluations (2026-11-30)
+
+The 1pctCO2 ramp, with no field writes, from eleven of the fine-tune snapshots (the snapshot table
+under Runs; `best_ckpt.tar` of each), under the run name `<run>-ep<epoch>`: `./run-ace-evaluator.sh -ep`
+(`evaluate_snapshot`). They write diagnostics only, to `<GCS root>/<run>-ep<epoch>-1pctco2`. The
+control randco2 rs1 epoch-16 snapshot is not evaluated, being two epochs from its final checkpoint.
+
+| run | epoch | snapshot dataset | `1pctco2` |
+|---|---|---|---|
+| `cm4-control-pic-1pct-rs1` | 20 | `01M8BKAJS0DQP23NA2BBS99W60` | `01M8Q4J25RX9QX9E03Z76GB4C8` |
+| `cm4-control-pic-1pct-rs1` | 34 | `01M8E3DQ02FC8S91CBMJYTPPS5` | `01M8Q4J73QM7NCY3RXQBWWG12T` |
+| `cm4-control-pic-1pct-rs1` | 43 | `01M8F9KGMC9HH99N04TN9YYDBX` | `01M8Q4JC2RCADF27TFBYN8775A` |
+| `cm4-masked-naive-pic-1pct-rs1` | 19 | `01M8CA8D08QPXF4D8VS2XCN1FY` | `01M8Q4JH092DRKAXPSWC0KNF5D` |
+| `cm4-control-pic-1pct-randco2-rs0` | 20 | `01M8BTG58E7ZA7K6Z6TCP92RVX` | `01M8Q4JNX50N9R1Z7NN6Z7EJRJ` |
+| `cm4-control-pic-1pct-randco2-rs0` | 30 | `01M8DZNSX7TQK6PX7AC8VT09N5` | `01M8Q4JTTP1MMNMBS5CE9AJDKY` |
+| `cm4-control-pic-1pct-randco2-rs0` | 37 | `01M8F4R3KKKFD5NTPSZ790H4CB` | `01M8Q4JZVSWVMQ83VCSZ2RKSW1` |
+| `cm4-masked-naive-pic-1pct-randco2-rs0` | 20 | `01M8DP8J0D8VS4GR7DTAZ8X9HM` | `01M8Q4K4Z8ASRMYAVP5B4206WN` |
+| `cm4-masked-naive-pic-1pct-randco2-rs0` | 30 | `01M8F1P38QCM8XM08X0MSTTPPQ` | `01M8Q4KA3P7G2K5C11XJZ0CFD2` |
+| `cm4-masked-naive-pic-1pct-randco2-rs0` | 36 | `01M8FW8H7NDCMRAAAVAVYN2VJV` | `01M8Q4KFBCCYSJWR1N9STHD8Z0` |
+| `cm4-masked-naive-pic-1pct-randco2-rs1` | 18 | `01M8C80FEKST6R1GXTE23E39Z9` | `01M8Q4KMHF9TKMDKZ9SA4KK2VM` |
