@@ -1,10 +1,10 @@
 group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus
 
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
-SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_piC-ic0151-200yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_piC-ic0151-200yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
+SamudrACEv2-onorcnull_a2p5adamw-fto-jointunc|o0a1rs0|01M8R5EWRRGGM2CP69J6654BW0|run_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
