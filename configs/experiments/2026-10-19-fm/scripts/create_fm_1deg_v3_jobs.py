@@ -406,6 +406,14 @@ def header(run: Run) -> str:
         "# are too large for the launch overhead CUDA graphs save to matter.",
         f"# arg: --env FME_COMPILE_MODE={COMPILE_MODE}",
     ]
+    if run.arch == SWIN:
+        lines += [
+            "# Inductor compiles in the training process, not a worker pool: with",
+            "# the default pool all three first submissions died compiling the",
+            "# backward pass ('A compilation subprocess exited unexpectedly'),",
+            "# likely host OOM from 8 ranks' pools compiling the 1deg Swin at once.",
+            "# arg: --env TORCHINDUCTOR_COMPILE_THREADS=1",
+        ]
     return "\n".join(lines) + "\n"
 
 
