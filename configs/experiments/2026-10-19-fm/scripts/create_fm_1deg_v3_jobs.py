@@ -24,10 +24,16 @@ only these changes (make_config asserts no other key path differs):
   input masking).
 - nc-swin-v2.2-v3: the 4deg v3 Swin (create_fm_v3_grid_jobs.py) model,
   optimizer, mix and masking, with the model scaled to 1deg:
-  - builder: the 4deg NoiseConditionedSwinTransformer block with patch_size
-    [2, 2], num_levels 3, embed_dim 320, num_heads [5, 10, 10, 5] and
-    padding pad_lat [8, 4], pad_lon [12, 12] (180 x 360 padded to 192 x 384,
-    96 x 192 tokens); `float32_matmul_precision: high`;
+  - builder: the 4deg NoiseConditionedSwinTransformer block (patch_size
+    [1, 1], embed_dim 256, num_heads [4, 8, 8, 4], window [4, 8]) with
+    num_levels 4 and padding pad_lat [8, 4], pad_lon [12, 12] (180 x 360
+    padded to 192 x 384 tokens, one per grid cell). The 4deg network's
+    stages (4, 8, 16 degree tokens, bottleneck 12 x 24) are kept at the
+    same physical scales, with 1 and 2 degree stages added: 77.0M params,
+    about 0.17x the 1deg SFNO's FLOPs (0.24x at 4deg). An earlier version
+    (patch [2, 2], num_levels 3, embed_dim 320, heads [5, 10, 10, 5],
+    111.9M params) used 0.078x the SFNO's FLOPs and was replaced;
+    `float32_matmul_precision: high`;
   - optimization: the 4deg Swin block (FusedAdam, weight decay 0.01, LR 1e-4,
     max_consecutive_non_finite_losses 5) with its 2-epoch staged warmup as
     per-iteration ConstantLR pieces of one epoch each at factors 0.01 and
@@ -130,7 +136,9 @@ ITERATIONS_PER_EPOCH = iterations_per_epoch(
 )
 assert ITERATIONS_PER_EPOCH == 12420
 
-# The 4deg Swin v3 builder, scaled to 1deg: 180 x 360 padded to 192 x 384.
+# The 4deg Swin v3 builder at 1deg: one token per grid cell as at 4deg, two
+# more levels so the 4deg stages keep their physical scales; 180 x 360
+# padded to 192 x 384 (a multiple of window x 2**num_levels).
 SWIN_PADDING = {
     "activate": True,
     "mode": "earth",
@@ -138,10 +146,10 @@ SWIN_PADDING = {
     "pad_lon": [12, 12],
 }
 SWIN_BUILDER_CHANGES: dict[str, object] = {
-    "patch_size": [2, 2],
-    "num_levels": 3,
-    "embed_dim": 320,
-    "num_heads": [5, 10, 10, 5],
+    "patch_size": [1, 1],
+    "num_levels": 4,
+    "embed_dim": 256,
+    "num_heads": [4, 8, 8, 4],
     "padding_conf": SWIN_PADDING,
 }
 
@@ -411,7 +419,8 @@ def header(run: Run) -> str:
             "# Triton 3.6.0's LLVM Loop Strength Reduction aborts ('Value is not",
             "# SCEVable!', llvm/llvm-project#114029, fixed upstream by #214902) on",
             "# one backward kernel of the 1deg Swin (layer-norm + PatchMerging",
-            "# slice + DropPath backward at embed_dim 320); disable only LSR.",
+            "# slice + DropPath backward, seen at patch 2 / embed_dim 320 and",
+            "# kept for the patch 1 / embed_dim 256 model); disable only LSR.",
             "# Debugged on branch debug/swin-1deg-triton-scev.",
             "# arg: --env DISABLE_LLVM_OPT=disable-lsr",
         ]
