@@ -646,6 +646,15 @@ class OptimizationDict(OptimizationABC):
             self.gscaler.load_state_dict(state["gscaler_state_dict"])
 
 
+_SHARED_OPTIMIZATION_FIELDS = (
+    "enable_automatic_mixed_precision",
+    "use_gradient_accumulation",
+    "checkpoint",
+)
+"""OptimizationConfig fields that act on the shared backward pass of a
+per-component optimization, so must agree across components."""
+
+
 @dataclasses.dataclass
 class OptimizationConfig:
     """
@@ -798,11 +807,49 @@ class OptimizationConfig:
             get_checkpoint=self.checkpoint.build,
             max_grad_norm=self.max_grad_norm,
         )
-        if self.resume_optimizer_ckpt_path is not None:
-            optimization.load_optimizer_state_for_finetuning(
-                _read_optimization_state(self.resume_optimizer_ckpt_path)
-            )
+        finetuning_state = self.read_finetuning_state()
+        if finetuning_state is not None:
+            optimization.load_optimizer_state_for_finetuning(finetuning_state)
         return optimization
+
+    def read_finetuning_state(self) -> dict[str, Any] | None:
+        """The optimization state at ``resume_optimizer_ckpt_path``, if set."""
+        if self.resume_optimizer_ckpt_path is None:
+            return None
+        return _read_optimization_state(self.resume_optimizer_ckpt_path)
+
+    def build_entry(self, modules: nn.ModuleList, max_epochs: int) -> _OptimizerEntry:
+        """One component's optimizer, scheduler and clip norm."""
+        optimizer, scheduler = self.build_optimizer_and_scheduler(modules, max_epochs)
+        return _OptimizerEntry(
+            optimizer=optimizer, scheduler=scheduler, max_grad_norm=self.max_grad_norm
+        )
+
+    def build_dict(self, entries: Mapping[str, _OptimizerEntry]) -> OptimizationDict:
+        """Combine per-component entries under this config's fields that act on
+        the shared backward pass (``_SHARED_OPTIMIZATION_FIELDS``).
+        """
+        return OptimizationDict(
+            entries,
+            enable_automatic_mixed_precision=self.enable_automatic_mixed_precision,
+            use_gradient_accumulation=self.use_gradient_accumulation,
+            get_checkpoint=self.checkpoint.build,
+        )
+
+    def validate_agrees_with(self, configs: Mapping[str, "OptimizationConfig"]):
+        """
+        Raises:
+            ValueError: If a field that acts on the shared backward pass
+                (``_SHARED_OPTIMIZATION_FIELDS``) differs between this config
+                and any of ``configs``.
+        """
+        for name in _SHARED_OPTIMIZATION_FIELDS:
+            values = {key: getattr(config, name) for key, config in configs.items()}
+            if any(value != getattr(self, name) for value in values.values()):
+                raise ValueError(
+                    f"optimization.<component>.{name} must agree across "
+                    f"components, got {values}."
+                )
 
     def get_state(self) -> Mapping[str, Any]:
         return dataclasses.asdict(self)
@@ -863,13 +910,6 @@ def _to_optimization_config(
     )
 
 
-_SHARED_OPTIMIZATION_FIELDS = (
-    "enable_automatic_mixed_precision",
-    "use_gradient_accumulation",
-    "checkpoint",
-)
-
-
 def validate_optimization_config_dict(
     configs: OptimizationConfigDict, keys: Collection[str]
 ) -> None:
@@ -885,14 +925,7 @@ def validate_optimization_config_dict(
             f"Per-component optimization needs exactly the keys {sorted(keys)}; "
             f"missing {sorted(missing)}, unknown {sorted(unknown)}."
         )
-    for name in _SHARED_OPTIMIZATION_FIELDS:
-        values = {key: getattr(config, name) for key, config in configs.items()}
-        first, *rest = values.values()
-        if any(value != first for value in rest):
-            raise ValueError(
-                f"optimization.<component>.{name} must agree across components, "
-                f"got {values}."
-            )
+    next(iter(configs.values())).validate_agrees_with(configs)
 
 
 def build_optimization_dict(
@@ -907,29 +940,15 @@ def build_optimization_dict(
     carry over from uncoupled configs.
     """
     validate_optimization_config_dict(configs, keys=modules.keys())
-    entries: dict[str, _OptimizerEntry] = {}
-    for key, component_modules in modules.items():
-        optimizer, scheduler = configs[key].build_optimizer_and_scheduler(
-            component_modules, max_epochs
-        )
-        entries[key] = _OptimizerEntry(
-            optimizer=optimizer,
-            scheduler=scheduler,
-            max_grad_norm=configs[key].max_grad_norm,
-        )
-    shared = next(iter(configs.values()))
-    optimization = OptimizationDict(
-        entries,
-        enable_automatic_mixed_precision=shared.enable_automatic_mixed_precision,
-        use_gradient_accumulation=shared.use_gradient_accumulation,
-        get_checkpoint=shared.checkpoint.build,
-    )
+    entries = {
+        key: configs[key].build_entry(component_modules, max_epochs)
+        for key, component_modules in modules.items()
+    }
+    optimization = next(iter(configs.values())).build_dict(entries)
     for key in modules:
-        path = configs[key].resume_optimizer_ckpt_path
-        if path is not None:
-            optimization.load_optimizer_state_for_finetuning(
-                key, _read_optimization_state(path)
-            )
+        finetuning_state = configs[key].read_finetuning_state()
+        if finetuning_state is not None:
+            optimization.load_optimizer_state_for_finetuning(key, finetuning_state)
     return optimization
 
 
