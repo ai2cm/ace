@@ -296,10 +296,53 @@ class OceanData:
         geometry, thetao, so = self._temperature_salinity_profiles("rho_wright97")
         return density_anomaly(thetao, so, geometry.idepth, geometry.mask)
 
+    def _steric_sea_level(self, label: str) -> torch.Tensor:
+        """``eta_steric = -C / RHO_0`` [m], ``C = sum_k rho_wright97_k * dz_k``;
+        NaN where ``mask_0 == 0`` or ``rho_wright97_k`` is NaN at a level with
+        ``mask_k > 0``.
+        """
+        geometry, thetao, so = self._temperature_salinity_profiles(label)
+        rho = density_anomaly(thetao, so, geometry.idepth, geometry.mask)
+        C = column_density_integral(rho, geometry.dz)
+        mask = geometry.mask.to(C.device)
+        wet_levels_finite = (rho.isfinite() | (mask == 0)).all(dim=-1)
+        valid = (mask.select(dim=-1, index=0) > 0) & wet_levels_finite
+        return torch.where(valid, -C / RHO_0, torch.nan)
+
+    @property
+    def steric_sea_level_wright97(self) -> torch.Tensor:
+        """Steric sea level [m] of the static column, Wright (1997).
+
+            C          = sum_k rho_wright97_k * dz_k             [kg m-2]
+            eta_steric = -C / RHO_0                              [m]
+
+        k: depth level; dz_k: the depth coordinate's ``dz``. NaN where
+        ``mask_0 == 0`` and where T or S is NaN at a level with ``mask_k > 0``
+        (as ``mld_wright97``).
+
+        Relative to a column of density ``RHO_0`` over the static levels (sea
+        surface at 0), as ``manometric_sea_level_wright97``, with which
+        ``zos - <zos> = eta_steric - <eta_steric> + eta_mano`` (<x> as there).
+        Not demeaned, and needs neither ``zos`` nor a cell area provider.
+
+        The static compressibility part of C scales with ``deptho`` and
+        dominates the field; gen - target differences and time anomalies are
+        the meaningful metrics, not the field itself.
+
+        Raises:
+            KeyError: If potential temperature or salinity is missing, or a
+                level of either; raised before the depth coordinate is checked,
+                so ``compute_ocean_derived_quantities`` skips it.
+            ValueError: If the depth coordinate is not a
+                ``HasOceanLayerGeometry``, or potential temperature or salinity
+                has more levels than it.
+        """
+        return self._steric_sea_level("steric_sea_level_wright97")
+
     @property
     def manometric_sea_level_wright97(self) -> torch.Tensor:
-        """Globally demeaned manometric sea level [m]: ``zos`` minus the steric
-        sea level, Wright (1997).
+        """Globally demeaned manometric sea level [m]: ``zos`` minus
+        ``steric_sea_level_wright97``, Wright (1997).
 
             C          = sum_k rho_wright97_k * dz_k               [kg m-2]
             eta_steric = -C / RHO_0                                [m]
@@ -308,9 +351,9 @@ class OceanData:
         k: depth level; dz_k: the depth coordinate's ``dz``; RHO_0: the
         Boussinesq reference density, also the reference of ``rho_wright97``,
         so ``eta_steric`` is relative to a column of uniform density RHO_0;
-        <x>: mean weighted by ``area_weights_m2`` over the cells where
-        ``mask_0 > 0``, ``zos`` is finite and T and S are finite at every level
-        with ``mask_k > 0`` (as ``mld_wright97``); NaN elsewhere.
+        <x>: mean weighted by ``area_weights_m2`` over the cells where ``zos``
+        and ``eta_steric`` are finite (``mask_0 > 0`` and T and S finite at
+        every level with ``mask_k > 0``, as ``mld_wright97``); NaN elsewhere.
 
         The decomposition of ``zos`` follows Gregory et al. (2019, Surv.
         Geophys.). ``eta_steric`` and ``eta_mano`` both integrate over the
@@ -342,17 +385,9 @@ class OceanData:
                 "area_weights_m2, needed for the mean of manometric_sea_level_wright97"
             )
         zos = self.sea_surface_height_above_geoid
-        geometry, thetao, so = self._temperature_salinity_profiles(
-            "manometric_sea_level_wright97"
-        )
-        rho = density_anomaly(thetao, so, geometry.idepth, geometry.mask)
-        C = column_density_integral(rho, geometry.dz)
-        mask = geometry.mask.to(C.device)
-        wet_levels_finite = (rho.isfinite() | (mask == 0)).all(dim=-1)
-        mask_0 = mask.select(dim=-1, index=0)
-        wet = (mask_0 > 0) & zos.isfinite() & wet_levels_finite
-        eta = torch.where(wet, zos, 0.0) + C / RHO_0
-        wet = wet.expand(eta.shape)
+        eta_steric = self._steric_sea_level("manometric_sea_level_wright97")
+        eta = zos - eta_steric
+        wet = eta.isfinite()
         area = area.to(device=eta.device, dtype=eta.dtype)
         mean = Distributed.get_instance().weighted_mean(
             eta, wet.to(eta.dtype) * area, dim=(-2, -1), keepdim=True
