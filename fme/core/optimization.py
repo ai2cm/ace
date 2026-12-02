@@ -5,6 +5,7 @@ import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeAlias
 
+import dacite
 import numpy as np
 import torch
 from torch import nn
@@ -813,6 +814,54 @@ class OptimizationConfig:
 
 OptimizationConfigDict: TypeAlias = dict[str, OptimizationConfig]
 """One OptimizationConfig per independently optimized component."""
+
+
+def parse_optimization_config(
+    value: OptimizationConfig | Mapping[str, Any], keys: Collection[str]
+) -> OptimizationConfig | OptimizationConfigDict:
+    """
+    Choose the form of ``value`` before dacite parses it, so an invalid
+    block raises its own error rather than dacite's ``UnionMatchError``.
+
+    Args:
+        value: An OptimizationConfig, or a mapping holding either one
+            OptimizationConfig's fields or one entry per component.
+        keys: The component names of the per-component form.
+
+    Returns:
+        The per-component form if ``value`` is a non-empty mapping whose keys
+        are all in ``keys``, else one OptimizationConfig (``{}`` included).
+
+    Raises:
+        ValueError: If ``value`` holds some but not only keys in ``keys``.
+    """
+    if isinstance(value, OptimizationConfig):
+        return value
+    if isinstance(value, Mapping) and set(value) & set(keys):
+        if set(value) <= set(keys):
+            return {key: _to_optimization_config(entry) for key, entry in value.items()}
+        raise ValueError(
+            "Optimization config mixes forms: the per-component form takes only "
+            f"the keys {sorted(keys)}, the single form only OptimizationConfig "
+            f"fields; got unexpected keys {sorted(set(value) - set(keys))} "
+            f"beside {sorted(set(value) & set(keys))}."
+        )
+    return _to_optimization_config(value)
+
+
+def _to_optimization_config(
+    value: OptimizationConfig | Mapping[str, Any],
+) -> OptimizationConfig:
+    if isinstance(value, OptimizationConfig):
+        return value
+    if not isinstance(value, Mapping):
+        raise TypeError(
+            f"Expected an OptimizationConfig or a mapping, got {type(value).__name__}."
+        )
+    return dacite.from_dict(
+        OptimizationConfig, dict(value), config=dacite.Config(strict=True)
+    )
+
 
 _SHARED_OPTIMIZATION_FIELDS = (
     "enable_automatic_mixed_precision",
