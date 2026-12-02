@@ -799,6 +799,9 @@ def test_evaluator_logs_correction_metrics_per_realm(tmp_path: pathlib.Path):
     # logged correction magnitude is nonzero
     for log in logs_with_magnitude:
         assert log[magnitude_key] > 0.0
+    # the clamp only raises values, so the signed mean is positive
+    mean_key = "inference/time_mean_norm/correction_mean/o_prog"
+    assert all(log[mean_key] > 0.0 for log in logs_with_magnitude)
     # the corrector-less atmosphere logs no correction metrics
     all_keys = {key for log in wandb_logs for key in log}
     correction_keys = {key for key in all_keys if "correction" in key}

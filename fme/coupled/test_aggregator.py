@@ -476,7 +476,7 @@ def test_inference_evaluator_aggregator_logs_correction_metrics_per_realm():
     )
     agg.record_batch(
         _make_correction_paired_data(
-            2, 2, n_time, ocean_delta=2.0, atmosphere_delta=3.0
+            2, 2, n_time, ocean_delta=2.0, atmosphere_delta=-3.0
         )
     )
     summary = agg.get_summary_logs()
@@ -486,6 +486,13 @@ def test_inference_evaluator_aggregator_logs_correction_metrics_per_realm():
     )
     assert summary["time_mean_norm/correction_magnitude/atmos_var"] == pytest.approx(
         3.0 / 2.0
+    )
+    # the signed mean keeps each realm's sign
+    assert summary["time_mean_norm/correction_mean/ocean_var"] == pytest.approx(
+        2.0 / 4.0
+    )
+    assert summary["time_mean_norm/correction_mean/atmos_var"] == pytest.approx(
+        -3.0 / 2.0
     )
 
 
@@ -608,5 +615,7 @@ def test_inference_evaluator_aggregator_inline_validation_drops_correction_serie
     summary = agg.get_summary_logs()
     assert "time_mean_norm/correction_magnitude/ocean_var" in summary
     assert "time_mean_norm/correction_magnitude/atmos_var" in summary
+    assert "time_mean_norm/correction_mean/ocean_var" in summary
+    assert "time_mean_norm/correction_mean/atmos_var" in summary
     series_keys = {key for log in inference_logs for key in log}
     assert not any("correction" in key for key in series_keys)
