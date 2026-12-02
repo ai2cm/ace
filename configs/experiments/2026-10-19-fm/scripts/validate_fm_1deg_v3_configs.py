@@ -25,7 +25,12 @@ import yaml
 # This checkout's fme, not whichever one the environment has installed.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4]))
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from create_fm_1deg_v3_jobs import ITERATIONS_PER_EPOCH, SWIN, Run, runs  # noqa: E402
+from create_fm_1deg_v3_jobs import (  # noqa: E402
+    ITERATIONS_PER_EPOCH,
+    SWIN_ARCHS,
+    Run,
+    runs,
+)
 
 from fme.ace.train.train_config import TrainConfig  # noqa: E402
 from fme.core.coordinates import (  # noqa: E402
@@ -133,9 +138,11 @@ def main() -> None:
         check_parse(run)
     print(f"  {len(all_runs)} configs parse; every normalization block per-cell")
     print("2. Swin LR schedule:")
-    check_schedule(load(Run(SWIN, 0)))
+    for arch in SWIN_ARCHS:
+        check_schedule(load(Run(arch, 0)))
     print("3. Swin builder at 180 x 360:")
-    check_swin_forward(load(Run(SWIN, 0)))
+    for arch in SWIN_ARCHS:
+        check_swin_forward(load(Run(arch, 0)))
     print("OK")
 
 

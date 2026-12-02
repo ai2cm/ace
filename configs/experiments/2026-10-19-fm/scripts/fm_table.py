@@ -4,7 +4,8 @@
   ace2-fm-1deg-2026-11-13), one row per arm (fm-e3sm-balanced, fm-era5);
 - the v3 runs (create_fm_1deg_v3_jobs.py, wandb group
   ace2-fm-1deg-v3-2026-12-01), one row per architecture (SFNO v3 balanced
-  mask off, Swin v2.2 v3 temperature mask on).
+  mask off, Swin v2.2 v3 temperature mask on, and the same Swin at
+  embed_dim 384).
 They were not submitted from the agent VM, so on the gantry backend (which
 sees only its own jobs) they come from the beaker shim instead
 (foreign_backend): the newest experiment of each name in its listing, its

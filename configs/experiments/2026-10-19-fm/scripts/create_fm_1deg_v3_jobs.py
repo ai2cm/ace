@@ -1,9 +1,12 @@
 """Generate the 1deg FM v3 run configs (wandb group ace2-fm-1deg-v3-2026-12-01).
 
-6 runs, the two 4deg v3 run families of create_fm_v3_jobs.py /
-create_fm_v3_grid_jobs.py ported to 1deg, seeds 0, 1, 2 each:
+9 runs, seeds 0, 1, 2 each: the two 4deg v3 run families of
+create_fm_v3_jobs.py / create_fm_v3_grid_jobs.py ported to 1deg, and a wider
+variant of the Swin one:
 - ace-train-config-1deg-nc-sfno-v3-fm-e3sm-balanced-c2-cellloss-s{seed}-maskoff
 - ace-train-config-1deg-nc-swin-v2.2-v3-fm-e3sm-temperature-c2-cellloss-s{seed}-maskon
+- ace-train-config-1deg-nc-swin-v2.2-v3-e384-fm-e3sm-temperature-c2-cellloss-
+  s{seed}-maskon
 
 Each is the running 1deg v2 recipe, base_configs/ace-train-config-1deg-nc-
 sfno-v2-fm-e3sm-balanced.yaml (data, label conditioning, batch, time buffer,
@@ -42,6 +45,12 @@ only these changes (make_config asserts no other key path differs):
   - label_sampling weights: create_fm_v3_grid_jobs.temperature_weights
     (alpha 0.7) over the 1deg training timesteps per label (LABEL_TIMESTEPS);
   - `input_dropout: {default: {max_masked_vars: 10}}` in the step config.
+- nc-swin-v2.2-v3-e384: nc-swin-v2.2-v3 with embed_dim 384 instead of 256
+  (bottleneck 768), num_heads unchanged (head dim 96), nothing else changed:
+  about 2.25x the Swin's FLOPs, near the 1deg SFNO's wall time. At matched
+  optimizer steps the 256 Swin trails the SFNO by more at 1deg than at 4deg
+  on every validation variable, and its 1deg memory (~54 GiB of 80) leaves
+  room for 1.5x width but not 2x depth (no gradient checkpointing, no AMP).
 
 The 1deg training timesteps per label are 4x the 4deg daily ones: the 1deg
 stores are 6-hourly (verify_fm_1deg_data.py checks this on Beaker; it cannot
@@ -102,9 +111,11 @@ PARENT_STATS_DIR = (
 
 SFNO = grid.SFNO  # nc-sfno-v3
 SWIN = grid.SWIN  # nc-swin-v2.2-v3
-ARCHS = (SFNO, SWIN)
-MIXES = {SFNO: "balanced", SWIN: "temperature"}
-MASKS = {SFNO: False, SWIN: True}
+SWIN_E384 = f"{SWIN}-e384"
+SWIN_ARCHS = (SWIN, SWIN_E384)
+ARCHS = (SFNO, *SWIN_ARCHS)
+MIXES = {SFNO: "balanced", SWIN: "temperature", SWIN_E384: "temperature"}
+MASKS = {SFNO: False, SWIN: True, SWIN_E384: True}
 NETWORK = "c2"
 LOSS = "cellloss"
 
@@ -152,6 +163,7 @@ SWIN_BUILDER_CHANGES: dict[str, object] = {
     "num_heads": [4, 8, 8, 4],
     "padding_conf": SWIN_PADDING,
 }
+SWIN_EMBED_DIMS = {SWIN: 256, SWIN_E384: 384}
 
 # 6-hourly timesteps per 4deg daily one (see the module docstring).
 STEPS_PER_DAY = 4
@@ -239,7 +251,7 @@ def swin_reference_4deg(seed: int) -> dict:
     return yaml.safe_load((RUN_CONFIGS_DIR / name).read_text())
 
 
-def swin_builder(reference: dict) -> dict:
+def swin_builder(reference: dict, arch: str) -> dict:
     builder = copy.deepcopy(reference["stepper"]["step"]["config"]["builder"])
     assert builder["type"] == "NoiseConditionedSwinTransformer"
     config = builder["config"]
@@ -247,6 +259,7 @@ def swin_builder(reference: dict) -> dict:
     assert set(SWIN_BUILDER_CHANGES) <= set(config)
     assert config["padding_conf"].keys() == SWIN_PADDING.keys()
     config.update(copy.deepcopy(SWIN_BUILDER_CHANGES))
+    config["embed_dim"] = SWIN_EMBED_DIMS[arch]
     return builder
 
 
@@ -347,6 +360,7 @@ ALLOWED_DIFFS = {
         "train_loader.label_sampling.weights",
     ),
 }
+ALLOWED_DIFFS[SWIN_E384] = ALLOWED_DIFFS[SWIN]
 
 
 def check_diff(parent: dict, cfg: dict, arch: str) -> set[str]:
@@ -375,12 +389,12 @@ def make_config(run: Run, stats_dir: str) -> dict:
     step = cfg["stepper"]["step"]["config"]
     assert "input_dropout" not in step
     step["normalization"] = make_normalization(step["normalization"], stats_dir)
-    if run.arch == SWIN:
+    if run.arch in SWIN_ARCHS:
         reference = swin_reference_4deg(run.seed)
         # Key order as in the 4deg Swin step config.
         step_keys = list(step)
         step_keys.insert(step_keys.index("builder"), "float32_matmul_precision")
-        step["builder"] = swin_builder(reference)
+        step["builder"] = swin_builder(reference, run.arch)
         step["float32_matmul_precision"] = "high"
         step["input_dropout"] = {"default": {"max_masked_vars": MAX_MASKED_VARS}}
         assert (
@@ -400,9 +414,10 @@ def make_config(run: Run, stats_dir: str) -> dict:
 
 def header(run: Run) -> str:
     changes = "seed, normalization (v3 c2-cellloss)"
-    if run.arch == SWIN:
+    if run.arch in SWIN_ARCHS:
+        model = "1deg Swin" if run.arch == SWIN else "1deg Swin, embed_dim 384"
         changes += (
-            ", model (1deg Swin), optimization (Swin warmup), temperature label"
+            f", model ({model}), optimization (Swin warmup), temperature label"
             " weights, input masking"
         )
     lines = [
@@ -414,7 +429,7 @@ def header(run: Run) -> str:
         "# are too large for the launch overhead CUDA graphs save to matter.",
         f"# arg: --env FME_COMPILE_MODE={COMPILE_MODE}",
     ]
-    if run.arch == SWIN:
+    if run.arch in SWIN_ARCHS:
         lines += [
             "# Triton 3.6.0's LLVM Loop Strength Reduction aborts ('Value is not",
             "# SCEVable!', llvm/llvm-project#114029, fixed upstream by #214902) on",
