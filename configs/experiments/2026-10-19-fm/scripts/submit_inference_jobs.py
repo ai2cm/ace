@@ -51,7 +51,9 @@ the 1deg configs (...-1deg-..., generate_inference_configs.py; any other
 --family is an error). Their jobs default to ai2/jupiter and ai2/titan
 (_inference_common.ARCH_CLUSTERS; ai2/saturn is refused, the compiled 1deg
 model fails on its A100s), compile without CUDA graphs (the configs'
-`# arg: --env FME_COMPILE_MODE=default`) and log to the wandb groups
+`# arg: --env FME_COMPILE_MODE=default`), run the eval suite on 4 GPUs under
+torchrun (its `# gpus: 4`: the 8-member weather entries do not fit one GPU at
+1deg; generate_inference_configs.one_deg_gpus) and log to the wandb groups
 ace2-fm-eval-1deg-2026-11-13 and ace2-fm-sst-perts-1deg-2026-11-13:
 
     python submit_inference_jobs.py --arch sfno-v2-1deg --family eval sst \

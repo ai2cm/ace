@@ -21,7 +21,11 @@
 # gantry args read from the config header); they differ only where inference
 # needs something else: 1 GPU and 50GiB shared memory instead of 2 GPUs and
 # 200GiB, WANDB_JOB_TYPE=inference, the checkpoint dataset mount, and a
-# single-process python entry point instead of torchrun.
+# single-process python entry point instead of torchrun. A config whose header
+# has a `# gpus: N` line (the 1deg eval suite, generate_inference_configs.py)
+# runs on N GPUs with 50GiB shared memory each, under torchrun (data parallel
+# over initial conditions; the configs write no per-timestep files, which fme
+# does not support on more than one GPU).
 
 set -e
 
@@ -96,11 +100,18 @@ if [[ "${SKIP_VALIDATE:-0}" != "1" ]]; then
   "${VALIDATE[@]}"
 fi
 
-# Extract additional gantry args from the config header, as run-ace-train.sh.
+# Extract additional gantry args from the config header, as run-ace-train.sh,
+# and the GPU count.
 extra_args=()
+n_gpus=1
 while IFS= read -r line; do
   [[ "$line" =~ ^#\ arg:\ (.*) ]] && extra_args+=(${BASH_REMATCH[1]})
+  [[ "$line" =~ ^#\ gpus:\ ([0-9]+)$ ]] && n_gpus=${BASH_REMATCH[1]}
 done < "$CONFIG_PATH"
+if (( n_gpus > 1 )); then
+  # --no-python: torchrun starts COMMAND as is, keeping python's -I.
+  COMMAND=(torchrun --nproc_per_node "$n_gpus" --no-python "${COMMAND[@]}")
+fi
 
 cluster_args=()
 for cluster in $BEAKER_CLUSTER; do
@@ -126,8 +137,8 @@ gantry run \
   --dataset-secret google-credentials:/tmp/google_application_credentials.json \
   "${checkpoint_args[@]}" \
   "${launch_args[@]}" \
-  --gpus 1 \
-  --shared-memory 50GiB \
+  --gpus "$n_gpus" \
+  --shared-memory "$((50 * n_gpus))GiB" \
   --weka climate-default:/climate-default \
   --budget ai2/atec-climate \
   --system-python \

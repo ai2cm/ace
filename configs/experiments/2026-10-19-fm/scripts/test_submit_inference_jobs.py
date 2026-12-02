@@ -25,6 +25,7 @@ from generate_inference_configs import (
     EVAL_SUITE_CONFIGS,
     FAMILIES,
     V3_C3_EVAL_CONFIG,
+    config_for_resolution,
     family_configs,
     weka_mounts,
 )
@@ -460,7 +461,22 @@ def test_1deg_arch_jobs_use_the_1deg_configs():
             submit.select_jobs([family], runs, "bestinf", ONE_DEG_ARCH)
 
 
-def test_1deg_configs_keep_the_4deg_durations():
+def test_only_the_1deg_eval_suite_runs_on_several_gpus():
+    gpus = {}
+    for path in INFERENCE_CONFIGS_DIR.glob("*.yaml"):
+        for line in path.read_text().splitlines():
+            if line.startswith("# gpus: "):
+                gpus[path.name] = int(line.removeprefix("# gpus: "))
+    suite = config_for_resolution(EVAL_SUITE_CONFIGS["eval"], "1deg")
+    assert gpus == {suite: 4}
+    cfg = yaml.safe_load((INFERENCE_CONFIGS_DIR / suite).read_text())
+    for entry in cfg["inferences"]:
+        n_ic = len(entry["config"]["loader"]["start_indices"]["times"])
+        assert n_ic % 4 == 0
+        assert n_ic // 4 * entry["config"]["n_ensemble_per_ic"] <= 16
+
+
+def test_1deg_configs_keep_the_4deg_entries_and_durations():
     configs = family_configs("eval") | family_configs("sst")
     for name, cfg in configs.items():
         if "-1deg-" not in name:
@@ -468,9 +484,11 @@ def test_1deg_configs_keep_the_4deg_durations():
         daily = configs[name.replace("-1deg-", "-4deg-")]
         if name.startswith("ace-eval-suite-"):
             daily_entries = {e["name"]: e["config"] for e in daily["inferences"]}
+            assert [e["name"] for e in cfg["inferences"]] == list(daily_entries)
             for entry in cfg["inferences"]:
                 old, new = daily_entries[entry["name"]], entry["config"]
                 assert new["n_forward_steps"] == 4 * old["n_forward_steps"]
+                assert new["n_ensemble_per_ic"] == old["n_ensemble_per_ic"]
                 assert new["loader"]["start_indices"] == old["loader"]["start_indices"]
                 for key in ("step_means", "ensembles"):
                     assert [s["step"] for s in new["aggregator"].get(key, [])] == [
