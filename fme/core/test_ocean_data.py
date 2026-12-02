@@ -579,14 +579,17 @@ def test_steric_sea_level_wright97_values_and_mask():
     torch.testing.assert_close(eta_steric[:, :, 1], single[:, :, 1])
 
 
-def test_steric_sea_level_wright97_nan_wet_level_counts_as_zero():
+def test_steric_sea_level_wright97_nan_wet_level_is_nan():
+    clean = _wright97_ocean_data(_wright97_data()).steric_sea_level_wright97
     data = _wright97_data()
     data["thetao_1"][0, 0, 3, 2] = torch.nan
-    eta_steric = _wright97_ocean_data(data).steric_sea_level_wright97
-    assert eta_steric[0, 0, 3, 2].isfinite()
-    expected = -_expected_column_density(data, dtype=torch.float64) / RHO_0
-    torch.testing.assert_close(
-        eta_steric[0, 0, 3, 2].double(), expected[0, 0, 3, 2], atol=1e-5, rtol=0
+    ocean_data = _wright97_ocean_data(data)
+    eta_steric = ocean_data.steric_sea_level_wright97
+    expected = clean.clone()
+    expected[0, 0, 3, 2] = torch.nan
+    torch.testing.assert_close(eta_steric, expected, equal_nan=True, atol=0, rtol=0)
+    assert torch.equal(
+        eta_steric.isnan(), ocean_data.manometric_sea_level_wright97.isnan()
     )
 
 
@@ -607,9 +610,11 @@ def test_steric_sea_level_wright97_sign(perturbation):
 def test_steric_plus_manometric_recovers_zos():
     data = _wright97_data()
     data["zos"][0, 0, 2, 3] = torch.nan
+    data["thetao_1"][1, 0, 3, 2] = torch.nan
     ocean_data = _wright97_ocean_data(data)
     eta_steric = ocean_data.steric_sea_level_wright97
-    wet = (_wright97_mask()[..., 0] > 0) & data["zos"].isfinite()
+    wet = data["zos"].isfinite() & eta_steric.isfinite()
+    assert not wet[0, 0, 2, 3] and not wet[1, 0, 3, 2]
     w = _cell_area().area_weights_m2 * wet
 
     def demeaned(x):
