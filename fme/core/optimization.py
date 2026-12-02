@@ -291,6 +291,10 @@ class Optimization(OptimizationABC):
     def learning_rate(self) -> float:
         return self.optimizer.param_groups[0]["lr"]
 
+    @property
+    def learning_rates(self) -> dict[str, float]:
+        return {}
+
     def set_mode(self, modules: nn.ModuleList):
         """
         Sets the mode of the module to train.
@@ -1032,6 +1036,10 @@ class NullOptimization(OptimizationABC):
     @property
     def learning_rate(self) -> float:
         return float("nan")
+
+    @property
+    def learning_rates(self) -> dict[str, float]:
+        return {}
 
     def set_learning_rate(self, lr: float):
         pass

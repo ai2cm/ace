@@ -50,12 +50,13 @@ class TrainStepperABC(abc.ABC, Generic[PS, BD, FD, SD, TO]):
         pass
 
     @property
+    @abc.abstractmethod
     def optimization_modules(self) -> OptimizationModules:
         """Modules handed to ``build_optimization``. Must hold the same
         parameters as ``modules``; a mapping gives each key its own optimizer
         when the optimization config is per-component.
         """
-        return self.modules
+        pass
 
     @abc.abstractmethod
     def get_state(self) -> dict[str, Any]:

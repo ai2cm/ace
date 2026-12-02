@@ -95,6 +95,10 @@ class _Stepper(TrainStepperABC["None", "_BatchData", "None", "None", "_TrainOutp
     def modules(self) -> torch.nn.ModuleList:
         return self._modules
 
+    @property
+    def optimization_modules(self) -> torch.nn.ModuleList:
+        return self.modules
+
     def get_state(self) -> dict[str, Any]:
         return {"modules": self._modules.state_dict()}
 
