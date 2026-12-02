@@ -7,11 +7,11 @@ from typing import Any, TypeVar
 import torch.distributed
 import torch.nn as nn
 import torch.utils.data
-import torch_harmonics as th
 from torch.nn import SyncBatchNorm
 from torch.nn.functional import pad
 from torch.nn.parallel import DistributedDataParallel
 
+import fme.core.sht as th
 from fme.core import metrics
 from fme.core.device import get_device, in_dataloader_worker, using_gpu, using_srun
 from fme.core.disco import DiscreteContinuousConvS2
@@ -44,6 +44,15 @@ class TorchDistributed(DistributedBackend):
             # behind, GiB of it across several persistent worker pools per rank.
             self._rank, self.world_size = _rank_metadata_from_env()
             return
+        # The NCCL watchdog polls each collective's CUDA events on its own
+        # thread and by default rethrows any CUDA error it meets there; an
+        # exception on a thread with no handler is a std::terminate, killing
+        # the rank instantly and bypassing the shutdown path's settle and
+        # grace periods (five ranks died this way, mid-shutdown, in the
+        # 2026-08-13 preemption fabric fault). The same error still surfaces
+        # on the main thread at its next sync of that work, so the watchdog
+        # is downgraded to logging. Read once, at process group construction.
+        os.environ.setdefault("TORCH_NCCL_RETHROW_CUDA_ERRORS", "0")
         if "RANK" in os.environ and not using_srun():  # we were executed with torchrun
             if not torch.distributed.is_initialized():
                 if using_gpu():
@@ -153,6 +162,27 @@ class TorchDistributed(DistributedBackend):
         torch.distributed.gather(tensor, gather_list)
         return gather_list
 
+    def data_parallel_gather(
+        self,
+        tensor: torch.Tensor,
+        gather_list: list[torch.Tensor] | None = None,
+    ) -> list[torch.Tensor] | None:
+        return self.gather(tensor, gather_list)
+
+    def data_parallel_scatter(
+        self,
+        tensor: torch.Tensor,
+        scatter_list: list[torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        torch.distributed.scatter(tensor, scatter_list)
+        return tensor
+
+    def data_parallel_gather_object(self, obj: T) -> list[T] | None:
+        return self.gather_object(obj)
+
+    def data_parallel_broadcast_object(self, obj: T | None) -> T:
+        return self.scatter_object(obj)
+
     def gather_object(self, obj: T) -> list[T] | None:
         """Gather a picklable object over all ranks."""
         gather_list: list[Any] | None = (
@@ -256,6 +286,17 @@ class TorchDistributed(DistributedBackend):
             return
         logger.info(f"Shutting down rank {self.rank}")
         torch.distributed.destroy_process_group()
+
+    def abort(self):
+        if not torch.distributed.is_initialized():
+            return
+        # Aborts every process group's communicators; NCCL's abort is designed
+        # to be called from a second thread while collectives are in flight.
+        # torch suggests turning TORCH_NCCL_ASYNC_ERROR_HANDLING off around
+        # this call so its watchdog cannot abort concurrently; we leave the
+        # default because ace's 30-minute collective timeout cannot expire
+        # inside the seconds-long window between this abort and the exit.
+        torch.distributed.distributed_c10d._abort_process_group()
 
 
 def _gather_irregular(

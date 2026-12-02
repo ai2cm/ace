@@ -2,8 +2,8 @@ from typing import TypeVar
 
 import torch
 import torch.nn as nn
-import torch_harmonics as th
 
+import fme.core.sht as th
 from fme.core import metrics
 from fme.core.disco import DiscreteContinuousConvS2
 
@@ -80,6 +80,30 @@ class NonDistributed(DistributedBackend):
             return gather_list
         return [tensor]
 
+    def data_parallel_gather(
+        self,
+        tensor: torch.Tensor,
+        gather_list: list[torch.Tensor] | None = None,
+    ) -> list[torch.Tensor] | None:
+        return self.gather(tensor, gather_list)
+
+    def data_parallel_scatter(
+        self,
+        tensor: torch.Tensor,
+        scatter_list: list[torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        if scatter_list is not None:
+            tensor.copy_(scatter_list[0])
+        return tensor
+
+    def data_parallel_gather_object(self, obj: T) -> list[T] | None:
+        return [obj]
+
+    def data_parallel_broadcast_object(self, obj: T | None) -> T:
+        if obj is None:
+            raise ValueError("Root must provide an object to broadcast")
+        return obj
+
     def gather_object(self, obj: T) -> list[T] | None:
         return [obj]
 
@@ -137,4 +161,7 @@ class NonDistributed(DistributedBackend):
         return data.nanmean(dim=-1)
 
     def shutdown(self):
+        return
+
+    def abort(self):
         return

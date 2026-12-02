@@ -1,7 +1,7 @@
 import dataclasses
 import datetime
-from collections.abc import Callable
-from typing import Literal, Protocol
+from collections.abc import Callable, Mapping
+from typing import Any, Literal, Protocol
 
 import torch
 
@@ -179,6 +179,33 @@ class MoistureBudgetCorrection:
 
 
 @dataclasses.dataclass
+class SnowGainCap:
+    """Correction that caps the gain of a snow amount at frozen precipitation."""
+
+    snow_amount_name: str
+    timestep_seconds: float
+
+    def __call__(
+        self,
+        input_data: TensorMapping,
+        gen_data: TensorMapping,
+        forcing_data: TensorMapping,
+        corrector_state: CorrectorState | None,
+    ) -> tuple[TensorDict, CorrectorState | None]:
+        """
+        Returns:
+            A tuple whose ``TensorDict`` contains only the capped snow amount.
+        """
+        corrected = _cap_snow_gain(
+            input_data=input_data,
+            gen_data=gen_data,
+            snow_amount_name=self.snow_amount_name,
+            timestep_seconds=self.timestep_seconds,
+        )
+        return corrected, corrector_state
+
+
+@dataclasses.dataclass
 class TotalEnergyBudgetCorrection:
     """Correction that conserves an idealized total energy budget."""
 
@@ -318,7 +345,25 @@ class AtmosphereCorrectorConfig(CorrectorConfigABC):
             since frozen precipitation contributes to the surface energy flux via
             the latent heat of freezing. Defaults to False so that previously
             trained checkpoints, which did not apply this clip, are unaffected.
+        snow_gain_cap_name: If set, the name of a snow amount field (snow water
+            equivalent, kg/m**2) whose gain over a step is capped at the frozen
+            precipitation (``total_frozen_precipitation_rate``, kg/m**2/s) that
+            falls during the step: the generated snow amount is at most the
+            input snow amount plus the frozen precipitation rate times the
+            timestep. Snow loss is not constrained. Cells where the input snow
+            amount is NaN (outside a masked field's domain) are left unchanged.
+            Runs after the moisture budget correction, so the cap uses the
+            corrected, and if ``clip_frozen_precipitation`` is set clipped,
+            frozen precipitation rate. Requires the frozen precipitation rate to
+            be predicted. The cap compares the two fields cell by cell, so they
+            should share a per-area convention; precipitation per unit cell area
+            against snow per unit land area is a close approximation where the
+            precipitation rate is uniform within a cell.
     """
+
+    @classmethod
+    def remove_deprecated_keys(cls, state: Mapping[str, Any]) -> dict[str, Any]:
+        return dict(state)
 
     conserve_dry_air: bool = False
     zero_global_mean_moisture_advection: bool = False
@@ -335,6 +380,7 @@ class AtmosphereCorrectorConfig(CorrectorConfigABC):
     total_energy_budget_correction: EnergyBudgetConfig | None = None
     keep_gradient_through_clamps: bool = False
     clip_frozen_precipitation: bool = False
+    snow_gain_cap_name: str | None = None
 
     def _get_corrector(
         self,
@@ -384,6 +430,8 @@ class AtmosphereCorrectorConfig(CorrectorConfigABC):
                     clip_frozen_precipitation=self.clip_frozen_precipitation,
                 )
             )
+        if self.snow_gain_cap_name is not None:
+            corrections.append(SnowGainCap(self.snow_gain_cap_name, timestep_seconds))
         if self.total_energy_budget_correction is not None:
             corrections.append(
                 TotalEnergyBudgetCorrection(
@@ -690,3 +738,34 @@ def _energy_correction_factor(
         total_integrand, gen.surface_pressure
     )
     return correction_factor
+
+
+def _cap_snow_gain(
+    input_data: TensorMapping,
+    gen_data: TensorMapping,
+    snow_amount_name: str,
+    timestep_seconds: float,
+) -> TensorDict:
+    """
+    Cap the generated snow amount at the input snow amount plus frozen
+    precipitation over the timestep.
+
+    Where the input snow amount is NaN the generated value is returned unchanged.
+
+    Args:
+        input_data: The input data, which must contain the snow amount.
+        gen_data: The generated data, which must contain the snow amount and the
+            frozen precipitation rate.
+        snow_amount_name: Name of the snow amount field, in kg/m**2.
+        timestep_seconds: Timestep in seconds.
+    """
+    if "total_frozen_precipitation_rate" not in gen_data:
+        raise ValueError(
+            "snow_gain_cap_name is set, but total_frozen_precipitation_rate is not "
+            "predicted."
+        )
+    frozen_precipitation = AtmosphereData(gen_data).frozen_precipitation_rate
+    cap = input_data[snow_amount_name] + frozen_precipitation * timestep_seconds
+    gen_snow = gen_data[snow_amount_name]
+    capped = torch.where(torch.isnan(cap), gen_snow, torch.minimum(gen_snow, cap))
+    return {snow_amount_name: capped}

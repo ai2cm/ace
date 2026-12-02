@@ -23,34 +23,66 @@ from fme.core.distributed.torch_distributed import (
 
 
 @pytest.mark.medium_duration
-def test_context_tears_down_the_backend_on_sigterm():
+def test_context_aborts_the_backend_on_sigterm():
     """Every entrypoint wraps its work in `Distributed.context()`.
 
-    Handling the signal here rather than in the Trainer is what puts a graceful
-    teardown on the inference and evaluation paths, and on the startup phase of
-    training before the Trainer exists.
+    Handling the signal here rather than in the Trainer is what covers the
+    inference and evaluation paths, and the startup phase of training before
+    the Trainer exists.
 
     Runs in a subprocess because the test session is itself already inside a
-    `Distributed.context()`, which refuses to nest.
+    `Distributed.context()`, which refuses to nest, and because the abort ends
+    in `os._exit`.
     """
     program = textwrap.dedent(
         """
-        import signal
+        import signal, threading
         from fme.core.distributed import Distributed
-        from fme.core.distributed.shutdown import add_post_shutdown_callback
 
-        Distributed.get_instance().shutdown = lambda: print("shutdown")
+        instance = Distributed.get_instance()
+        instance.abort = lambda: print("abort", flush=True)
+        # the listener is only installed for real multi-rank jobs
+        instance.is_distributed = lambda: True
         with Distributed.context():
-            add_post_shutdown_callback(lambda: print("callback"))
             signal.raise_signal(signal.SIGTERM)
+            threading.Event().wait()  # the listener must end the process
         """
     )
     result = subprocess.run(
         [sys.executable, "-c", program], capture_output=True, timeout=120, text=True
     )
 
-    assert result.stdout.split() == ["shutdown", "callback"]
+    assert result.stdout.split() == ["abort"], result.stderr
     assert result.returncode == 128 + signal.SIGTERM
+
+
+@pytest.mark.medium_duration
+def test_context_leaves_signals_alone_when_not_distributed():
+    """A single process has no peers to protect.
+
+    Ctrl-C should keep raising KeyboardInterrupt -- with a traceback, `finally`
+    blocks and atexit hooks intact -- rather than becoming an abort-and-exit.
+    """
+    program = textwrap.dedent(
+        """
+        import signal
+        from fme.core.distributed import Distributed
+
+        before = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
+        with Distributed.context():
+            during = (
+                signal.getsignal(signal.SIGTERM),
+                signal.getsignal(signal.SIGINT),
+            )
+        print(before == during)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, timeout=120, text=True
+    )
+
+    assert result.stdout.split() == ["True"], result.stderr
+    assert result.returncode == 0
 
 
 @pytest.mark.medium_duration
@@ -124,6 +156,42 @@ def test_model_shutdown_still_cleans_up_when_the_process_group_is_gone(monkeypat
     ModelTorchDistributed.shutdown(SimpleNamespace(_rank=0))  # type: ignore[arg-type]
 
     assert cleaned == ["cleanup"]
+
+
+@pytest.mark.parametrize("backend_cls", [TorchDistributed, ModelTorchDistributed])
+def test_abort_is_a_noop_when_the_process_group_is_gone(monkeypatch, backend_cls):
+    """A termination signal can arrive during the normal end-of-run teardown.
+
+    `_abort_process_group` raises when there is no group left, which would turn
+    the pre-exit abort into a logged failure on the way out.
+    """
+    aborted = []
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: False)
+    monkeypatch.setattr(
+        torch.distributed.distributed_c10d,
+        "_abort_process_group",
+        lambda *args: aborted.append(args),
+    )
+
+    backend_cls.abort(SimpleNamespace(_rank=0))  # type: ignore[arg-type]
+
+    assert aborted == []
+
+
+@pytest.mark.parametrize("backend_cls", [TorchDistributed, ModelTorchDistributed])
+def test_abort_aborts_every_process_group(monkeypatch, backend_cls):
+    aborted = []
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(
+        torch.distributed.distributed_c10d,
+        "_abort_process_group",
+        lambda *args: aborted.append(args),
+    )
+
+    backend_cls.abort(SimpleNamespace(_rank=0))  # type: ignore[arg-type]
+
+    # called with no group: aborts all process groups, mesh subgroups included
+    assert aborted == [()]
 
 
 @pytest.mark.parametrize(
@@ -206,6 +274,80 @@ def test_scatter_object():
     assert scattered == {"key": "value"}
 
 
+@pytest.mark.parallel
+def test_data_parallel_gather():
+    dist = Distributed()
+    rank = dist.data_parallel_rank
+    n = dist.total_data_parallel_ranks
+    tensor = torch.full((2, 3), float(rank), device=get_device())
+    gathered = dist.data_parallel_gather(tensor)
+    if dist.is_data_parallel_root():
+        assert gathered is not None
+        assert len(gathered) == n
+        for r in range(n):
+            torch.testing.assert_close(gathered[r].cpu(), torch.full((2, 3), float(r)))
+    else:
+        assert gathered is None
+
+
+@pytest.mark.parallel
+def test_data_parallel_scatter():
+    dist = Distributed()
+    rank = dist.data_parallel_rank
+    n = dist.total_data_parallel_ranks
+    recv = torch.empty(2, 3, device=get_device())
+    if dist.is_data_parallel_root():
+        scatter_list = [
+            torch.full((2, 3), float(r), device=get_device()) for r in range(n)
+        ]
+    else:
+        scatter_list = None
+    result = dist.data_parallel_scatter(recv, scatter_list)
+    torch.testing.assert_close(result.cpu(), torch.full((2, 3), float(rank)))
+
+
+@pytest.mark.parallel
+def test_data_parallel_gather_object():
+    dist = Distributed()
+    rank = dist.data_parallel_rank
+    n = dist.total_data_parallel_ranks
+    gathered = dist.data_parallel_gather_object({"rank": rank})
+    if dist.is_data_parallel_root():
+        assert gathered is not None
+        assert len(gathered) == n
+        for r in range(n):
+            assert gathered[r] == {"rank": r}
+    else:
+        assert gathered is None
+
+
+@pytest.mark.parallel
+def test_data_parallel_broadcast_object():
+    dist = Distributed()
+    if dist.is_data_parallel_root():
+        obj = {"data": [1, 2, 3]}
+    else:
+        obj = None
+    result = dist.data_parallel_broadcast_object(obj)
+    assert result == {"data": [1, 2, 3]}
+
+
+@pytest.mark.parallel
+def test_data_parallel_gather_scatter_round_trip():
+    """Scatter the result of a gather and verify each rank recovers its data."""
+    dist = Distributed()
+    rank = dist.data_parallel_rank
+    original = torch.full((4, 5), float(rank), device=get_device())
+    gathered = dist.data_parallel_gather(original)
+    recv = torch.empty_like(original)
+    if dist.is_data_parallel_root():
+        assert gathered is not None
+        dist.data_parallel_scatter(recv, gathered)
+    else:
+        dist.data_parallel_scatter(recv)
+    torch.testing.assert_close(recv.cpu(), original.cpu())
+
+
 def test_non_distributed_gather():
     dist = Distributed()
     assert not dist.is_distributed()
@@ -214,6 +356,40 @@ def test_non_distributed_gather():
     assert gathered is not None, "Gathered tensor are none instead of List"
     assert len(gathered) == 1
     assert torch.allclose(gathered[0], tensor)
+
+
+def test_non_distributed_data_parallel_gather():
+    dist = Distributed()
+    tensor = torch.ones(2, 5, device=get_device()) * 3
+    gathered = dist.data_parallel_gather(tensor)
+    assert gathered is not None
+    assert len(gathered) == 1
+    assert torch.allclose(gathered[0], tensor)
+
+
+def test_non_distributed_data_parallel_scatter():
+    dist = Distributed()
+    recv = torch.empty(2, 5, device=get_device())
+    src = torch.ones(2, 5, device=get_device()) * 7
+    result = dist.data_parallel_scatter(recv, scatter_list=[src])
+    assert torch.allclose(result, src)
+
+
+def test_non_distributed_data_parallel_gather_object():
+    dist = Distributed()
+    result = dist.data_parallel_gather_object({"a": 1})
+    assert result == [{"a": 1}]
+
+
+def test_non_distributed_data_parallel_broadcast_object():
+    dist = Distributed()
+    result = dist.data_parallel_broadcast_object({"key": "val"})
+    assert result == {"key": "val"}
+
+
+def test_non_distributed_is_data_parallel_root():
+    dist = Distributed()
+    assert dist.is_data_parallel_root()
 
 
 def test_gather_irregular():

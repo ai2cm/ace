@@ -24,10 +24,10 @@ from typing import Any, TypeVar
 import torch
 import torch.distributed
 import torch.nn as nn
-import torch_harmonics.distributed as thd
 from torch.nn import SyncBatchNorm
 from torch.nn.parallel import DistributedDataParallel
 
+import fme.core.sht as thd
 from fme.core import metrics
 from fme.core.device import in_dataloader_worker, using_gpu, using_srun
 
@@ -108,6 +108,10 @@ class ModelTorchDistributed(DistributedBackend):
             self._data_rank = self._rank // spatial_size
             return
 
+        # Keep the NCCL watchdog from std::terminate-ing the rank on a CUDA
+        # error observed off the main thread; see the same setting in
+        # TorchDistributed.__init__ for the full rationale.
+        os.environ.setdefault("TORCH_NCCL_RETHROW_CUDA_ERRORS", "0")
         # Initialize PhysicsNeMo DistributedManager.
         DistributedManager.initialize()
         self._dm = DistributedManager()
@@ -207,10 +211,8 @@ class ModelTorchDistributed(DistributedBackend):
         Returns:
             tuple[slice, slice]: Slices for the local height and width.
         """
-        from torch_harmonics.distributed import compute_split_shapes
-
-        h_shapes = compute_split_shapes(h, self._h_size)
-        w_shapes = compute_split_shapes(w, self._w_size)
+        h_shapes = thd.compute_split_shapes(h, self._h_size)
+        w_shapes = thd.compute_split_shapes(w, self._w_size)
         h_start = sum(h_shapes[: self._h_rank])
         w_start = sum(w_shapes[: self._w_rank])
         return (
@@ -303,6 +305,54 @@ class ModelTorchDistributed(DistributedBackend):
         torch.distributed.gather(tensor, gather_list)
         return gather_list
 
+    def data_parallel_gather(
+        self,
+        tensor: torch.Tensor,
+        gather_list: list[torch.Tensor] | None = None,
+    ) -> list[torch.Tensor] | None:
+        dst = torch.distributed.get_global_rank(self._data_group, 0)
+        if gather_list is None and self._data_rank == 0:
+            gather_list = [tensor] + [
+                torch.empty_like(tensor) for _ in range(self._data_size - 1)
+            ]
+        torch.distributed.gather(tensor, gather_list, dst=dst, group=self._data_group)
+        return gather_list if self._data_rank == 0 else None
+
+    def data_parallel_scatter(
+        self,
+        tensor: torch.Tensor,
+        scatter_list: list[torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        src = torch.distributed.get_global_rank(self._data_group, 0)
+        torch.distributed.scatter(tensor, scatter_list, src=src, group=self._data_group)
+        return tensor
+
+    def data_parallel_gather_object(self, obj: T) -> list[T] | None:
+        dst = torch.distributed.get_global_rank(self._data_group, 0)
+        gather_list: list[Any] | None = (
+            [None for _ in range(self._data_size)] if self._data_rank == 0 else None
+        )
+        torch.distributed.gather_object(
+            obj, gather_list, dst=dst, group=self._data_group
+        )
+        return gather_list if self._data_rank == 0 else None
+
+    def data_parallel_broadcast_object(self, obj: T | None) -> T:
+        if self._data_rank == 0:
+            if obj is None:
+                raise ValueError(
+                    "Data-parallel root must provide an object to broadcast"
+                )
+            object_list: list[Any] | None = [obj for _ in range(self._data_size)]
+        else:
+            object_list = None
+        output_list: list[Any] = [None]
+        src = torch.distributed.get_global_rank(self._data_group, 0)
+        torch.distributed.scatter_object_list(
+            output_list, object_list, src=src, group=self._data_group
+        )
+        return output_list[0]
+
     def gather_object(self, obj: T) -> list[T] | None:
         """Gather a picklable object globally."""
         gather_list: list[Any] | None = (
@@ -313,7 +363,7 @@ class ModelTorchDistributed(DistributedBackend):
 
     def scatter_object(self, obj: T | None) -> T:
         """Scatter a picklable object from the root process to all processes."""
-        if self._data_rank == 0:
+        if self._rank == 0:
             if obj is None:
                 raise ValueError("Root process must provide an object to scatter")
             object_list = [obj for _ in range(self.total_ranks)]
@@ -471,3 +521,11 @@ class ModelTorchDistributed(DistributedBackend):
         if torch.distributed.is_initialized():
             logger.info("Shutting down rank %d", self._rank)
         DistributedManager.cleanup()
+
+    def abort(self):
+        if not torch.distributed.is_initialized():
+            return
+        # covers the manager's mesh subgroups too: passing no group aborts
+        # every registered process group. The manager's own state is left
+        # behind, but the process is about to exit.
+        torch.distributed.distributed_c10d._abort_process_group()

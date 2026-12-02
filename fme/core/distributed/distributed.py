@@ -7,11 +7,12 @@ from typing import TypeVar
 import torch
 
 from fme.core import metrics
+from fme.core.device import using_gpu
 
 from .base import DistributedBackend
 from .model_torch_distributed import ModelTorchDistributed
 from .non_distributed import NonDistributed
-from .shutdown import handle_termination_signals
+from .shutdown import abort_and_exit_on_termination, park_if_terminating
 from .torch_distributed import TorchDistributed
 
 logger = logging.getLogger(__name__)
@@ -75,15 +76,17 @@ class Distributed:
         shutdown of the distributed backend.
 
         Termination signals are handled for the lifetime of the context, so that
-        a preempted job tears the backend down instead of dropping its NVLink
-        peers. See `fme.core.distributed.shutdown`.
+        a preempted job aborts its communicators before exiting instead of
+        dropping its NVLink peers. See `fme.core.distributed.shutdown`. A
+        single-process job has no peers to protect and keeps the default signal
+        behavior (Ctrl-C raises KeyboardInterrupt and unwinds normally).
 
         Args:
-            handle_signals: Install the termination handler. Pass `False` only
+            handle_signals: Install the termination listener. Pass `False` only
                 when something else owns the process's response to SIGTERM and
                 SIGINT -- the test suite, which wraps the whole session in this
                 context and needs Ctrl-C to keep interrupting pytest rather than
-                becoming a caught teardown. Every entrypoint wants the default.
+                becoming an abort-and-exit. Every entrypoint wants the default.
         """
         if cls._entered:
             raise RuntimeError("Nested Distributed.context() is not supported.")
@@ -91,15 +94,22 @@ class Distributed:
         instance = cls.get_instance()
         try:
             with contextlib.ExitStack() as stack:
-                if handle_signals:
-                    stack.enter_context(handle_termination_signals(instance.shutdown))
-                yield
-        except BaseException:
-            # exit immediately to avoid hanging other ranks
-            # the OS should clean up resources based on the non-zero exit
-            raise  # re-raise the exception to avoid masking it
-        else:  # if no exception is raised, let root finish cleanup
-            instance.shutdown()
+                if handle_signals and instance.is_distributed():
+                    stack.enter_context(
+                        abort_and_exit_on_termination(
+                            instance.abort, drain=instance._drain_local_work
+                        )
+                    )
+                try:
+                    yield
+                except BaseException:
+                    # exit immediately to avoid hanging other ranks
+                    # the OS should clean up resources based on the non-zero exit
+                    raise  # re-raise the exception to avoid masking it
+                else:  # if no exception is raised, let root finish cleanup
+                    # inside the stack: the teardown is itself a collective, so
+                    # it must run while the listener still protects the process
+                    instance.shutdown()
         finally:
             cls._entered = False
 
@@ -206,13 +216,21 @@ class Distributed:
         """
         return self._distributed.total_ranks
 
+    @property
+    def has_spatial_parallelism(self) -> bool:
+        """Whether spatial co-ranks exist (world_size !=
+        total_data_parallel_ranks), meaning each rank holds only a shard of
+        the model's spatial state rather than a full copy.
+        """
+        return self.world_size != self.total_data_parallel_ranks
+
     def require_no_spatial_parallelism(self, msg: str) -> None:
         """Raise if spatial parallelism is active.
 
         Use this to guard code paths that are known to be incorrect
-        when spatial co-ranks exist (world_size > total_data_parallel_ranks).
+        when spatial co-ranks exist.
         """
-        if self.world_size != self.total_data_parallel_ranks:
+        if self.has_spatial_parallelism:
             raise SpatialParallelismNotImplemented(msg)
 
     def get_sampler(
@@ -347,6 +365,59 @@ class Distributed:
                 from the i-th process.
         """
         return self._distributed.gather(tensor, gather_list=gather_list)
+
+    def data_parallel_gather(
+        self,
+        tensor: torch.Tensor,
+        gather_list: list[torch.Tensor] | None = None,
+    ) -> list[torch.Tensor] | None:
+        """Gather a tensor from all data-parallel ranks to the data-parallel root.
+
+        Under spatial parallelism each spatial position gathers independently
+        across its data-parallel co-ranks.
+
+        Returns:
+            A list of tensors on the data-parallel root, ``None`` on other
+            data-parallel ranks.
+        """
+        return self._distributed.data_parallel_gather(tensor, gather_list=gather_list)
+
+    def data_parallel_scatter(
+        self,
+        tensor: torch.Tensor,
+        scatter_list: list[torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        """Scatter tensors from the data-parallel root to all data-parallel ranks.
+
+        Inverse of ``data_parallel_gather``. All ranks provide ``tensor`` (a
+        pre-allocated receive buffer). The data-parallel root also provides
+        ``scatter_list`` (one tensor per data-parallel rank).
+
+        Returns:
+            ``tensor``, populated with this rank's shard.
+        """
+        return self._distributed.data_parallel_scatter(
+            tensor, scatter_list=scatter_list
+        )
+
+    def data_parallel_gather_object(self, obj: T) -> list[T] | None:
+        """Gather a picklable object from all data-parallel ranks to the
+        data-parallel root.
+        """
+        return self._distributed.data_parallel_gather_object(obj)
+
+    def data_parallel_broadcast_object(self, obj: T | None) -> T:
+        """Broadcast a picklable object from the data-parallel root to all
+        data-parallel ranks.
+        """
+        result = self._distributed.data_parallel_broadcast_object(obj)
+        if result is None:
+            raise RuntimeError("data_parallel_broadcast_object returned None")
+        return result
+
+    def is_data_parallel_root(self) -> bool:
+        """Whether this rank is the root of its data-parallel group."""
+        return self._distributed.data_parallel_rank == 0
 
     def gather_global(
         self, tensor: torch.Tensor, global_shape, data_parallel_dim: int = 0
@@ -514,6 +585,33 @@ class Distributed:
 
     def shutdown(self):
         return self._distributed.shutdown()
+
+    def abort(self):
+        """Locally release the backend's communicators so this process can exit
+        without faulting its peers. Not collective, unlike `shutdown`, and safe
+        to call from a non-main thread.
+        """
+        return self._distributed.abort()
+
+    def park_if_terminating(self):
+        """
+        If we've received a termination signal, stop work and wait for termination.
+
+        The batch loops should call this once per batch or window. It returns
+        immediately unless a termination signal has arrived; if one has, it
+        drains this rank's device work, blocks, and the process exits from
+        the termination listener's thread. See
+        `fme.core.distributed.shutdown.park_if_terminating`.
+        """
+        park_if_terminating()
+
+    def _drain_local_work(self):
+        """Block until every kernel this rank has enqueued -- collectives
+        included -- has completed. On CPU there is nothing asynchronous to
+        drain.
+        """
+        if using_gpu():
+            torch.cuda.synchronize()
 
 
 singleton: Distributed | None = None

@@ -25,7 +25,7 @@ from fme.downscaling.predictors import (
     DenoisingMoEPredictor,
     PatchPredictionConfig,
     PatchPredictor,
-    check_input_shape_supported,
+    get_generation_model,
 )
 from fme.downscaling.requirements import DataRequirements
 from fme.downscaling.typing_ import FineResCoarseResPair
@@ -54,6 +54,7 @@ class Evaluator:
         )
 
         for i, batch in enumerate(self.data.get_generator()):
+            self.dist.park_if_terminating()
             with torch.no_grad():
                 logging.info(f"Generating predictions on batch {i + 1}")
                 outputs = self.model.generate_on_batch(batch, n_samples=self.n_samples)
@@ -115,6 +116,7 @@ class EventEvaluator:
         # since there is no batch parallelism in event evaluation.
         total_samples = self.dist.local_batch_size(self.n_samples)
         for start_idx in range(0, total_samples, self._max_sample_group):
+            self.dist.park_if_terminating()
             end_idx = min(start_idx + self._max_sample_group, total_samples)
             logging.info(
                 f"Generating samples {start_idx} to {end_idx} "
@@ -186,8 +188,9 @@ class EvaluatorConfig:
             self.experiment_dir, log_filename, config=config, resumable=True
         )
 
-    def _build_default_evaluator(self) -> Evaluator:
-        model = self.model.build()
+    def _build_default_evaluator(
+        self, model: DiffusionModel | DenoisingMoEPredictor
+    ) -> Evaluator:
         dataset = self.data.build(
             train=False,
             requirements=self.model.data_requirements,
@@ -195,23 +198,12 @@ class EvaluatorConfig:
         coarse_lon = dataset.coarse_extent_latlon_coords.lon
         # No-op when coarse_lon does not cross the prime meridian.
         model = model.with_rolled_lon(coarse_lon)
-        check_input_shape_supported(
-            model.coarse_shape,
+        evaluator_model = get_generation_model(
+            model,
             dataset.coarse_shape,
             self.patch,
             name="evaluator",
         )
-        evaluator_model: DiffusionModel | DenoisingMoEPredictor | PatchPredictor
-        if (dataset.coarse_shape[0] > model.coarse_shape[0]) or (
-            dataset.coarse_shape[1] > model.coarse_shape[1]
-        ):
-            evaluator_model = PatchPredictor(
-                model,
-                coarse_horizontal_overlap=self.patch.coarse_horizontal_overlap,
-            )
-        else:
-            evaluator_model = model
-
         return Evaluator(
             data=dataset,
             model=evaluator_model,
@@ -222,10 +214,8 @@ class EvaluatorConfig:
     def _build_event_evaluator(
         self,
         event_config: PairedEventConfig,
+        model: DiffusionModel | DenoisingMoEPredictor,
     ) -> EventEvaluator:
-        model = self.model.build()
-        evaluator_model: DiffusionModel | DenoisingMoEPredictor | PatchPredictor
-
         dataset = event_config.get_paired_gridded_data(
             base_data_config=self.data,
             requirements=self.model.data_requirements,
@@ -233,21 +223,12 @@ class EvaluatorConfig:
         coarse_lon = dataset.coarse_extent_latlon_coords.lon
         # No-op when coarse_lon does not cross the prime meridian.
         model = model.with_rolled_lon(coarse_lon)
-        check_input_shape_supported(
-            model.coarse_shape,
+        evaluator_model = get_generation_model(
+            model,
             dataset.coarse_shape,
             self.patch,
             name=f"event {event_config.name}",
         )
-        if (dataset.coarse_shape[0] > model.coarse_shape[0]) or (
-            dataset.coarse_shape[1] > model.coarse_shape[1]
-        ):
-            evaluator_model = PatchPredictor(
-                model=model,
-                coarse_horizontal_overlap=self.patch.coarse_horizontal_overlap,
-            )
-        else:
-            evaluator_model = model
 
         return EventEvaluator(
             event_name=event_config.name,
@@ -259,10 +240,13 @@ class EvaluatorConfig:
         )
 
     def build(self) -> list[Evaluator | EventEvaluator]:
-        default_evaluator = self._build_default_evaluator()
+        # Built once and shared by every evaluator: building per event puts a
+        # separate copy of the weights on the GPU for each event.
+        model = self.model.build()
+        default_evaluator = self._build_default_evaluator(model)
         event_evaluators = []
         for event_config in self.events or []:
-            event_evaluator = self._build_event_evaluator(event_config)
+            event_evaluator = self._build_event_evaluator(event_config, model)
             event_evaluators.append(event_evaluator)
         return [default_evaluator] + event_evaluators
 
