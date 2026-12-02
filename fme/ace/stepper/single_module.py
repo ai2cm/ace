@@ -1885,6 +1885,10 @@ class TrainStepper(
         return self._stepper.modules
 
     @property
+    def optimization_modules(self) -> nn.ModuleList:
+        return self.modules
+
+    @property
     def n_ic_timesteps(self) -> int:
         return self._stepper.n_ic_timesteps
 
