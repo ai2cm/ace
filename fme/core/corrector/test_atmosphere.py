@@ -17,6 +17,7 @@ from .atmosphere import (
     AtmosphereCorrectorConfig,
     EnergyBudgetConfig,
     _adjust_gen_dry_air_to_target,
+    _cap_snow_gain,
     _clip_frozen_precipitation,
     _force_conserve_moisture,
     _force_conserve_total_energy,
@@ -427,6 +428,66 @@ def test_frozen_precipitation_clip_runs_before_energy_correction():
     torch.testing.assert_close(corrected_gm_energy, expected_gm_energy)
 
 
+def test_cap_snow_gain():
+    # cells: gain above frozen precipitation, gain below it, loss, NaN input
+    input_data = {"snow": torch.tensor([10.0, 10.0, 10.0, float("nan")])}
+    gen_data = {
+        "snow": torch.tensor([20.0, 11.0, 5.0, 3.0]),
+        "total_frozen_precipitation_rate": torch.tensor([0.5, 0.5, 0.5, 0.5]),
+    }
+    capped = _cap_snow_gain(input_data, gen_data, "snow", timestep_seconds=4.0)
+    assert set(capped) == {"snow"}
+    torch.testing.assert_close(capped["snow"], torch.tensor([12.0, 11.0, 5.0, 3.0]))
+
+
+def test_cap_snow_gain_requires_frozen_precipitation():
+    data = {"snow": torch.zeros(2)}
+    with pytest.raises(ValueError, match="total_frozen_precipitation_rate"):
+        _cap_snow_gain(data, data, "snow", timestep_seconds=1.0)
+
+
+def _with_snow_gain_exceeding_frozen_precip(
+    input_data: TensorMapping, gen_data: TensorMapping, timestep_seconds: float
+) -> tuple[dict, dict]:
+    """Return copies of input_data and gen_data with a snow amount whose
+    generated gain exceeds any frozen precipitation the corrector can leave."""
+    snow_in = torch.full_like(gen_data["PRATEsfc"], 5.0)
+    max_precip = 10.0 * gen_data["PRATEsfc"].abs().max() + 1.0
+    return (
+        {**input_data, "snow": snow_in},
+        {**gen_data, "snow": snow_in + max_precip * timestep_seconds},
+    )
+
+
+def test_snow_gain_cap_uses_clipped_frozen_precipitation():
+    torch.manual_seed(0)
+    tensor_shape = (1, 5, 5)
+    input_data, gen_data, forcing_data, vertical_coord = _get_corrector_test_input(
+        tensor_shape
+    )
+    timestep = datetime.timedelta(days=1)
+    gen_data = _with_frozen_precip_exceeding_total(gen_data)
+    input_data, gen_data = _with_snow_gain_exceeding_frozen_precip(
+        input_data, gen_data, timestep.total_seconds()
+    )
+    config = AtmosphereCorrectorConfig(
+        zero_global_mean_moisture_advection=True,
+        moisture_budget_correction="advection_and_precipitation",
+        clip_frozen_precipitation=True,
+        snow_gain_cap_name="snow",
+    )
+    ops = LatLonOperations(
+        0.5 + torch.rand(size=(tensor_shape[-2], 1)).broadcast_to(size=tensor_shape)
+    )
+    corrector = config._build(ops, vertical_coord, timestep)
+    corrected = corrector(input_data, gen_data, forcing_data, None).corrected
+    expected = (
+        input_data["snow"]
+        + corrected["total_frozen_precipitation_rate"] * timestep.total_seconds()
+    )
+    torch.testing.assert_close(corrected["snow"], expected)
+
+
 def _get_corrector_test_input(
     tensor_shape, requires_grad=False, air_temperature_prefix="air_temperature_"
 ):
@@ -711,17 +772,22 @@ def _build_full_atmosphere_corrector(tensor_shape):
         force_positive_names=["PRATEsfc"],
         total_energy_budget_correction=EnergyBudgetConfig("constant_temperature", 1.0),
         clip_frozen_precipitation=True,
+        snow_gain_cap_name="snow",
     )
     input_data, gen_data, forcing_data, vertical_coord = _get_corrector_test_input(
         tensor_shape
     )
+    timestep = datetime.timedelta(seconds=3600)
     # frozen precip exceeds total precip so the moisture budget correction's
-    # frozen-precipitation clip has an effect.
+    # frozen-precipitation clip has an effect, and snow gains more than the
+    # frozen precip so the snow gain cap has an effect.
     gen_data = _with_frozen_precip_exceeding_total(gen_data)
+    input_data, gen_data = _with_snow_gain_exceeding_frozen_precip(
+        input_data, gen_data, timestep.total_seconds()
+    )
     ops = LatLonOperations(
         0.5 + torch.rand(size=(tensor_shape[-2], 1)).broadcast_to(size=tensor_shape)
     )
-    timestep = datetime.timedelta(seconds=3600)
     corrector = config._build(ops, vertical_coord, timestep)
     return corrector, input_data, gen_data, forcing_data
 
@@ -739,6 +805,7 @@ def test_atmosphere_corrector_config_fields_are_exercised():
         "total_energy_budget_correction",
         "keep_gradient_through_clamps",
         "clip_frozen_precipitation",
+        "snow_gain_cap_name",
         "corrector_disabled_epochs",  # inherited epoch-scheduling field
     }
     actual = {f.name for f in dataclasses.fields(AtmosphereCorrectorConfig)}
@@ -768,6 +835,7 @@ def test_atmosphere_corrector_delta_matches_modified_returns():
         "tendency_of_total_water_path_due_to_advection",
         "PRATEsfc",
         "total_frozen_precipitation_rate",
+        "snow",
         "air_temperature_0",
         "air_temperature_1",
     }
