@@ -56,8 +56,8 @@ class HasOceanDepthIntegral(Protocol):
 
 @runtime_checkable
 class HasOceanLayerGeometry(Protocol):
-    """Layer geometry of a depth coordinate, as needed by the wright97
-    variables.
+    """Layer geometry of a depth coordinate: interface depths, mask, layer
+    thicknesses and optional sea floor depth.
     """
 
     @property
@@ -206,18 +206,7 @@ class OceanData:
             * self.sea_surface_fraction
         )
 
-    def _layer_geometry(self, label: str) -> HasOceanLayerGeometry:
-        coord = self._depth_coordinate
-        # the depth coordinate is typed by depth_integral alone; the wright97
-        # variables also need its layer geometry
-        if not isinstance(coord, HasOceanLayerGeometry):
-            raise ValueError(
-                "A depth coordinate with idepth, mask, dz and deptho must be "
-                f"provided to compute {label}, got {type(coord).__name__}."
-            )
-        return coord
-
-    def _wright97_profiles(
+    def _temperature_salinity_profiles(
         self, label: str
     ) -> tuple[HasOceanLayerGeometry, torch.Tensor, torch.Tensor]:
         """``(geometry, thetao, so)``, the profiles with the depth coordinate's
@@ -231,7 +220,13 @@ class OceanData:
         """
         thetao = self.sea_water_potential_temperature
         so = self.sea_water_salinity
-        geometry = self._layer_geometry(label)
+        geometry = self._depth_coordinate
+        # typed by depth_integral alone; layer geometry is needed here
+        if not isinstance(geometry, HasOceanLayerGeometry):
+            raise ValueError(
+                "A depth coordinate with idepth, mask, dz and deptho must be "
+                f"provided to compute {label}, got {type(geometry).__name__}."
+            )
         nz = geometry.mask.shape[-1]
         for name, x in (("thetao", thetao), ("so", so)):
             if x.shape[-1] < nz:
@@ -265,7 +260,7 @@ class OceanData:
                 level below the reference layer), so
                 ``compute_ocean_derived_quantities`` skips it.
         """
-        geometry, thetao, so = self._wright97_profiles("mld_wright97")
+        geometry, thetao, so = self._temperature_salinity_profiles("mld_wright97")
         if thetao.shape[-1] < MLD_REF_LAYER + 2:
             # a level below the reference layer is missing, as a Stacker miss
             raise KeyError(
@@ -298,7 +293,7 @@ class OceanData:
             KeyError: If a level of potential temperature or salinity is
                 missing.
         """
-        geometry, thetao, so = self._wright97_profiles("rho_wright97")
+        geometry, thetao, so = self._temperature_salinity_profiles("rho_wright97")
         return density_anomaly(thetao, so, geometry.idepth, geometry.mask)
 
     @property
@@ -328,7 +323,9 @@ class OceanData:
                 ``HasOceanLayerGeometry``, or potential temperature or salinity
                 has more levels than it.
         """
-        geometry, thetao, so = self._wright97_profiles("steric_sea_level_wright97")
+        geometry, thetao, so = self._temperature_salinity_profiles(
+            "steric_sea_level_wright97"
+        )
         rho = density_anomaly(thetao, so, geometry.idepth, geometry.mask)
         C = column_density_integral(rho, geometry.dz)
         mask_0 = geometry.mask.select(dim=-1, index=0).to(C.device)
@@ -336,24 +333,27 @@ class OceanData:
 
     @property
     def manometric_sea_level_wright97(self) -> torch.Tensor:
-        """Globally demeaned manometric sea level [m], Wright (1997).
+        """Globally demeaned manometric sea level [m]: ``zos`` minus the steric
+        sea level, Wright (1997).
 
-            C        = sum_k rho_wright97_k * dz_k                [kg m-2]
-            eta_mano = zos + C / RHO_0 - <zos + C / RHO_0>        [m]
+            C          = sum_k rho_wright97_k * dz_k               [kg m-2]
+            eta_steric = -C / RHO_0                                [m]
+            eta_mano   = zos - eta_steric - <zos - eta_steric>     [m]
 
-        k: depth level; dz_k: the depth coordinate's ``dz``; <x>: mean weighted
-        by ``area_weights_m2`` over the cells where ``mask_0 > 0`` and ``zos``
-        is finite; NaN elsewhere. A NaN ``rho_wright97_k`` at a level with
-        ``mask_k > 0`` (NaN T or S) counts as 0 in C, as NaN integrands in
-        ``DepthCoordinate.depth_integral``; ``mld_wright97`` is NaN there.
+        k: depth level; dz_k: the depth coordinate's ``dz``; RHO_0: the
+        Boussinesq reference density, also the reference of ``rho_wright97``,
+        so ``eta_steric`` is relative to a column of uniform density RHO_0;
+        <x>: mean weighted by ``area_weights_m2`` over the cells where
+        ``mask_0 > 0``, ``zos`` is finite and T and S are finite at every level
+        with ``mask_k > 0`` (as ``mld_wright97``); NaN elsewhere.
 
-        With the steric sea level ``eta_steric = -C / RHO_0``,
-        ``zos = eta_steric + eta_mano`` up to <x> (Gregory et al. 2019, Surv.
-        Geophys.). Both integrate over the static column (sea surface at 0),
-        so ``eta_mano`` differs from bottom pressure / (RHO_0 * G_EARTH) minus
-        ``deptho`` by ``rho_wright97_0 * zos / RHO_0`` before the mean is
-        removed. A spatially uniform offset in ``zos`` cancels in the mean, so
-        ``zos`` and ``SSH`` give the same field.
+        The decomposition of ``zos`` follows Gregory et al. (2019, Surv.
+        Geophys.). ``eta_steric`` and ``eta_mano`` both integrate over the
+        static column (sea surface at 0), so ``eta_mano`` differs from bottom
+        pressure / (RHO_0 * G_EARTH) minus ``deptho`` by
+        ``rho_wright97_0 * zos / RHO_0`` before the mean is removed. A
+        spatially uniform offset in ``zos`` cancels in the mean, so ``zos`` and
+        ``SSH`` give the same field.
 
         The static compressibility part of C scales with ``deptho`` and
         dominates the field; gen - target differences and time anomalies are
@@ -377,11 +377,15 @@ class OceanData:
                 "area_weights_m2, needed for the mean of manometric_sea_level_wright97"
             )
         zos = self.sea_surface_height_above_geoid
-        geometry, thetao, so = self._wright97_profiles("manometric_sea_level_wright97")
+        geometry, thetao, so = self._temperature_salinity_profiles(
+            "manometric_sea_level_wright97"
+        )
         rho = density_anomaly(thetao, so, geometry.idepth, geometry.mask)
         C = column_density_integral(rho, geometry.dz)
-        mask_0 = geometry.mask.select(dim=-1, index=0).to(C.device)
-        wet = (mask_0 > 0) & zos.isfinite()
+        mask = geometry.mask.to(C.device)
+        wet_levels_finite = (rho.isfinite() | (mask == 0)).all(dim=-1)
+        mask_0 = mask.select(dim=-1, index=0)
+        wet = (mask_0 > 0) & zos.isfinite() & wet_levels_finite
         eta = torch.where(wet, zos, 0.0) + C / RHO_0
         wet = wet.expand(eta.shape)
         area = area.to(device=eta.device, dtype=eta.dtype)
