@@ -1,1 +1,4 @@
 group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
+
+SamudrACE2-ocean_hybridsstdiag|rs0|01M8T2YK8ZMQXJPA0MNEJCDCVZ|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+SamudrACE2-ocean_hybridsstdiag|rs0|01M8T2YK8ZMQXJPA0MNEJCDCVZ|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
