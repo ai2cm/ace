@@ -1,7 +1,7 @@
 group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
 
-SamudrACE2-ocean_hybridsstdiag-muon|rs0|01M8TG8N9Y1KHGGW9EDR4YQDMY|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
-SamudrACE2-ocean_hybridsstdiag-muon|rs0|01M8TG8N9Y1KHGGW9EDR4YQDMY|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+SamudrACE2-ocean_hybridsstdiag-muon|rs0|01M8TG8N9Y1KHGGW9EDR4YQDMY|run_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+SamudrACE2-ocean_hybridsstdiag-muon|rs0|01M8TG8N9Y1KHGGW9EDR4YQDMY|run_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 
 SamudrACE2-ocean_hybridsstdiag-muon|rs1|01M8TG918C0XEEAKBK06WR8NBR|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 SamudrACE2-ocean_hybridsstdiag-muon|rs1|01M8TG918C0XEEAKBK06WR8NBR|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
