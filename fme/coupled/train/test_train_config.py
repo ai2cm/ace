@@ -106,7 +106,7 @@ def _make_train_config_for_validation(
         validation=validation,
         stepper=_make_stepper_mock(),
         stepper_training=_make_stepper_training_mock(),
-        optimization=MagicMock(has_lr_schedule=False),
+        optimization=OptimizationConfig(),
         logging=MagicMock(),
         max_epochs=max_epochs,
         save_checkpoint=False,
@@ -130,7 +130,7 @@ def _make_train_config_for_inference(
         validation=_make_validation_config(),
         stepper=_make_stepper_mock(),
         stepper_training=_make_stepper_training_mock(),
-        optimization=MagicMock(has_lr_schedule=False),
+        optimization=OptimizationConfig(),
         logging=MagicMock(),
         max_epochs=max_epochs,
         save_checkpoint=False,
@@ -707,44 +707,6 @@ class TestGetInferenceCallback:
         assert "b/time_mean_norm/rmse/channel_mean" not in logs
 
 
-def _parse_optimization(optimization: dict[str, Any]):
-    hint = typing.get_type_hints(TrainConfig)["optimization"]
-    wrapper = dataclasses.make_dataclass("Wrapper", [("optimization", hint)])
-    return dacite.from_dict(
-        wrapper, {"optimization": optimization}, config=dacite.Config(strict=True)
-    ).optimization
-
-
-@pytest.mark.parametrize(
-    "optimization, expected_type",
-    [
-        ({}, OptimizationConfig),
-        ({"lr": 0.01}, OptimizationConfig),
-        ({"atmosphere": {"lr": 0.01}, "ocean": {}}, dict),
-    ],
-    ids=["empty", "single", "per_component"],
-)
-def test_train_config_optimization_union_parse(optimization, expected_type):
-    parsed = _parse_optimization(optimization)
-    assert type(parsed) is expected_type
-    if expected_type is dict:
-        assert all(isinstance(v, OptimizationConfig) for v in parsed.values())
-
-
-def test_train_config_optimization_union_hides_entry_error():
-    # dacite tries each union member and drops the per-member error, so an
-    # invalid entry surfaces as a UnionMatchError.
-    muon_without_adamw_lr = {"optimizer_type": "Muon"}
-    with pytest.raises(ValueError, match="adamw_lr"):
-        dacite.from_dict(
-            OptimizationConfig, muon_without_adamw_lr, config=dacite.Config(strict=True)
-        )
-    with pytest.raises(dacite.UnionMatchError):
-        _parse_optimization({"atmosphere": muon_without_adamw_lr, "ocean": {}})
-    with pytest.raises(dacite.UnionMatchError):
-        _parse_optimization(muon_without_adamw_lr)
-
-
 def _make_train_config_with_optimization(tmp_path, optimization, lr_tuning=None):
     return TrainConfig(
         train_loader=MagicMock(),
@@ -758,6 +720,103 @@ def _make_train_config_with_optimization(tmp_path, optimization, lr_tuning=None)
         experiment_dir=str(tmp_path),
         lr_tuning=lr_tuning,
     )
+
+
+_MUON_WITHOUT_ADAMW_LR = {"optimizer_type": "Muon"}
+
+
+@pytest.mark.parametrize(
+    "optimization",
+    [
+        {},
+        {"lr": 0.01},
+        {"lr_typo": 0.01},
+        _MUON_WITHOUT_ADAMW_LR,
+        {"atmosphere": {"lr": 0.01}, "ocean": {}},
+        {"atmosphere": _MUON_WITHOUT_ADAMW_LR, "ocean": {}},
+    ],
+    ids=[
+        "empty",
+        "single",
+        "single_typo",
+        "single_invalid",
+        "per_component",
+        "per_component_invalid",
+    ],
+)
+def test_train_config_optimization_passes_dacite_unparsed(optimization):
+    hint = typing.get_type_hints(TrainConfig)["optimization"]
+    wrapper = dataclasses.make_dataclass("Wrapper", [("optimization", hint)])
+    parsed = dacite.from_dict(
+        wrapper, {"optimization": optimization}, config=dacite.Config(strict=True)
+    ).optimization
+    assert parsed == optimization
+
+
+@pytest.mark.parametrize(
+    "optimization, expected_type",
+    [
+        ({}, OptimizationConfig),
+        ({"lr": 0.01}, OptimizationConfig),
+        (OptimizationConfig(lr=0.01), OptimizationConfig),
+        ({"atmosphere": {"lr": 0.01}, "ocean": {}}, dict),
+        (
+            {"atmosphere": OptimizationConfig(), "ocean": {"lr": 0.01}},
+            dict,
+        ),
+    ],
+    ids=["empty", "single", "single_built", "per_component", "per_component_mixed"],
+)
+def test_train_config_optimization_form(tmp_path, optimization, expected_type):
+    parsed = _make_train_config_with_optimization(tmp_path, optimization).optimization
+    assert type(parsed) is expected_type
+    if isinstance(parsed, dict):
+        assert set(parsed) == {"atmosphere", "ocean"}
+        assert all(isinstance(v, OptimizationConfig) for v in parsed.values())
+
+
+@pytest.mark.parametrize(
+    "optimization, error, match",
+    [
+        ({"lr_typo": 0.01}, dacite.UnexpectedDataError, "lr_typo"),
+        (_MUON_WITHOUT_ADAMW_LR, ValueError, "adamw_lr"),
+        (
+            {"atmosphere": {"lr_typo": 0.01}, "ocean": {}},
+            dacite.UnexpectedDataError,
+            "lr_typo",
+        ),
+        (
+            {"atmosphere": _MUON_WITHOUT_ADAMW_LR, "ocean": {}},
+            ValueError,
+            "adamw_lr",
+        ),
+        (
+            {"atmosphere": {}, "oceans": {}},
+            ValueError,
+            r"mixes forms.*\['oceans'\] beside \['atmosphere'\]",
+        ),
+        (
+            {"lr": 0.01, "atmosphere": {}},
+            ValueError,
+            r"mixes forms.*\['lr'\] beside \['atmosphere'\]",
+        ),
+        ({"Atmosphere": {}, "Ocean": {}}, dacite.UnexpectedDataError, "Ocean"),
+    ],
+    ids=[
+        "single_typo",
+        "single_invalid",
+        "per_component_typo",
+        "per_component_invalid",
+        "component_typo",
+        "mixed_forms",
+        "component_case",
+    ],
+)
+def test_train_config_optimization_error_names_cause(
+    tmp_path, optimization, error, match
+):
+    with pytest.raises(error, match=match):
+        _make_train_config_with_optimization(tmp_path, optimization)
 
 
 def test_train_config_rejects_lr_tuning_with_per_component_form(tmp_path):
