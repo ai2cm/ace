@@ -634,6 +634,10 @@ def test_wright97_skipped_without_profiles_or_layer_geometry():
         def depth_integral(self, integrand):
             return integrand.sum(dim=-1)
 
+        @property
+        def mask(self) -> torch.Tensor:
+            return torch.ones(2, 2, 1)
+
     out = compute_ocean_derived_quantities(
         {"zos": torch.zeros(1, 1, 2, 2)},
         depth_coordinate=IntegralOnly(),
