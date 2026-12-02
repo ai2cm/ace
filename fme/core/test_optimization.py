@@ -1135,6 +1135,47 @@ def test_optimization_load_state_rejects_dict_form():
         single.load_state(dict_form.get_state())
 
 
+def test_optimization_finetuning_rejects_dict_form():
+    modules = _two_component_modules()
+    single = OptimizationConfig().build(
+        nn.ModuleList([*modules["a"], *modules["b"]]), max_epochs=1
+    )
+    dict_form = build_optimization_dict(_dict_configs(), modules, max_epochs=1)
+    with pytest.raises(ValueError, match="one optimizer per component"):
+        single.load_optimizer_state_for_finetuning(dict_form.get_state())
+
+
+def test_optimization_dict_finetuning_rejects_single_form():
+    modules = _two_component_modules()
+    single = OptimizationConfig().build(
+        nn.ModuleList([*modules["a"], *modules["b"]]), max_epochs=1
+    )
+    dict_form = build_optimization_dict(_dict_configs(), modules, max_epochs=1)
+    with pytest.raises(ValueError, match="one optimizer over all components"):
+        dict_form.load_optimizer_state_for_finetuning("b", single.get_state())
+
+
+def test_optimization_dict_finetuning_changed_architecture_plain_error():
+    modules = _two_component_modules()
+    other = OptimizationConfig().build(
+        nn.ModuleList([nn.Linear(3, 1) for _ in range(3)]).to(fme.get_device()),
+        max_epochs=1,
+    )
+    dict_form = build_optimization_dict(_dict_configs(), modules, max_epochs=1)
+    with pytest.raises(ValueError, match="architecture") as excinfo:
+        dict_form.load_optimizer_state_for_finetuning("b", other.get_state())
+    assert "all components" not in str(excinfo.value)
+
+
+def test_optimization_dict_finetuning_rejects_missing_component():
+    modules = _two_component_modules()
+    dict_form = build_optimization_dict(_dict_configs(), modules, max_epochs=1)
+    state = dict_form.get_state()
+    del state["components"]["b"]
+    with pytest.raises(ValueError, match="no 'b' entry"):
+        dict_form.load_optimizer_state_for_finetuning("b", state)
+
+
 def test_optimization_dict_load_state_rejects_other_components():
     modules = _two_component_modules()
     dict_form = build_optimization_dict(_dict_configs(), modules, max_epochs=1)
@@ -1352,6 +1393,38 @@ def test_optimization_dict_set_learning_rate_not_supported():
 def test_validate_optimization_config_dict_rejects(configs, match):
     with pytest.raises(ValueError, match=match):
         validate_optimization_config_dict(configs, keys=("a", "b"))
+
+
+def test_build_optimization_dict_resume_from_per_component_ckpt(tmp_path: str):
+    x = torch.randn(5, 3).to(fme.get_device())
+    source_modules = _two_component_modules()
+    source = build_optimization_dict(_dict_configs(), source_modules, max_epochs=1)
+    for _ in range(3):
+        source.accumulate_loss(_summed_loss(source_modules, x))
+        source.step_weights()
+    ckpt_path = os.path.join(tmp_path, "ckpt.tar")
+    torch.save({"optimization": source.get_state()}, ckpt_path)
+
+    optimization = build_optimization_dict(
+        {
+            "a": OptimizationConfig(optimizer_type="AdamW", lr=0.01),
+            "b": OptimizationConfig(
+                optimizer_type="Adam", lr=0.05, resume_optimizer_ckpt_path=ckpt_path
+            ),
+        },
+        _two_component_modules(),
+        max_epochs=1,
+    )
+    assert optimization._entries["a"].optimizer.state_dict()["state"] == {}
+    source_state = source._entries["b"].optimizer.state_dict()["state"]
+    target_state = optimization._entries["b"].optimizer.state_dict()["state"]
+    assert set(target_state) == set(source_state)
+    for param_id in source_state:
+        for key in ("exp_avg", "exp_avg_sq"):
+            torch.testing.assert_close(
+                target_state[param_id][key], source_state[param_id][key]
+            )
+    assert optimization.learning_rates["b"] == 0.05
 
 
 def test_build_optimization_dict_resume_from_uncoupled_ckpt(tmp_path: str):

@@ -220,6 +220,10 @@ def _load_optimizer_state(
             group["foreach"] = foreach
 
 
+def _n_params(optimizer_state_dict: Mapping[str, Any]) -> int:
+    return sum(len(group["params"]) for group in optimizer_state_dict["param_groups"])
+
+
 def _load_optimizer_state_for_finetuning(
     optimizer: torch.optim.Optimizer, optimizer_state_dict: dict[str, Any]
 ) -> None:
@@ -392,12 +396,20 @@ class Optimization(OptimizationABC):
                 containing at least ``"optimizer_state_dict"``.
 
         Raises:
-            ValueError: If the checkpoint's parameter groups are not
-                structurally compatible with the freshly-built optimizer
-                (e.g. different group count or per-group parameter count),
-                or if one but not both of the checkpoint and the current
-                optimizer is Muon.
+            ValueError: If ``state`` holds one optimizer per component, if
+                the checkpoint's parameter groups are not structurally
+                compatible with the freshly-built optimizer (e.g. different
+                group count or per-group parameter count), or if one but not
+                both of the checkpoint and the current optimizer is Muon.
         """
+        if "components" in state:
+            raise ValueError(
+                "Optimization state at resume_optimizer_ckpt_path holds one "
+                f"optimizer per component ({sorted(state['components'])}); it "
+                "cannot load into a single optimizer. Use the per-component "
+                "optimization config and set each component's "
+                "resume_optimizer_ckpt_path."
+            )
         _load_optimizer_state_for_finetuning(
             self.optimizer, state["optimizer_state_dict"]
         )
@@ -590,6 +602,14 @@ class OptimizationDict(OptimizationABC):
         ``state`` is either a single-optimizer state (e.g. an uncoupled
         ``ckpt.tar``) or a per-component state holding ``key``. The shared
         GradScaler starts fresh.
+
+        Raises:
+            ValueError: If a per-component ``state`` has no ``key`` entry, or
+                a single-optimizer ``state`` holds as many parameters as all
+                components together (one optimizer saved over all
+                components), or the saved parameter groups do not match
+                component ``key``'s, or one
+                but not both of the saved and the current optimizer is Muon.
         """
         if "components" in state:
             if key not in state["components"]:
@@ -598,6 +618,21 @@ class OptimizationDict(OptimizationABC):
                     f"entry; it has {sorted(state['components'])}."
                 )
             state = state["components"][key]
+        else:
+            n_saved = _n_params(state["optimizer_state_dict"])
+            n_all = sum(
+                _n_params(entry.optimizer.state_dict())
+                for entry in self._entries.values()
+            )
+            if n_saved == n_all != _n_params(self._entries[key].optimizer.state_dict()):
+                raise ValueError(
+                    "Saved optimization state looks saved with one optimizer "
+                    f"over all components ({n_saved} parameters, the sum over "
+                    f"{sorted(self._entries)}); it cannot load into component "
+                    f"{key!r}. Set resume_optimizer_ckpt_path in a single "
+                    "optimization config instead, or give each component a "
+                    "per-component or uncoupled checkpoint."
+                )
         _load_optimizer_state_for_finetuning(
             self._entries[key].optimizer, state["optimizer_state_dict"]
         )
