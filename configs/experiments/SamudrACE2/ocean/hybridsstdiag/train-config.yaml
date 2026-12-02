@@ -1,16 +1,12 @@
-# SamudrACE2 ocean: 1deg CM4 hybrid-residual Samudra with SST as a diagnostic output.
-# Reproduces the training config of wandb ai2cm/ace-samudra-cm4/jrgclj2f
-# (samudra-ppad1deg-resid-ohc-ppad-sstdiag-fmean, beaker 01M5X11NEESVQ05K3105F2QC4Y),
-# launched from ace-exper 87a57655c
-# configs/experiments/2026-10-26-1deg-hybrid-sstdiag-ppad/resid-ohc-ppad-sstdiag-fmean-1deg.yaml,
-# with one change: stepper.input_masking.fill_value_overrides fills masked sea ice
-# fraction and sea ice volume with 0.0 instead of the normalizer mean.
+# job_runner/uncoupled_train.sh configs/experiments/SamudrACE2/ocean hybridsstdiag \
+#   --coupled_stats jamesd/2026-07-15-om4-1pctco2-1deg-coupled-stats \
+#   --eval-config-dir configs/experiments/SamudrACE2/eval/ocean
 experiment_dir: /results
 save_checkpoint: true
 validate_using_ema: true
 ema:
   decay: 0.999
-max_epochs: 75
+max_epochs: 60
 inference:
 - name: inference_1pct
   weight: 1.0
@@ -476,4 +472,3 @@ stepper:
         - thetao_16
         - thetao_17
         - thetao_18
-seed: 0
