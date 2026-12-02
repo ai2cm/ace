@@ -1,0 +1,109 @@
+# job_runner/evaluate.sh configs/experiments/<exper> . \
+#   --config-dir configs/experiments/cm4_eval/coupled/paper
+# OHC-corrector ablation pair (workspace .scratch/2026-12-01-2130-ohc-corrector-ml-role/ D4), ocean heat content
+# correction off. Twin: evaluator-config-piC-ic0301-10yr-ohccorr-on.yaml (identical except ocean_stepper_override).
+# ocean_stepper_override.corrector replaces the checkpoint's ocean corrector, and options not restated fall back to
+# defaults, so it restates every ocean correction of the nvp6c3zz and l0gmeyh5 training configs (identical in both)
+# except ocean_heat_content_correction. corrector_disabled_epochs (0 in training) is training-only and is not allowed here.
+# piControl from CM4 0301-01-01 (the date of inference-config-cm4-piControl-ic1-150yr.yaml), 10 yr, against
+# CM4 targets: the loader is the paper piC evaluators' (5-daily stores; start on their 5-day grid), so the
+# initial state and ocean forcing come from these stores, not the ic1 config's 1-daily IC store and static
+# ocean forcing file.
+# Outputs read by the figures:
+#   wandb inference/mean/weighted_mean_{gen,target}/<var> and <experiment_dir>/ocean/ reduced `mean`
+#     diagnostics: per-step global means of thetao_0..18, ocean_heat_content, hfds_total_area
+#   wandb inference/mean_norm/correction_series and reduced `mean_norm_correction` diagnostics: per-step
+#     signed weighted_correction_mean / weighted_correction_magnitude per corrected variable, in units
+#     of the ocean network normalizer's std (normalize(delta, apply_mean=False))
+#   wandb summary time_mean_norm/correction_mean/<var>, correction_magnitude/<var>; reduced
+#     `time_mean_norm_correction` diagnostics (with correction_map-<var>)
+#   zarr file ocean_ohc_thetao_monthly: monthly means, prediction and CM4 reference
+# experiment_dir is not set here: each experiments.txt row sets a unique GCS directory in its override column.
+n_coupled_steps: 730  # 10 yr of 5-day ocean steps
+coupled_steps_in_memory: 10
+checkpoint_path: /ckpt.tar
+ocean_stepper_override:
+  corrector:
+    type: ocean_corrector
+    config:
+      surface_energy_flux_correction:
+        method: prescribed_open_ocean
+      force_positive_names:
+      - so_0
+      - so_1
+      - so_2
+      - so_3
+      - so_4
+      - so_5
+      - so_6
+      - so_7
+      - so_8
+      - so_9
+      - so_10
+      - so_11
+      - so_12
+      - so_13
+      - so_14
+      - so_15
+      - so_16
+      - so_17
+      - so_18
+      - sea_ice_volume
+      sea_ice_fraction_correction:
+        sea_ice_fraction_name: ocean_sea_ice_fraction
+        land_fraction_name: land_fraction
+        remove_negative_ocean_fraction: false
+        zero_where_ice_free_names:
+        - sea_ice_volume
+        - sfdsi
+        - UI
+        - VI
+      zos_global_mean_correction:
+        reference_global_mean: -0.00013
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  log_to_file: true
+  project: ace-samudra-coupled-cm4
+  entity: ai2cm
+loader:
+  num_data_workers: 1
+  dataset:
+    ocean:
+      merge:
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-picontrol-1deg-coupled-ocean.zarr
+          engine: zarr
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-picontrol-1deg-ocean-5daily.zarr
+          engine: zarr
+    atmosphere:
+      merge:
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-picontrol-1deg-coupled-atmosphere.zarr
+          engine: zarr
+        - data_path: /climate-default
+          file_pattern: 2026-06-19-CM4-piControl-atmosphere-land-1deg-8layer-200yr.zarr
+          engine: zarr
+  start_indices:
+    times:
+    - '0301-01-01T00:00:00'
+aggregator:
+  step_diagnostics:
+    correction_scalars: true
+    correction_maps: true
+data_writer:
+  ocean:
+    save_prediction_files: false
+    save_monthly_files: false
+    files:
+      - label: ohc_thetao_monthly
+        names: [ocean_heat_content, hfds_total_area, thetao_0, thetao_18]
+        time_coarsen:
+          method: monthly_mean
+        save_reference: true
+        format:
+          name: zarr
+  atmosphere:
+    save_prediction_files: false
+    save_monthly_files: false

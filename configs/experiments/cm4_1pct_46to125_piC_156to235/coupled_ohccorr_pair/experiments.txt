@@ -1,0 +1,15 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus
+
+# U141 (ai2cm workspace .scratch/2026-11-15-2110-coupled-ft-enso-randco2-training; for .scratch/2026-12-01-2130-ohc-corrector-ml-role/ D4):
+# OHC-corrector ablation of the paper pair, piControl from CM4 0301-01-01, 10 yr, ema_ckpt_0007, corrector as trained (ohccorr-on)
+# vs ocean heat content correction off (ohccorr-off). Checkpoint route as the existing ema_ckpt_0007 rows of both runs on
+# origin/exper/2026-10-29-coupled-replay-abrupt4xCO2:configs/experiments/cm4-like-am4-1deg-randco2v2-eval/coupled/experiments.txt.
+# launch: bash job_runner/evaluate.sh configs/experiments/cm4_1pct_46to125_piC_156to235/coupled_ohccorr_pair . --config-dir configs/experiments/cm4_eval/coupled/paper
+
+# full-field nvp6c3zz (beaker 01M61RBH49PFKN105CG631SHAJ); results dataset of its last job (holds ema_ckpt_0001..0008)
+1deg-randco2rs1-fmean-alt-replay||01M61RBH49PFKN105CG631SHAJ|run_piC-ic0301-10yr-ohccorr-on|ema_ckpt_0007|high|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-02-ohc-corrector-pair-eval/coupled/nvp6c3zz/piC-ic0301-10yr-ohccorr-on|01M6FH7QKV2M8Q39N5TVX2602B
+1deg-randco2rs1-fmean-alt-replay||01M61RBH49PFKN105CG631SHAJ|run_piC-ic0301-10yr-ohccorr-off|ema_ckpt_0007|high|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-02-ohc-corrector-pair-eval/coupled/nvp6c3zz/piC-ic0301-10yr-ohccorr-off|01M6FH7QKV2M8Q39N5TVX2602B
+
+# hybrid-residual l0gmeyh5 (beaker 01M6F7YWA2VZ6YY4THWQRAGH84); results dataset pinned to job 01M6KP6V11XZ0ZQZ9QRVA6H29D's, which wrote ema_ckpt_0007
+1deg-randco2rs1-fmean-hybridsstdiag-alt-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_piC-ic0301-10yr-ohccorr-on|ema_ckpt_0007|high|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-02-ohc-corrector-pair-eval/coupled/l0gmeyh5/piC-ic0301-10yr-ohccorr-on|01M6KP6TVCYK4G3F1QX5NVZQS9
+1deg-randco2rs1-fmean-hybridsstdiag-alt-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_piC-ic0301-10yr-ohccorr-off|ema_ckpt_0007|high|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-02-ohc-corrector-pair-eval/coupled/l0gmeyh5/piC-ic0301-10yr-ohccorr-off|01M6KP6TVCYK4G3F1QX5NVZQS9
