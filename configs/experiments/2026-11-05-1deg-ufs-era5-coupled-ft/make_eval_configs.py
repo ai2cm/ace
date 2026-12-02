@@ -348,3 +348,40 @@ c2015["loader"]["start_indices"]["times"] = ["2015-01-20T18:00:00"]
     + yaml.safe_dump(c2015, sort_keys=False, width=120)
 )
 print("wrote 2015-start control")
+
+# 1980-start rollouts with the corrector constant overridden at inference (Troy 2026-12-02: one constant for the full
+# 1980-2023 training period). 1deg store budget, ocean-area means (dOHC/dt minus the rebuilt atmosphere flux): 1980-1993
+# -8.30, 1994-2023 -0.96, 1980-2023 -3.30 W/m2. -2.3 is -1.7 minus the 1980-start rollout's own 1980-2023 mean excess
+# column heating (+0.6 W/m2); -4.0 is the full-period budget value shifted by the same -0.74 that took -0.96 to -1.7.
+UH1980_VALUES = [-2.3, -3.3, -4.0]
+src80 = (
+    HERE
+    / "eval/coupled-evaluator-config-ufs1deg-era5-fullrecord-1980-singleckpt-ace2p5.yaml"
+)
+corr80 = yaml.safe_load(
+    (
+        HERE / "coupled/ufs1deg-ohc-uhm1p7-ace2p5cm4-fto-mse-then-alt-1980.yaml"
+    ).read_text()
+)["stepper"]["ocean"]["stepper"]["step"]["config"]["corrector"]
+assert (
+    corr80["config"]["ocean_heat_content_correction"]["constant_unaccounted_heating"]
+    == -1.7
+)
+head80 = "".join(
+    line for line in src80.read_text().splitlines(keepends=True) if line.startswith("#")
+)
+for uh in UH1980_VALUES:
+    c = copy.deepcopy(corr80)
+    c["config"]["ocean_heat_content_correction"]["constant_unaccounted_heating"] = uh
+    cfg = yaml.safe_load(src80.read_text())
+    cfg["ocean_stepper_override"] = {"corrector": c}
+    tag = "m" + f"{abs(uh):.2f}".rstrip("0").rstrip(".").replace(".", "p")
+    (
+        HERE
+        / f"eval/coupled-evaluator-config-ufs1deg-era5-fullrecord-1980-singleckpt-ace2p5-uh{tag}.yaml"
+    ).write_text(
+        head80
+        + f"# The ocean corrector is overridden at inference with constant_unaccounted_heating {uh:+.2f} W/m2.\n"
+        + yaml.safe_dump(cfg, sort_keys=False, width=120)
+    )
+    print("wrote 1980 uh", tag)
