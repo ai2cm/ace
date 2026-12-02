@@ -2,3 +2,6 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 
 SamudrACE2-ocean_hybridsstdiag-noohc|rs0|01M8W8NCEKW8Z2PRF8J0J3H0SS|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 SamudrACE2-ocean_hybridsstdiag-noohc|rs0|01M8W8NCEKW8Z2PRF8J0J3H0SS|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+
+SamudrACE2-ocean_hybridsstdiag-noohc|rs1|01M8W8NR5GCPFEMQDBV91CAWCT|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+SamudrACE2-ocean_hybridsstdiag-noohc|rs1|01M8W8NR5GCPFEMQDBV91CAWCT|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
