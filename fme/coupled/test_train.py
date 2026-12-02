@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import torch
 import xarray as xr
+import yaml
 
 from fme.core.rand import set_seed, use_cpu_randn
 from fme.core.testing.wandb import mock_wandb
@@ -597,4 +598,143 @@ def test_train_and_inference(tmp_path, loss_atmos_n_steps, crps_training: bool):
             wm_gen,
             inference_logs[1][f"inference/mean/weighted_mean_gen/{name}"],
             atol=1e-4,
+        )
+
+
+def _coupled_train_config(tmp_path, experiment_name: str, max_epochs: int) -> str:
+    data_dir = tmp_path / f"coupled_data_{experiment_name}"
+    data_dir.mkdir()
+    ocean_names = [
+        "thetao_0",
+        "thetao_1",
+        "sst",
+        "mask_2d",
+        "mask_0",
+        "mask_1",
+        "ocean_sea_ice_fraction",
+        "land_fraction",
+    ]
+    atmos_names = [
+        "DLWRFsfc",
+        "PRESsfc",
+        "specific_total_water_0",
+        "specific_total_water_1",
+        "surface_temperature",
+        "ocean_fraction",
+        "land_fraction",
+        "sea_ice_fraction",
+    ]
+    mock_coupled_data = create_coupled_data_on_disk(
+        data_dir,
+        n_forward_times_ocean=8,
+        n_forward_times_atmosphere=16,
+        ocean_names=ocean_names,
+        atmosphere_names=atmos_names,
+        atmosphere_start_time_offset_from_ocean=1,
+        n_levels_ocean=2,
+        n_levels_atmosphere=2,
+    )
+    experiment_path = tmp_path / experiment_name
+    experiment_path.mkdir(exist_ok=True)
+    train_config_fname, _ = _write_test_yaml_files(
+        experiment_path,
+        mock_coupled_data,
+        ocean_in_names=ocean_names,
+        ocean_out_names=["thetao_0", "thetao_1", "sst", "ocean_sea_ice_fraction"],
+        atmos_in_names=atmos_names,
+        atmos_out_names=[
+            "DLWRFsfc",
+            "PRESsfc",
+            "specific_total_water_0",
+            "specific_total_water_1",
+            "surface_temperature",
+        ],
+        ocean_sfc_temp_name="sst",
+        sea_ice_frac_name="ocean_sea_ice_fraction",
+        atmos_sea_ice_frac_name="sea_ice_fraction",
+        land_frac_name="land_fraction",
+        atmos_sfc_temp_name="surface_temperature",
+        ocean_frac_name="ocean_fraction",
+        n_coupled_steps=1,
+        max_epochs=max_epochs,
+        loss_atmos_n_steps=2,
+    )
+    with open(train_config_fname, "a") as f:
+        f.write("log_train_every_n_batches: 1\n")
+    return train_config_fname
+
+
+_UNCOUPLED_ATMOSPHERE_TRAINING = {
+    "loss": {"type": "MSE"},
+    "n_steps": {"outcomes": [{"steps": 2, "probability": 1.0}]},
+    "optimize_last_step_only": False,
+}
+
+# Shapes of the runs this feature serves (values are test-sized):
+# atmosphere trains on uncoupled atmosphere batches only, ocean on coupled ones.
+_ATMOSPHERE_ON_UNCOUPLED_ONLY = {
+    "stepper_training": {
+        "objective_per_batch": {"ocean": 1.0, "uncoupled_atmosphere": 1.0},
+        "uncoupled_atmosphere": _UNCOUPLED_ATMOSPHERE_TRAINING,
+    },
+    "optimization": {"optimizer_type": "AdamW", "lr": 1e-3},
+}
+# single-component objectives plus joint pairs plus uncoupled atmosphere
+# batches.
+_JOINT_PAIRS_WITH_UNCOUPLED = {
+    "stepper_training": {
+        "joint_pairs": [[1, 2]],
+        "objective_per_batch": {
+            "atmosphere": 1.0,
+            "ocean": 1.0,
+            "joint": 1.0,
+            "uncoupled_atmosphere": 1.0,
+        },
+        "uncoupled_atmosphere": _UNCOUPLED_ATMOSPHERE_TRAINING,
+    },
+    "optimization": {"optimizer_type": "AdamW", "lr": 1e-4},
+}
+
+
+def _uncoupled_atmosphere_train_config(tmp_path, name: str, patch: dict) -> str:
+    config_fname = _coupled_train_config(tmp_path, name, max_epochs=2)
+    with open(config_fname) as f:
+        config = yaml.safe_load(f)
+    config["train_loader_uncoupled_atmosphere"] = {
+        "batch_size": 2,
+        "num_data_workers": 0,
+        "dataset": config["train_loader"]["dataset"]["atmosphere"],
+    }
+    config["stepper_training"].update(patch["stepper_training"])
+    config["optimization"] = patch["optimization"]
+    with open(config_fname, "w") as f:
+        yaml.safe_dump(config, f)
+    return config_fname
+
+
+@pytest.mark.medium_duration
+@pytest.mark.parametrize(
+    "patch",
+    [_ATMOSPHERE_ON_UNCOUPLED_ONLY, _JOINT_PAIRS_WITH_UNCOUPLED],
+    ids=["atmosphere_on_uncoupled_only", "joint_pairs_with_uncoupled"],
+)
+def test_train_with_uncoupled_atmosphere_batches(tmp_path, patch):
+    set_seed(0)
+    config = _uncoupled_atmosphere_train_config(tmp_path, "uncoupled", patch)
+    with use_cpu_randn(), mock_wandb() as wandb:
+        train_main(yaml_config=config)
+        logs = wandb.get_logs()
+    batch_logs = [log for log in logs if "training_samples_per_second_on_rank_0" in log]
+    uncoupled = [log for log in batch_logs if "batch_uncoupled_atmosphere/loss" in log]
+    coupled = [
+        log for log in batch_logs if "batch_uncoupled_atmosphere/loss" not in log
+    ]
+    assert len(uncoupled) > 0 and len(coupled) > 0
+    assert [log["epoch"] for log in logs if "epoch" in log and "val/mean/loss" in log]
+    if patch is _ATMOSPHERE_ON_UNCOUPLED_ONLY:
+        assert all(log["batch_loss/atmosphere"] == 0 for log in coupled)
+        assert not any(
+            key.startswith("batch_loss/atmosphere_step")
+            for log in coupled
+            for key in log
         )
