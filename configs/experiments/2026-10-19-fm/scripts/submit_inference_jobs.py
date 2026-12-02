@@ -43,7 +43,21 @@ same years) also use recorded Weka checkpoints. Their full suite gives every
 dataset the run's only trained label (c96 or era5, respectively), including
 the out-of-sample CM4/X-SHiELD evaluations.
 
-Families (--family, default all):
+The 1deg, 6-hourly SFNO v2 runs (--arch sfno-v2-1deg: ace2-fm-1deg-nc-sfno-v2-
+{fm-e3sm-balanced,fm-era5}-s{0,1,2}, create_fm_1deg_jobs.py, wandb group
+ace2-fm-1deg-2026-11-13) read their checkpoints from their Beaker result
+datasets, as the 4deg runs do, and have the eval and sst families only, on
+the 1deg configs (...-1deg-..., generate_inference_configs.py; any other
+--family is an error). Their jobs default to ai2/jupiter and ai2/titan
+(_inference_common.ARCH_CLUSTERS; ai2/saturn is refused, the compiled 1deg
+model fails on its A100s), compile without CUDA graphs (the configs'
+`# arg: --env FME_COMPILE_MODE=default`) and log to the wandb groups
+ace2-fm-eval-1deg-2026-11-13 and ace2-fm-sst-perts-1deg-2026-11-13:
+
+    python submit_inference_jobs.py --arch sfno-v2-1deg --family eval sst \
+        --skip-if-in-beaker
+
+Families (--family, default all the arch has configs for):
 
   eval        {run}-bestinf                     evaluator suite, 2026-06-26 windows
   cm4xshield  {run}-cm4xshield-bestinf          evaluator suite, CM4/AM4/X-SHiELD
@@ -59,7 +73,8 @@ _inference_common.CHECKPOINTS and EPOCH_CHECKPOINTS):
   lastema     training_checkpoints/ema_ckpt_0150.tar        (EMA, last epoch;
               ema_ckpt_0050.tar for sfno-v2 and swin-v2.2-v2,
               ema_ckpt_0080.tar for the ext80 forks, ema_ckpt_0120.tar
-              for sfno-v3 and the e120 runs, ema_ckpt_0008.tar for the ft runs,
+              for sfno-v3, the e120 runs and sfno-v2-1deg,
+              ema_ckpt_0008.tar for the ft runs,
               ema_ckpt_0032.tar and ema_ckpt_0128.tar for the ft-e32 and
               ft-e128 runs; LAST_EMA_EPOCHS)
   emaN        training_checkpoints/ema_ckpt_{N:04d}.tar     (EMA, epoch N;
@@ -181,7 +196,8 @@ Usage:
                                             swin-v2.2-v2-ft-e128,
                                             sfno-v2-c96amip,swin-v2.2-v2-c96amip,
                                             sfno-v2-era5-1979,
-                                            swin-v2.2-v2-era5-1979}]
+                                            swin-v2.2-v2-era5-1979,
+                                            sfno-v2-1deg}]
                                     [--family FAMILY ...] [--run RUN ...]
                                     [--kind KIND ...] [--sst-grid GRID ...]
                                     [--sst-level LEVEL ...] [--job-name NAME ...]
@@ -223,6 +239,7 @@ from _beaker_listing import (
     list_experiments,
 )
 from _inference_common import (
+    ARCH_CLUSTERS,
     ARCHS,
     BEAKER_MAP_PATH,
     CHECKPOINTS,
@@ -257,10 +274,12 @@ from generate_inference_configs import (
     SST_GRIDS,
     SST_PERTURBATIONS,
     arch_eval_suite_config,
+    arch_families,
+    arch_sst_config,
+    check_arch_family,
     cm4_xshield_runs,
     is_v3_c3,
     paper_config_filename,
-    sst_config_filename,
 )
 from submit_fm_c96amip_jobs import RECORD_PATH as C96AMIP_RECORD_PATH
 from submit_fm_jobs import WANDB_PREFIX, add_default_beaker_args
@@ -517,8 +536,11 @@ def family_jobs(
     by `kinds` (paper families) and `sst_grids`/`sst_levels` (sst). `ckpt`
     sets the eval-suite job-name suffix and, unless bestinf, the suffix
     appended to sst and paper job names (checkpoint_suffix). `arch` picks the
-    CM4/X-SHiELD suite variant (arch_eval_suite_config).
+    CM4/X-SHiELD suite variant (arch_eval_suite_config) and the resolution
+    of the configs; a family `arch` has no configs of is an error
+    (check_arch_family).
     """
+    check_arch_family(arch, family)
     if family in EVAL_SUITE_CONFIGS:
         suffix = EVAL_SUITE_NAME_SUFFIXES[family].replace(
             "-bestinf", checkpoint_suffix(ckpt)
@@ -530,7 +552,7 @@ def family_jobs(
         return [
             (
                 f"{run}-sst-{grid}-{level}{suffix}",
-                sst_config_filename(grid, level, c3=c3),
+                arch_sst_config(grid, level, arch, run),
             )
             for grid in SST_GRIDS
             if sst_grids is None or grid in sst_grids
@@ -562,6 +584,9 @@ def select_jobs(
     AMIP-only and ERA5-1979). The job name
     is the wandb run name; beaker_job_name gives the Beaker experiment name.
     """
+    families = list(families)
+    for family in families:
+        check_arch_family(arch, family)
     cm4_xshield_ok = set(cm4_xshield_runs(arch))
     return [
         (family, run, name, config)
@@ -856,8 +881,11 @@ def main() -> None:
         "--family",
         nargs="+",
         choices=FAMILIES,
-        default=list(FAMILIES),
-        help="Job families to submit (default: all).",
+        default=None,
+        help=(
+            "Job families to submit (default: all the arch has configs for; "
+            "sfno-v2-1deg: eval and sst)."
+        ),
     )
     parser.add_argument(
         "--run",
@@ -925,6 +953,22 @@ def main() -> None:
     # Same Beaker defaults as the training submitter (submit_fm_jobs.py).
     add_default_beaker_args(parser)
     args = parser.parse_args()
+    if args.family is None:
+        args.family = list(arch_families(args.arch))
+    unavailable = [f for f in args.family if f not in arch_families(args.arch)]
+    if unavailable:
+        parser.error(
+            f"--arch {args.arch} has no configs for family {', '.join(unavailable)}"
+            f" (its families: {', '.join(arch_families(args.arch))})"
+        )
+    if args.arch in ARCH_CLUSTERS:
+        if args.beaker_cluster == parser.get_default("beaker_cluster"):
+            args.beaker_cluster = list(ARCH_CLUSTERS[args.arch])
+        elif not set(args.beaker_cluster) <= set(ARCH_CLUSTERS[args.arch]):
+            parser.error(
+                f"--arch {args.arch} runs on {' '.join(ARCH_CLUSTERS[args.arch])}"
+                " only (the compiled 1deg model fails on ai2/saturn's A100s)"
+            )
     agent_vm = on_agent_vm()
     if agent_vm and args.arch not in WEKA_RECORDS:
         parser.error(
@@ -1074,6 +1118,10 @@ def main() -> None:
         print(f"Checkpoint: {checkpoint}")
     for family, group in dict.fromkeys((job.family, job.wandb_group) for job in jobs):
         print(f"wandb group ({family}): {group}")
+    print(
+        f"Beaker clusters: {' '.join(args.beaker_cluster)}; "
+        f"priority: {args.beaker_priority}"
+    )
     longest = max(jobs, key=lambda job: len(job.name))
     print(f"Longest job name ({len(longest.name)} chars): {longest.name}")
     if agent_vm and not args.dry_run:

@@ -14,12 +14,24 @@ fm_c96amip_jobs.json (both of the latter), respectively. So do the
 2026-11-25 v3 grid runs (V3_GRID_ARCHS, V3_SINGLE_SOURCE_ARCHS), recorded in
 fm_v3_grid_jobs.json, except the three cells of the grid that are sfno-v3 runs
 (fm_v3_jobs.json).
+
+The 1deg, 6-hourly SFNO v2 runs (--arch sfno-v2-1deg, ONE_DEG_ARCH; wandb group
+ace2-fm-1deg-2026-11-13, create_fm_1deg_jobs.py: 2 data arms x 3 seeds) keep
+their checkpoints in their Beaker result datasets, like the 4deg runs. They
+have 1deg configs for the eval and sst families only (ARCH_FAMILIES,
+ARCH_RESOLUTIONS); their jobs run on ai2/jupiter and ai2/titan only
+(ARCH_CLUSTERS, see submit_fm_1deg_jobs.py).
 """
 
 import pathlib
 
 import yaml
 from _beaker_listing import OK, NamedExperiment, fetch_experiments_by_name
+from create_fm_1deg_jobs import ARCH as ONE_DEG_TRAIN_ARCH
+from create_fm_1deg_jobs import ARMS as ONE_DEG_ARMS
+from create_fm_1deg_jobs import SEEDS as ONE_DEG_SEEDS
+from create_fm_1deg_jobs import parent_path as one_deg_parent_path
+from create_fm_1deg_jobs import run_config_name as one_deg_run_config_name
 from create_fm_c96amip_jobs import ARCHS as C96AMIP_TRAIN_ARCHS
 from create_fm_c96amip_jobs import ARM as C96AMIP_ARM
 from create_fm_c96amip_jobs import ERA5_ARM as ERA5_1979_ARM
@@ -27,6 +39,8 @@ from create_fm_c96amip_jobs import MAX_EPOCHS as C96AMIP_MAX_EPOCHS
 from create_fm_c96amip_jobs import runs as c96amip_runs
 from create_fm_v3_jobs import MAX_EPOCHS as V3_MAX_EPOCHS
 from create_fm_v3_jobs import runs as v3_runs
+from submit_fm_1deg_jobs import BEAKER_CLUSTERS as ONE_DEG_CLUSTERS
+from submit_fm_1deg_jobs import WANDB_GROUP as ONE_DEG_WANDB_GROUP
 from submit_fm_jobs import (
     CONFIG_PREFIX,
     RUN_CONFIGS_DIR,
@@ -101,6 +115,36 @@ def v3_grid_run_names(
 
 
 V3_GRID_ARCHS = {f"{base}-grid": token for base, token in V3_GRID_TRAIN_ARCHS.items()}
+
+# The 1deg, 6-hourly SFNO v2 runs (create_fm_1deg_jobs.py), job names e.g.
+# ace2-fm-1deg-nc-sfno-v2-fm-era5-s0 (config_to_job_name keeps the 1deg tag).
+ONE_DEG_ARCH = "sfno-v2-1deg"
+ONE_DEG_TOKEN = f"1deg-{ONE_DEG_TRAIN_ARCH}"
+ONE_DEG_RUNS = [
+    config_to_job_name(one_deg_run_config_name(arm, seed))
+    for arm in ONE_DEG_ARMS
+    for seed in ONE_DEG_SEEDS
+]
+
+
+def _one_deg_max_epochs() -> int:
+    (epochs,) = {
+        yaml.safe_load(one_deg_parent_path(arm).read_text())["max_epochs"]
+        for arm in ONE_DEG_ARMS
+    }
+    return epochs
+
+
+# Arch -> the families it has configs for (default: every family), and the
+# resolution tag of its configs (default 4deg; generate_inference_configs
+# .arch_config). A family not listed is an error for that arch, never a
+# silent fallback to the 4deg configs.
+ARCH_FAMILIES = {ONE_DEG_ARCH: ("eval", "sst")}
+ARCH_RESOLUTIONS = {ONE_DEG_ARCH: "1deg"}
+DEFAULT_RESOLUTION = "4deg"
+# Arch -> default Beaker clusters of its inference jobs, where they differ from
+# the training submitter's: the compiled 1deg model fails on saturn's A100s.
+ARCH_CLUSTERS = {ONE_DEG_ARCH: list(ONE_DEG_CLUSTERS)}
 # Arch -> (run-config token, arm).
 V3_SINGLE_SOURCE_ARCHS = {
     f"{base}-{arm.removeprefix('fm-')}": (token, arm)
@@ -117,6 +161,7 @@ EXPLICIT_RUNS: dict[str, list[str]] = {
         arch: v3_grid_run_names(token, (arm,), ("maskoff",), V3_SINGLE_SOURCE_VARIANT)
         for arch, (token, arm) in V3_SINGLE_SOURCE_ARCHS.items()
     },
+    ONE_DEG_ARCH: ONE_DEG_RUNS,
 }
 # Archs all of whose runs train on the CM4_XSHIELD_LABELS datasets (so get
 # in-sample cm4xshield / cm4-1pct jobs) without reading their configs: the
@@ -162,6 +207,8 @@ LAST_EMA_EPOCHS = {
     V3_ARCH: V3_MAX_EPOCHS,
     **dict.fromkeys(SINGLE_SOURCE_ARCH_ARMS, C96AMIP_MAX_EPOCHS),
     **dict.fromkeys([*V3_GRID_ARCHS, *V3_SINGLE_SOURCE_ARCHS], V3_MAX_EPOCHS),
+    # 120 epochs, an EMA checkpoint every epoch: ema_ckpt_0120.tar.
+    ONE_DEG_ARCH: _one_deg_max_epochs(),
 }
 # Per-epoch EMA checkpoints, further --ckpt choices of the archs in
 # EPOCH_CHECKPOINT_ARCHS (the ft archs, _add_ft_archs) for the families in
@@ -194,6 +241,7 @@ ARCHS = {
     **ERA5_1979_ARCHS,
     **V3_GRID_ARCHS,
     **{arch: token for arch, (token, _) in V3_SINGLE_SOURCE_ARCHS.items()},
+    ONE_DEG_ARCH: ONE_DEG_TOKEN,
 }
 DEFAULT_ARCH = "sfno"
 # Subdirectory of run_configs/ holding the run configs of an arch whose
@@ -221,6 +269,8 @@ GROUP_DATES = {
         arch: f"v3-{arm.removeprefix('fm-')}-{V3_GRID_DATE}"
         for arch, (_, arm) in V3_SINGLE_SOURCE_ARCHS.items()
     },
+    # ace2-fm-1deg-2026-11-13 -> 1deg-2026-11-13
+    ONE_DEG_ARCH: ONE_DEG_WANDB_GROUP.removeprefix(WANDB_PREFIX),
 }
 DEFAULT_GROUP_DATE = "2026-10-19"
 # Config variant of the CM4/X-SHiELD suites (cm4xshield, cm4-1pct) per arch

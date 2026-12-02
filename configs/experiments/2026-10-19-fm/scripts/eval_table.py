@@ -60,7 +60,7 @@ from _inference_common import (  # noqa: E402
     inference_run_names,
 )
 from fm_table import _print_table, _queued, newest_by_name  # noqa: E402
-from generate_inference_configs import FAMILIES  # noqa: E402
+from generate_inference_configs import FAMILIES, arch_families  # noqa: E402
 from submit_fm_v3_jobs import read_record  # noqa: E402
 from submit_inference_jobs import (  # noqa: E402
     EVAL_RECORD_PATH,
@@ -112,10 +112,15 @@ def expected_jobs(
 ) -> list[ExpectedJob]:
     """Every job submit_inference_jobs.py submits for `arch` in `families`
     (default all) at each of `ckpts`, over all of its inference runs; a family
-    has jobs only at its own checkpoints (arch_checkpoints).
+    has jobs only at its own checkpoints (arch_checkpoints) and for the archs
+    with configs of it (arch_families).
     """
     runs = inference_run_names(arch)
-    selected = FAMILIES if families is None else families
+    selected = [
+        f
+        for f in (FAMILIES if families is None else families)
+        if f in arch_families(arch)
+    ]
     return [
         ExpectedJob(family, ckpt, job_name(name), run, name)
         for ckpt in ckpts

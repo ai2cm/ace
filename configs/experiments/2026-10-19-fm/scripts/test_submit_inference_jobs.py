@@ -3,11 +3,13 @@ import json
 from collections import Counter
 
 import _agent_vm
+import pytest
 import submit_inference_jobs as submit
 import yaml
 from _agent_vm import AGENT_NAME_LIMIT, GantryJob
 from _inference_common import (
     INFERENCE_CONFIGS_DIR,
+    ONE_DEG_ARCH,
     SINGLE_SOURCE_ARCH_ARMS,
     V3_ARCH,
     V3_GRID_ARCHS,
@@ -440,3 +442,45 @@ def test_generated_configs_name_their_weka_stores():
             assert f"# WEKA_MOUNT: {mount}\n" in text
         if path.name.startswith("ace-paper-era5-"):
             assert mounts == [ERA5_STORE]
+
+
+def test_1deg_arch_jobs_use_the_1deg_configs():
+    runs = inference_run_names(ONE_DEG_ARCH)
+    assert len(runs) == 6
+    assert all(run.startswith("ace2-fm-1deg-nc-sfno-v2-fm-") for run in runs)
+    jobs = submit.select_jobs(["eval", "sst"], runs, "bestinf", ONE_DEG_ARCH)
+    assert Counter(family for family, *_ in jobs) == {"eval": 6, "sst": 36}
+    for _, _, _, config in jobs:
+        assert "-1deg-" in config
+        assert (INFERENCE_CONFIGS_DIR / config).exists()
+    for family in FAMILIES:
+        if family in ("eval", "sst"):
+            continue
+        with pytest.raises(ValueError, match="unavailable"):
+            submit.select_jobs([family], runs, "bestinf", ONE_DEG_ARCH)
+
+
+def test_1deg_configs_keep_the_4deg_durations():
+    configs = family_configs("eval") | family_configs("sst")
+    for name, cfg in configs.items():
+        if "-1deg-" not in name:
+            continue
+        daily = configs[name.replace("-1deg-", "-4deg-")]
+        if name.startswith("ace-eval-suite-"):
+            daily_entries = {e["name"]: e["config"] for e in daily["inferences"]}
+            for entry in cfg["inferences"]:
+                old, new = daily_entries[entry["name"]], entry["config"]
+                assert new["n_forward_steps"] == 4 * old["n_forward_steps"]
+                assert new["loader"]["start_indices"] == old["loader"]["start_indices"]
+                for key in ("step_means", "ensembles"):
+                    assert [s["step"] for s in new["aggregator"].get(key, [])] == [
+                        4 * s["step"] for s in old["aggregator"].get(key, [])
+                    ]
+                assert "4deg" not in json.dumps(new)
+        else:
+            assert cfg["n_forward_steps"] == 4 * daily["n_forward_steps"]
+            assert (
+                cfg["forcing_loader"]["perturbations"]
+                == (daily["forcing_loader"]["perturbations"])
+            )
+            assert "4deg" not in json.dumps(cfg)
