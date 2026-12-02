@@ -1314,16 +1314,22 @@ def test_optimization_dict_no_component_with_grad_does_not_raise(amp: str):
     assert optimization.gscaler.get_scale() == scale_before
 
 
-def test_optimization_dict_clips_per_component():
+@pytest.mark.parametrize("amp", ["off", "cpu_scaler"])
+def test_optimization_dict_clips_per_component(amp: str):
     # Adam's normalized step hides clipping in the weights; the first moment
-    # holds (1 - beta1) * clipped grad, so it shows whether a's grad was shrunk.
+    # holds (1 - beta1) * clipped grad, so it shows which grads were shrunk.
     x = torch.ones(1, 3).to(fme.get_device())
+    max_grad_norm = 1.0
     configs = {
-        key: OptimizationConfig(optimizer_type="Adam", lr=0.1, max_grad_norm=1.0)
+        key: OptimizationConfig(
+            optimizer_type="Adam", lr=0.1, max_grad_norm=max_grad_norm
+        )
         for key in ("a", "b")
     }
     modules = _two_component_modules()
     optimization = build_optimization_dict(configs, modules, max_epochs=1)
+    if amp == "cpu_scaler":
+        optimization.gscaler = _cpu_grad_scaler()
     optimization.accumulate_loss(
         0.01 * modules["a"][0](x).sum() + 1e6 * modules["b"][0](x).sum()
     )
@@ -1333,6 +1339,47 @@ def test_optimization_dict_clips_per_component():
     torch.testing.assert_close(
         a_optimizer.state[weight]["exp_avg"], 0.1 * 0.01 * torch.ones_like(weight)
     )
+    b_optimizer = optimization._entries["b"].optimizer
+    b_exp_avg_norm = torch.linalg.vector_norm(
+        torch.cat(
+            [
+                b_optimizer.state[param]["exp_avg"].flatten()
+                for param in modules["b"].parameters()
+            ]
+        )
+    )
+    torch.testing.assert_close(
+        b_exp_avg_norm, torch.tensor(0.1 * max_grad_norm, device=fme.get_device())
+    )
+
+
+def test_optimization_dict_change_identical_with_or_without_gradient_accumulation():
+    def get_change(use_gradient_accumulation: bool) -> dict[str, dict]:
+        modules = _two_component_modules()
+        configs = {
+            key: OptimizationConfig(
+                optimizer_type="Adam",
+                lr=0.001,
+                use_gradient_accumulation=use_gradient_accumulation,
+            )
+            for key in ("a", "b")
+        }
+        optimization = build_optimization_dict(configs, modules, max_epochs=1)
+        x = torch.ones(10, 3).to(fme.get_device())
+        optimization.accumulate_loss(_summed_loss(modules, x))
+        optimization.accumulate_loss(_summed_loss(modules, x))
+        optimization.step_weights()
+        return {key: module.state_dict() for key, module in modules.items()}
+
+    initial = {
+        key: module.state_dict() for key, module in _two_component_modules().items()
+    }
+    with_accumulation = get_change(True)
+    without_accumulation = get_change(False)
+    for key in ("a", "b"):
+        for name, value in with_accumulation[key].items():
+            assert not torch.equal(value, initial[key][name])
+            torch.testing.assert_close(value, without_accumulation[key][name])
 
 
 def test_optimization_dict_set_learning_rate_not_supported():
