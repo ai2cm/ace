@@ -198,6 +198,10 @@ class TrainStepper(TrainStepperABC[PSType, BDType, FDType, SDType, TrainOutput])
         return self._modules
 
     @property
+    def optimization_modules(self) -> torch.nn.ModuleList:
+        return self.modules
+
+    @property
     def n_ic_timesteps(self) -> int:
         return 1
 

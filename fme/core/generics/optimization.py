@@ -23,11 +23,12 @@ class OptimizationABC(abc.ABC):
     def learning_rate(self) -> float: ...
 
     @property
+    @abc.abstractmethod
     def learning_rates(self) -> dict[str, float]:
         """Learning rate per component, for optimizations holding one
         optimizer per component; empty otherwise.
         """
-        return {}
+        ...
 
     @abc.abstractmethod
     def set_learning_rate(self, lr: float):
