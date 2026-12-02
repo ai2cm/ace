@@ -105,16 +105,26 @@ def write(src, dst, n_steps, what):
 
 
 OCN = HERE / "../2026-11-02-1deg-ufs-ftcm4"
-c = write(
-    OCN / "resid-ohc-ppad-sstdiag-fmean-ufsft.yaml",
-    OCN / "resid-ohc-ppad-sstdiag-fmean-ufsft-1980.yaml",
-    4,
-    "UFS 1deg ocean fine-tune",
-)
-assert c["stepper_training"]["n_forward_steps"] == 4
-for stage, n in [("fto-mse", 4), ("fto-mse-then-alt", 8)]:
-    for sfx in ("", "-resume"):
-        src = HERE / "coupled" / f"ufs1deg-ohc-uhm1p7-ace2p5cm4-{stage}{sfx}.yaml"
-        dst = HERE / "coupled" / f"ufs1deg-ohc-uhm1p7-ace2p5cm4-{stage}-1980{sfx}.yaml"
-        c = write(src, dst, n, f"coupled stage {stage}")
-        assert c["stepper_training"]["n_coupled_steps"] == n
+# (ocean fine-tune config, coupled ocean name): the corrector-kept candidate (constant -1.7 W/m2) and its
+# corrector-free twin (Troy 2026-12-02: no heat-content corrector on UFS, since no single constant closes
+# the replay's heat budget in both the 1980-1993 and the 1994-2023 segments)
+for ocean_ft, ocean_name in [("ohc", "ohc-uhm1p7"), ("noohc", "noohc")]:
+    c = write(
+        OCN / f"resid-{ocean_ft}-ppad-sstdiag-fmean-ufsft.yaml",
+        OCN / f"resid-{ocean_ft}-ppad-sstdiag-fmean-ufsft-1980.yaml",
+        4,
+        "UFS 1deg ocean fine-tune",
+    )
+    assert c["stepper_training"]["n_forward_steps"] == 4
+    corr = c["stepper"]["step"]["config"]["corrector"]["config"]
+    assert ("ocean_heat_content_correction" in corr) == (ocean_ft == "ohc")
+    for stage, n in [("fto-mse", 4), ("fto-mse-then-alt", 8)]:
+        for sfx in ("", "-resume"):
+            src = HERE / "coupled" / f"ufs1deg-{ocean_name}-ace2p5cm4-{stage}{sfx}.yaml"
+            dst = (
+                HERE
+                / "coupled"
+                / f"ufs1deg-{ocean_name}-ace2p5cm4-{stage}-1980{sfx}.yaml"
+            )
+            c = write(src, dst, n, f"coupled stage {stage}")
+            assert c["stepper_training"]["n_coupled_steps"] == n
