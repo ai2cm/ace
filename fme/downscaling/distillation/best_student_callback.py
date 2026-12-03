@@ -195,6 +195,18 @@ def _density_dev(ratios: list[float]) -> float:
     return float(np.mean(logs)) if logs else float("nan")
 
 
+def _density_selection_score(density_by_var: dict[str, dict[str, float]]) -> float:
+    """Mean over variables of the finite ``density_dev`` values (``inf`` if none).
+
+    The ``best_density_checkpoint_path`` criterion; with the default bands it
+    is PRATEsfc's ``val/density_dev``.
+    """
+    devs = [
+        m["dev"] for m in density_by_var.values() if np.isfinite(m.get("dev", np.nan))
+    ]
+    return float(np.mean(devs)) if devs else float("inf")
+
+
 def _tail_quantile_level(percentile: float, direction: str) -> float:
     """Map an extremeness ``percentile`` + tail ``direction`` to a CDF quantile.
 
@@ -351,9 +363,18 @@ class BestStudentCheckpointCallback:
             last ``spec_patience_window`` validations rather than the raw value,
             so a lucky single-snapshot dip cannot win.  ``None`` disables the
             selector (no ``best_student_spec.ckpt`` written).
+        best_density_checkpoint_path: Optional destination path for a
+            checkpoint selected by the density metric: saved whenever the mean
+            over variables of ``val/density_dev_<var>`` reaches a new minimum
+            (with the default bands, argmin PRATEsfc ``density_dev``).  Takes
+            part in the early-stop "any selector improved" signal, but not in
+            the combined tail+spectral rule.  ``None`` (default) disables it,
+            leaving the other selectors, saved files and sidecar unchanged.
+            Requires at least one ``density_bands`` entry.
         early_stop_patience: Number of consecutive validations with no
-            improvement in *any* selector (CRPS, tail, or spectral) after which
-            training is asked to stop (the conservative "any-improved" policy).
+            improvement in *any* selector (CRPS, tail, spectral, and density
+            when enabled) after which training is asked to stop (the
+            conservative "any-improved" policy).
             ``None`` (default) disables early stopping; the run trains to
             ``max_iter`` as before.  See ``should_stop``.
         spec_patience_window: Window (in validations) of the rolling median used
@@ -444,6 +465,7 @@ class BestStudentCheckpointCallback:
         density_unit_scales: dict[str, float] | None = None,
         best_tail_checkpoint_path: str | None = None,
         best_spec_checkpoint_path: str | None = None,
+        best_density_checkpoint_path: str | None = None,
         early_stop_patience: int | None = None,
         spec_patience_window: int = 5,
         combined_checkpoint_dir: str | None = None,
@@ -544,6 +566,14 @@ class BestStudentCheckpointCallback:
         self._spec_patience_window = spec_patience_window
         self._best_spec = float("inf")
         self._spec_history: list[float] = []
+        # Opt-in density selector (argmin mean density_dev).
+        if best_density_checkpoint_path is not None and not self._density_bands:
+            raise ValueError(
+                "best_density_checkpoint_path needs at least one density_bands "
+                "entry to select on."
+            )
+        self._best_density_checkpoint_path = best_density_checkpoint_path
+        self._best_density = float("inf")
         # Combined tail+spectral candidate selector (see class docstring).
         if combined_tolerance < 1.0:
             raise ValueError("combined_tolerance must be >= 1.0")
@@ -581,17 +611,23 @@ class BestStudentCheckpointCallback:
         "_stop_requested",
         "_combined_saves",
     )
+    # Persisted only while the density selector is on, so the sidecar is
+    # unchanged when it is off.
+    _DENSITY_STATE_KEYS = ("_best_density",)
 
     def get_state(self) -> dict[str, Any]:
         """Serialize the selection/early-stop state to a plain dict."""
         state: dict[str, Any] = {"version": 1}
-        for key in self._STATE_KEYS:
+        keys: tuple[str, ...] = self._STATE_KEYS
+        if self._best_density_checkpoint_path is not None:
+            keys = keys + self._DENSITY_STATE_KEYS
+        for key in keys:
             state[key] = getattr(self, key)
         return state
 
     def load_state(self, state: dict[str, Any]) -> None:
         """Restore selection state produced by ``get_state`` (in place)."""
-        for key in self._STATE_KEYS:
+        for key in self._STATE_KEYS + self._DENSITY_STATE_KEYS:
             if key in state:
                 setattr(self, key, state[key])
         # The window may differ from the run that wrote the state; trim so the
@@ -767,7 +803,12 @@ class BestStudentCheckpointCallback:
         # Update the best checkpoints (rank-0 writes) and the early-stop
         # counter, then log so val/*_best reflect this iteration's result.
         self._record_validation(
-            student, crps_by_var, tail_by_pct, spec_by_var, iteration
+            student,
+            crps_by_var,
+            tail_by_pct,
+            spec_by_var,
+            iteration,
+            density_by_var=density_by_var,
         )
         self._log_to_wandb(
             crps_by_var,
@@ -807,8 +848,9 @@ class BestStudentCheckpointCallback:
         tail_by_pct: dict[float, dict[str, float]],
         spec_by_var: dict[str, dict[str, float]],
         iteration: int,
+        density_by_var: dict[str, dict[str, float]] | None = None,
     ) -> None:
-        """Update the CRPS/tail/spectral best checkpoints and early-stop counter.
+        """Update the CRPS/tail/spectral(/density) bests and early-stop counter.
 
         Runs on rank-0 only (it writes checkpoints and mutates selection state).
         Each selector saves on strict improvement of its own metric.  The
@@ -915,6 +957,24 @@ class BestStudentCheckpointCallback:
                         f" (new spec best) → {self._best_spec_checkpoint_path}"
                     )
 
+        # Opt-in density-best checkpoint: mean over variables of density_dev.
+        density_improved = False
+        if self._best_density_checkpoint_path is not None:
+            density_score = _density_selection_score(density_by_var or {})
+            if np.isfinite(density_score) and density_score < self._best_density:
+                density_improved = True
+                self._best_density = density_score
+                save_student_checkpoint(
+                    student_module=student._ace_module,
+                    teacher=self._teacher_model,
+                    path=self._best_density_checkpoint_path,
+                )
+                _log(
+                    f"[BestStudentCallback] iteration={iteration}"
+                    f" density_dev={density_score:.4f}"
+                    f" (new density best) → {self._best_density_checkpoint_path}"
+                )
+
         # Combined tail+spectral candidate: one metric within tolerance of its
         # pre-update all-time best while the other substantially beats its
         # pre-update all-time best.  Skipped until both prior bests are finite
@@ -954,7 +1014,7 @@ class BestStudentCheckpointCallback:
         # Early stop: reset on any improvement, else count non-improving
         # validations and request termination once patience is exceeded.
         if self._early_stop_patience is not None:
-            if crps_improved or tail_improved or spec_improved:
+            if crps_improved or tail_improved or spec_improved or density_improved:
                 self._checks_since_improvement = 0
             else:
                 self._checks_since_improvement += 1
@@ -1026,6 +1086,8 @@ class BestStudentCheckpointCallback:
             payload["val/spec_mae_mean"] = spec_mae_mean
         if self._best_spec_checkpoint_path and np.isfinite(self._best_spec):
             payload["val/spec_best"] = self._best_spec
+        if self._best_density_checkpoint_path and np.isfinite(self._best_density):
+            payload["val/density_best"] = self._best_density
         if self._combined_checkpoint_dir is not None:
             # Cumulative candidate count; step increases mark the iterations
             # at which combined candidates were written.

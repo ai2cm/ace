@@ -103,6 +103,7 @@ def _make_callback(
     best_checkpoint_path: str = "unused.ckpt",
     best_tail_checkpoint_path: str | None = None,
     best_spec_checkpoint_path: str | None = None,
+    best_density_checkpoint_path: str | None = None,
     early_stop_patience: int | None = None,
     spec_patience_window: int = 5,
     combined_checkpoint_dir: str | None = None,
@@ -120,6 +121,7 @@ def _make_callback(
         student_sample_steps=student_sample_steps,
         best_tail_checkpoint_path=best_tail_checkpoint_path,
         best_spec_checkpoint_path=best_spec_checkpoint_path,
+        best_density_checkpoint_path=best_density_checkpoint_path,
         early_stop_patience=early_stop_patience,
         spec_patience_window=spec_patience_window,
         combined_checkpoint_dir=combined_checkpoint_dir,
@@ -595,13 +597,22 @@ def _fake_student() -> _FakeStudent:
     return _FakeStudent(torch.nn.Identity(), sigma_min=0.01, sigma_max=1.0)
 
 
-def _drive(cb, student, iteration, crps, spec, tail=None):
-    """Run one validation with a scalar CRPS mean, spectral MAE, and tail ratio."""
+def _drive(cb, student, iteration, crps, spec, tail=None, density=None):
+    """Run one validation with a scalar CRPS mean, spectral MAE, tail ratio and
+    density_dev."""
     crps_by_var = {"a": crps, "mean": crps}
     spec_by_var = {"a": {"mae": spec}} if spec is not None else {}
     # 99.9999 is the default top percentile; tail_score == |tail - 1|.
     tail_by_pct = {99.9999: {"a": tail, "mean": tail}} if tail is not None else {}
-    cb._record_validation(student, crps_by_var, tail_by_pct, spec_by_var, iteration)
+    density_by_var = {"a": {"dev": density}} if density is not None else {}
+    cb._record_validation(
+        student,
+        crps_by_var,
+        tail_by_pct,
+        spec_by_var,
+        iteration,
+        density_by_var=density_by_var,
+    )
 
 
 def test_spec_selector_uses_rolling_median_not_spike(monkeypatch):
@@ -1129,3 +1140,95 @@ def test_log_to_wandb_includes_density_keys(monkeypatch):
     assert payload["val/density_50_100_PRATEsfc"] == pytest.approx(0.9)
     assert np.isnan(payload["val/density_300_400_PRATEsfc"])
     assert payload["val/density_dev_PRATEsfc"] == pytest.approx(0.1)
+
+
+# ---------------------------------------------------------------------------
+# Opt-in density selector (best_student_density.ckpt).
+# ---------------------------------------------------------------------------
+
+
+def _make_density_selector_callback(
+    tmp_path, density_path, **kwargs
+) -> BestStudentCheckpointCallback:
+    # "a" needs a histogram range and bands for the selector to be allowed.
+    return BestStudentCheckpointCallback(
+        val_dataset_path="unused.zarr",
+        coarse_val_data=None,  # type: ignore[arg-type]
+        teacher_model=_FakeTeacherModel(["a"]),  # type: ignore[arg-type]
+        best_checkpoint_path=str(tmp_path / "crps.ckpt"),
+        tail_hist_ranges={"a": _DENSITY_RANGE},
+        tail_hist_bins=_DENSITY_BINS,
+        density_bands={"a": [(100, 200)]},
+        density_unit_scales={"a": _DENSITY_SCALE},
+        best_density_checkpoint_path=density_path,
+        **kwargs,
+    )
+
+
+def test_density_selector_saves_on_improvement_only(monkeypatch, tmp_path):
+    calls = _patch_save(monkeypatch)
+    density_path = str(tmp_path / "density.ckpt")
+    cb = _make_density_selector_callback(tmp_path, density_path)
+    student = _fake_student()
+    devs = [0.5, 0.6, 0.3, 0.3, float("nan"), 0.4, 0.2]
+    for i, dev in enumerate(devs):
+        _drive(cb, student, i, crps=5.0, spec=None, density=dev)
+    # Strict improvements: inf->0.5, 0.5->0.3, 0.3->0.2. NaN never saves.
+    assert calls.count(density_path) == 3
+    assert cb._best_density == pytest.approx(0.2)
+
+
+def test_density_selector_off_saves_nothing_new(monkeypatch, tmp_path):
+    calls = _patch_save(monkeypatch)
+    state_path = str(tmp_path / "state.pt")
+    cb = _make_density_selector_callback(
+        tmp_path, None, state_checkpoint_path=state_path
+    )
+    student = _fake_student()
+    for i, dev in enumerate([0.5, 0.3, 0.1]):
+        _drive(cb, student, i, crps=5.0, spec=None, density=dev)
+    # Only the CRPS best, once; no density checkpoint or sidecar key.
+    assert calls == [str(tmp_path / "crps.ckpt")]
+    assert "_best_density" not in torch.load(state_path, weights_only=False)
+
+
+def test_density_selector_resets_early_stop(monkeypatch, tmp_path):
+    _patch_save(monkeypatch)
+    cb = _make_density_selector_callback(
+        tmp_path, str(tmp_path / "density.ckpt"), early_stop_patience=2
+    )
+    student = _fake_student()
+    # CRPS improves only at step 0; density keeps improving through step 3.
+    for i, dev in enumerate([0.5, 0.4, 0.3, 0.2]):
+        _drive(cb, student, i, crps=5.0, spec=None, density=dev)
+    assert cb._checks_since_improvement == 0
+    assert not cb.should_stop()
+
+
+def test_density_selector_state_survives_resume(monkeypatch, tmp_path):
+    calls = _patch_save(monkeypatch)
+    state_path = str(tmp_path / "state.pt")
+    density_path = str(tmp_path / "density.ckpt")
+    cb = _make_density_selector_callback(
+        tmp_path, density_path, state_checkpoint_path=state_path
+    )
+    _drive(cb, _fake_student(), 0, crps=5.0, spec=None, density=0.2)
+    calls.clear()
+    restored = _make_density_selector_callback(
+        tmp_path, density_path, state_checkpoint_path=state_path
+    )
+    assert restored._best_density == pytest.approx(0.2)
+    _drive(restored, _fake_student(), 1, crps=5.0, spec=None, density=0.3)
+    assert density_path not in calls
+
+
+def test_density_selector_requires_bands(tmp_path):
+    with pytest.raises(ValueError, match="density_bands"):
+        BestStudentCheckpointCallback(
+            val_dataset_path="unused.zarr",
+            coarse_val_data=None,  # type: ignore[arg-type]
+            teacher_model=_FakeTeacherModel(["a"]),  # type: ignore[arg-type]
+            best_checkpoint_path="unused.ckpt",
+            density_bands={},
+            best_density_checkpoint_path=str(tmp_path / "density.ckpt"),
+        )

@@ -544,6 +544,19 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--density-selector",
+        action="store_true",
+        default=os.environ.get("ACE_DENSITY_SELECTOR", "").lower()
+        in ("1", "true", "yes"),
+        dest="density_selector",
+        help=(
+            "Also save best_student_density.ckpt, the checkpoint with the "
+            "lowest mean val/density_dev (mid-magnitude band mass-fraction "
+            "error; PRATEsfc 50-600 mm/day). Off by default. Defaults to "
+            "$ACE_DENSITY_SELECTOR (1/true/yes)."
+        ),
+    )
+    parser.add_argument(
         "opts",
         default=None,
         nargs=argparse.REMAINDER,
@@ -585,8 +598,6 @@ def main() -> None:
     # render every output channel (variable) as its own per-channel-normalized
     # panel — one row per sample, one column per variable.  Column labels come
     # from the teacher out_packer, populated below once the teacher loads.
-    from omegaconf import DictConfig
-
     import fastgen.callbacks.wandb as _wandb_mod
     import fastgen.utils.distributed.ddp as _fastgen_ddp
     import fastgen.utils.logging_utils as logger
@@ -597,6 +608,7 @@ def main() -> None:
     from fastgen.utils.distributed import clean_up, is_rank0, synchronize, world_size
     from fastgen.utils.io_utils import set_env_vars
     from fastgen.utils.scripts import set_cuda_backend
+    from omegaconf import DictConfig
 
     _orig_to_wandb = _wandb_mod.to_wandb
     # Output-variable names for panel labels; filled once the teacher loads.
@@ -932,6 +944,11 @@ def main() -> None:
         best_student_spec_path = os.path.join(
             best_student_dir, "best_student_spec.ckpt"
         )
+        best_student_density_path = (
+            os.path.join(best_student_dir, "best_student_density.ckpt")
+            if args.density_selector
+            else None
+        )
         # Sidecar holding the callback's selection state (bests + early-stop
         # counter) so a preemption + relaunch against the same save_path
         # resumes cleanly rather than resetting the bests.
@@ -989,6 +1006,7 @@ def main() -> None:
             student_sample_steps=config.model.student_sample_steps,
             best_tail_checkpoint_path=best_student_tail_path,
             best_spec_checkpoint_path=best_student_spec_path,
+            best_density_checkpoint_path=best_student_density_path,
             early_stop_patience=early_stop_patience,
             spec_patience_window=args.spec_patience_window,
             combined_checkpoint_dir=combined_checkpoint_dir,
@@ -1006,6 +1024,7 @@ def main() -> None:
             f"best_ckpt={best_student_path}, "
             f"best_tail_ckpt={best_student_tail_path}, "
             f"best_spec_ckpt={best_student_spec_path}, "
+            f"best_density_ckpt={best_student_density_path}, "
             f"combined_dir={combined_checkpoint_dir}, "
             f"combined_tolerance={args.combined_tolerance}, "
             f"combined_improvement={args.combined_improvement}, "
