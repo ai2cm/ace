@@ -17,6 +17,8 @@ from fme.ace.requirements import DataRequirements, PrognosticStateDataRequiremen
 from fme.ace.stepper.derived_forcings import DerivedForcingsConfig
 from fme.ace.stepper.loss_schedule import LossSchedule
 from fme.ace.stepper.parameter_init import (
+    ChannelNamesLoader,
+    ModuleChannelNames,
     ParameterInitializationConfig,
     ParameterInitializer,
     StepperWeightsAndHistory,
@@ -91,6 +93,13 @@ def load_weights_and_history(path: str | None) -> StepperWeightsAndHistory:
     for module in stepper.modules:
         return_weights.append(module.state_dict())
     return return_weights, stepper.training_history
+
+
+def load_channel_names(path: str | None) -> ModuleChannelNames | None:
+    """Load the channel names of each module of the stepper checkpoint at path."""
+    if path is None:
+        return None
+    return load_stepper(path).module_channel_names
 
 
 @dataclasses.dataclass
@@ -856,6 +865,7 @@ class Stepper:
 
         self._parameter_initializer.apply_weights(
             step.modules,
+            channel_names=step.module_channel_names,
         )
 
         self._l2_sp_tuning_regularizer = (
@@ -1083,6 +1093,15 @@ class Stepper:
             A list of modules being trained.
         """
         return self._step_obj.modules
+
+    @property
+    def module_channel_names(self) -> ModuleChannelNames:
+        """
+        Returns:
+            The names of the input and output channels of each of the modules
+            being trained, or None for modules without named channels.
+        """
+        return self._step_obj.module_channel_names
 
     @property
     def normalizer(self) -> StandardNormalizer:
@@ -1539,6 +1558,7 @@ class TrainStepperConfig:
     def _get_parameter_initializer(
         self,
         load_weights_and_history_fn: WeightsAndHistoryLoader = load_weights_and_history,
+        load_channel_names_fn: ChannelNamesLoader = load_channel_names,
     ) -> ParameterInitializer:
         """
         Build a ParameterInitializer from this configuration.
@@ -1547,9 +1567,13 @@ class TrainStepperConfig:
             load_weights_and_history_fn: Function for loading weights and history.
                 Default implementation loads a Trainer checkpoint containing
                 a Stepper.
+            load_channel_names_fn: Function for loading the channel names of
+                the modules whose weights are loaded. Default implementation
+                loads a Trainer checkpoint containing a Stepper.
         """
         return self.parameter_init.build(
-            load_weights_and_history=load_weights_and_history_fn
+            load_weights_and_history=load_weights_and_history_fn,
+            load_channel_names=load_channel_names_fn,
         )
 
     def get_train_stepper(
@@ -1557,6 +1581,7 @@ class TrainStepperConfig:
         stepper_config: StepperConfig,
         dataset_info: DatasetInfo,
         load_weights_and_history_fn: WeightsAndHistoryLoader = load_weights_and_history,
+        load_channel_names_fn: ChannelNamesLoader = load_channel_names,
     ) -> "TrainStepper":
         """
         Build a TrainStepper from this configuration and a StepperConfig.
@@ -1572,13 +1597,16 @@ class TrainStepperConfig:
             load_weights_and_history_fn: Function for loading weights and
                 history. Default implementation loads a Trainer checkpoint
                 containing a Stepper.
+            load_channel_names_fn: Function for loading the channel names of
+                the modules whose weights are loaded. Default implementation
+                loads a Trainer checkpoint containing a Stepper.
 
         Returns:
             A TrainStepper wrapping the built stepper with training
             functionality.
         """
         parameter_initializer = self._get_parameter_initializer(
-            load_weights_and_history_fn
+            load_weights_and_history_fn, load_channel_names_fn
         )
         stepper = stepper_config.get_stepper(
             dataset_info=dataset_info,

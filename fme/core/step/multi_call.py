@@ -15,6 +15,7 @@ from fme.core.step.args import StepArgs
 from fme.core.step.output import StepOutput
 from fme.core.step.step import StepABC, StepConfigABC, StepSelector
 from fme.core.typing_ import TensorDict, TensorMapping
+from fme.core.weight_ops import ChannelNames
 
 
 def replace_multi_call(
@@ -284,6 +285,10 @@ class MultiCallStep(StepABC):
     @property
     def modules(self) -> torch.nn.ModuleList:
         return self._wrapped_step.modules
+
+    @property
+    def module_channel_names(self) -> list[ChannelNames | None]:
+        return self._wrapped_step.module_channel_names
 
     @property
     def normalizer(self) -> StandardNormalizer:

@@ -9,12 +9,14 @@ from torch import nn
 
 from fme.core.device import get_device
 from fme.core.training_history import TrainingHistory
-from fme.core.weight_ops import overwrite_weights
+from fme.core.weight_ops import ChannelNames, overwrite_weights
 from fme.core.wildcard import apply_by_exclude, apply_by_include, wildcard_match
 
 Weights = list[Mapping[str, Any]]
 StepperWeightsAndHistory = tuple[Weights | None, TrainingHistory]
 WeightsAndHistoryLoader = Callable[[str | None], StepperWeightsAndHistory]
+ModuleChannelNames = list[ChannelNames | None]
+ChannelNamesLoader = Callable[[str | None], ModuleChannelNames | None]
 
 
 @dataclasses.dataclass
@@ -115,6 +117,14 @@ class ParameterInitializationConfig:
             close to their intiial values
         beta: L2 regularization coefficient keeping uninitialized weights
             close to zero
+        match_channels_by_name: if True, the input and output channels of
+            the pre-trained model are matched to those of the built model by
+            variable name instead of by position. Variables the pre-trained
+            model has and the built model does not are dropped, and variables
+            only the built model has keep their random initialization. Use
+            this to fine-tune on a dataset that lacks some of the variables
+            the model was pre-trained with. Cannot be used with a non-zero
+            alpha or beta.
         exclude_parameters: deprecated, kept for backwards compatibility
         frozen_parameters: deprecated, kept for backwards compatibility
     """
@@ -123,10 +133,16 @@ class ParameterInitializationConfig:
     parameters: list[ParameterClassification] = dataclasses.field(default_factory=list)
     alpha: float = 0.0
     beta: float = 0.0
+    match_channels_by_name: bool = False
     exclude_parameters: list[str] | None = None
     frozen_parameters: FrozenParameterConfig | None = None
 
     def __post_init__(self):
+        if self.match_channels_by_name and (self.alpha != 0 or self.beta != 0):
+            raise ValueError(
+                "match_channels_by_name cannot be used with a non-zero alpha "
+                "or beta, as the regularizer compares weights by position"
+            )
         if self.exclude_parameters is not None or self.frozen_parameters is not None:
             if len(self.parameters) > 0:
                 raise ValueError(
@@ -143,6 +159,7 @@ class ParameterInitializationConfig:
     def build(
         self,
         load_weights_and_history: WeightsAndHistoryLoader,
+        load_channel_names: ChannelNamesLoader | None = None,
     ) -> "ParameterInitializer":
         """
         Build a ParameterInitializer instance with the current configuration.
@@ -150,9 +167,14 @@ class ParameterInitializationConfig:
         Args:
             load_weights_and_history: a function which loads weights and training
                 history from a path, specifically the configured weights_path.
+            load_channel_names: a function which loads the channel names of each
+                module of the model at a path, in the order of the loaded
+                weights. Required if match_channels_by_name is True.
         """
         return ParameterInitializer(
-            config=self, load_weights_and_history=load_weights_and_history
+            config=self,
+            load_weights_and_history=load_weights_and_history,
+            load_channel_names=load_channel_names,
         )
 
 
@@ -168,6 +190,7 @@ class ParameterInitializer:
     load_weights_and_history: WeightsAndHistoryLoader = dataclasses.field(
         default=null_weights_and_history,
     )
+    load_channel_names: ChannelNamesLoader | None = None
 
     def __post_init__(self):
         self._base_weights: Weights | None = None
@@ -195,25 +218,58 @@ class ParameterInitializer:
             for _ in range(n_modules - len(self.config.parameters))
         ]
 
+    def _get_base_channel_names(self, n_modules: int) -> ModuleChannelNames:
+        if self.load_channel_names is None:
+            raise ValueError(
+                "match_channels_by_name requires a function to load the channel "
+                "names of the pre-trained model, but none was given"
+            )
+        names = self.load_channel_names(self.config.weights_path)
+        if names is None:
+            return [None] * n_modules
+        return list(names)
+
     def apply_weights(
         self,
         modules: list[nn.Module],
+        channel_names: ModuleChannelNames | None = None,
     ) -> None:
         """
         Apply the weight initialization from a base model to a module.
 
         Args:
             modules: a list of nn.Modules to initialize
+            channel_names: the channel names of each of the modules, or None for
+                modules without named channels. Used only if
+                match_channels_by_name is configured.
         """
         filled_parameters = self._filled_parameters(len(modules))
         if self.base_weights is not None:
-            for module, state_dict, classification in zip(
-                modules, self.base_weights, filled_parameters
+            to_channels: ModuleChannelNames = [None] * len(modules)
+            from_channels: ModuleChannelNames = [None] * len(modules)
+            if self.config.match_channels_by_name:
+                if channel_names is None:
+                    raise ValueError(
+                        "match_channels_by_name requires the channel names of "
+                        "the modules being initialized, but none were given"
+                    )
+                to_channels = list(channel_names)
+                from_channels = self._get_base_channel_names(len(modules))
+            for module, state_dict, classification, from_names, to_names in zip(
+                modules,
+                self.base_weights,
+                filled_parameters,
+                from_channels,
+                to_channels,
             ):
+                if from_names is None or to_names is None:
+                    from_names, to_names = None, None
                 overwrite_weights(
                     state_dict,
                     module,
                     exclude_parameters=classification.exclude,
+                    from_channels=from_names,
+                    to_channels=to_names,
                 )
 
     def freeze_weights(self, modules: list[nn.Module]):

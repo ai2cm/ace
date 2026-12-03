@@ -1,9 +1,11 @@
+import copy
+
 import numpy as np
 import pytest
 import torch
 from torch import nn
 
-from fme.core.weight_ops import CopyWeightsConfig, overwrite_weights
+from fme.core.weight_ops import ChannelNames, CopyWeightsConfig, overwrite_weights
 
 
 class SimpleLinearModule(torch.nn.Module):
@@ -160,3 +162,127 @@ def test_apply_copy_weights_config(
                     param.detach().cpu().numpy(),
                     original_dest_model_state[name].detach().cpu().numpy(),
                 )
+
+
+class _ChannelModule(nn.Module):
+    """A module with input, hidden and output channel axes of given sizes."""
+
+    def __init__(self, n_in: int, n_out: int, n_hidden: int = 5):
+        super().__init__()
+        self.encoder = nn.Conv2d(n_in, n_hidden, kernel_size=3, padding=1)
+        self.decoder = nn.Conv2d(n_hidden, n_out, kernel_size=1)
+        self.skip = nn.Conv2d(n_in, n_out, kernel_size=1, bias=False)
+
+    def forward(self, x):
+        return self.decoder(torch.relu(self.encoder(x))) + self.skip(x)
+
+
+def test_overwrite_weights_by_channel_name_drops_channels():
+    torch.manual_seed(0)
+    from_channels = ChannelNames(
+        in_names=["a", "b", "c", "f"], out_names=["a", "b", "c", "d"]
+    )
+    to_channels = ChannelNames(in_names=["a", "c", "f"], out_names=["c", "a"])
+    from_module = _ChannelModule(4, 4)
+    to_module = _ChannelModule(3, 2)
+    overwrite_weights(
+        from_module.state_dict(),
+        to_module,
+        from_channels=from_channels,
+        to_channels=to_channels,
+    )
+    x = torch.randn(2, 4, 8, 16)
+    x[:, 1] = 0.0  # the dropped input contributes nothing when it is zero
+    expected = from_module(x)[:, [2, 0]]
+    result = to_module(x[:, [0, 2, 3]])
+    torch.testing.assert_close(result, expected)
+
+
+def test_overwrite_weights_by_channel_name_keeps_init_of_new_channels():
+    torch.manual_seed(0)
+    from_channels = ChannelNames(in_names=["a", "b", "f"], out_names=["a", "b"])
+    to_channels = ChannelNames(
+        in_names=["new", "b", "a", "f"], out_names=["b", "new", "a"]
+    )
+    from_module = _ChannelModule(3, 2)
+    to_module = _ChannelModule(4, 3)
+    initial = copy.deepcopy(to_module.state_dict())
+    overwrite_weights(
+        from_module.state_dict(),
+        to_module,
+        from_channels=from_channels,
+        to_channels=to_channels,
+    )
+    final = to_module.state_dict()
+    from_state = from_module.state_dict()
+    # shared channels are copied to their new positions
+    torch.testing.assert_close(
+        final["encoder.weight"][:, [2, 1, 3]], from_state["encoder.weight"]
+    )
+    torch.testing.assert_close(
+        final["decoder.weight"][[2, 0]], from_state["decoder.weight"]
+    )
+    torch.testing.assert_close(
+        final["decoder.bias"][[2, 0]], from_state["decoder.bias"]
+    )
+    torch.testing.assert_close(
+        final["skip.weight"][[2, 0]][:, [2, 1, 3]], from_state["skip.weight"]
+    )
+    # channels only the built module has keep their initialization
+    torch.testing.assert_close(
+        final["encoder.weight"][:, 0], initial["encoder.weight"][:, 0]
+    )
+    torch.testing.assert_close(final["decoder.weight"][1], initial["decoder.weight"][1])
+    torch.testing.assert_close(final["decoder.bias"][1], initial["decoder.bias"][1])
+    torch.testing.assert_close(final["skip.weight"][1], initial["skip.weight"][1])
+    torch.testing.assert_close(final["skip.weight"][:, 0], initial["skip.weight"][:, 0])
+
+
+def test_overwrite_weights_identical_channel_names_matches_default():
+    torch.manual_seed(0)
+    names = ChannelNames(in_names=["a", "b"], out_names=["a", "b", "c"])
+    from_module = _ChannelModule(2, 3)
+    to_module = _ChannelModule(2, 3)
+    overwrite_weights(
+        from_module.state_dict(), to_module, from_channels=names, to_channels=names
+    )
+    for name, value in from_module.state_dict().items():
+        torch.testing.assert_close(to_module.state_dict()[name], value)
+
+
+def test_overwrite_weights_without_channel_names_cannot_drop_channels():
+    with pytest.raises(ValueError, match="needs to be greater"):
+        overwrite_weights(_ChannelModule(4, 4).state_dict(), _ChannelModule(3, 2))
+
+
+def test_overwrite_weights_reordered_channel_names_raises():
+    with pytest.raises(ValueError, match="same length"):
+        overwrite_weights(
+            _ChannelModule(2, 2).state_dict(),
+            _ChannelModule(2, 2),
+            from_channels=ChannelNames(in_names=["a", "b"], out_names=["a", "b"]),
+            to_channels=ChannelNames(in_names=["b", "a"], out_names=["a", "b"]),
+        )
+
+
+def test_overwrite_weights_ambiguous_channel_axis_raises():
+    # input and output lists have the same lengths in both modules but map
+    # differently, so the axes of the skip weight cannot be told apart
+    with pytest.raises(ValueError, match="both the input and the output"):
+        overwrite_weights(
+            _ChannelModule(3, 3).state_dict(),
+            _ChannelModule(2, 2),
+            from_channels=ChannelNames(
+                in_names=["a", "b", "c"], out_names=["a", "b", "c"]
+            ),
+            to_channels=ChannelNames(in_names=["a", "b"], out_names=["b", "c"]),
+        )
+
+
+def test_overwrite_weights_requires_both_channel_names():
+    with pytest.raises(ValueError, match="given together"):
+        overwrite_weights(
+            _ChannelModule(2, 2).state_dict(),
+            _ChannelModule(2, 2),
+            from_channels=ChannelNames(in_names=["a", "b"], out_names=["a", "b"]),
+        )

@@ -15,6 +15,7 @@ from fme.core.registry.registry import Registry
 from fme.core.step.args import StepArgs
 from fme.core.step.output import StepOutput
 from fme.core.typing_ import TensorDict, TensorMapping
+from fme.core.weight_ops import ChannelNames
 
 
 # Children still need to decorate with @dataclass, otherwise
@@ -345,6 +346,15 @@ class StepABC(abc.ABC):
     @abc.abstractmethod
     def modules(self) -> nn.ModuleList:
         pass
+
+    @property
+    def module_channel_names(self) -> list[ChannelNames | None]:
+        """
+        The names of the input and output channels of each of the modules, in
+        the order of ``modules``. None for a module whose channels are not
+        named, which is the default for every module.
+        """
+        return [None for _ in self.modules]
 
     @property
     @abc.abstractmethod

@@ -22,6 +22,8 @@ from fme.ace.stepper import (
     stack_list_of_tensor_dicts,
 )
 from fme.ace.stepper.parameter_init import (
+    ChannelNamesLoader,
+    ModuleChannelNames,
     ParameterInitializationConfig,
     ParameterInitializer,
     StepperWeightsAndHistory,
@@ -31,6 +33,9 @@ from fme.ace.stepper.parameter_init import (
 from fme.ace.stepper.single_module import (
     StepperConfig,
     process_ensemble_prediction_generator_list,
+)
+from fme.ace.stepper.single_module import (
+    load_channel_names as load_uncoupled_channel_names,
 )
 from fme.ace.stepper.single_module import (
     load_weights_and_history as load_uncoupled_weights_and_history,
@@ -198,6 +203,13 @@ def _load_stepper_weights_and_history_factory(
     return load_stepper_weights_and_history
 
 
+def _load_stepper_channel_names_factory(stepper: Stepper) -> ChannelNamesLoader:
+    def load_stepper_channel_names(*_) -> ModuleChannelNames:
+        return stepper.module_channel_names
+
+    return load_stepper_channel_names
+
+
 @dataclasses.dataclass
 class CoupledParameterInitConfig:
     """
@@ -219,11 +231,19 @@ class CoupledParameterInitConfig:
             return CoupledWeightsAndHistoryLoaders(
                 ocean=load_uncoupled_weights_and_history,
                 atmosphere=load_uncoupled_weights_and_history,
+                ocean_channel_names=load_uncoupled_channel_names,
+                atmosphere_channel_names=load_uncoupled_channel_names,
             )
         coupled_stepper = load_coupled_stepper(self.checkpoint_path)
         return CoupledWeightsAndHistoryLoaders(
             ocean=_load_stepper_weights_and_history_factory(coupled_stepper.ocean),
             atmosphere=_load_stepper_weights_and_history_factory(
+                coupled_stepper.atmosphere
+            ),
+            ocean_channel_names=_load_stepper_channel_names_factory(
+                coupled_stepper.ocean
+            ),
+            atmosphere_channel_names=_load_stepper_channel_names_factory(
                 coupled_stepper.atmosphere
             ),
         )
@@ -234,6 +254,8 @@ class CoupledWeightsAndHistoryLoaders:
     ocean: WeightsAndHistoryLoader
     atmosphere: WeightsAndHistoryLoader
     training_history: TrainingHistory | None = None
+    ocean_channel_names: ChannelNamesLoader | None = None
+    atmosphere_channel_names: ChannelNamesLoader | None = None
 
 
 @dataclasses.dataclass
@@ -2062,9 +2084,11 @@ class CoupledTrainStepperConfig:
         loaders = self.parameter_init.build_weights_and_history_loaders()
         ocean_initializer = self.ocean.parameter_init.build(
             load_weights_and_history=loaders.ocean,
+            load_channel_names=loaders.ocean_channel_names,
         )
         atmosphere_initializer = self.atmosphere.parameter_init.build(
             load_weights_and_history=loaders.atmosphere,
+            load_channel_names=loaders.atmosphere_channel_names,
         )
         stepper = stepper_config.get_stepper(
             dataset_info=dataset_info,
