@@ -86,8 +86,31 @@ def test_fdistill_training_steps_with_ace_teacher():
             assert math.isfinite(float(value)), (iteration, name)
 
 
-def test_set_cuda_backend_accepts_spike_config():
-    _set_cuda_backend(fdistill_spike.create_config())
+def test_set_cuda_backend_passes_trainer_settings(monkeypatch):
+    import fastgen.utils.scripts
+
+    calls = []
+    # Recorded rather than applied: the real call changes process-wide flags.
+    monkeypatch.setattr(
+        fastgen.utils.scripts,
+        "set_cuda_backend",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    config = fdistill_spike.create_config()
+    _set_cuda_backend(config)
+    trainer = config.trainer
+    assert calls == [
+        (
+            (
+                trainer.cudnn.deterministic,
+                trainer.cudnn.benchmark,
+                True,  # tf32_matmul: v0.1.0's TF32 behaviour, set by the spike
+                trainer.tf32_conv,
+                trainer.fp16_reduced_precision_reduction,
+            ),
+            {"torch_compile_enabled": False},
+        )
+    ]
 
 
 def test_save_media_handles_non_rgb_channel_counts(tmp_path):
