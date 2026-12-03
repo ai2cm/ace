@@ -40,7 +40,7 @@ import importlib
 import multiprocessing
 import os
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import dacite
 import torch
@@ -185,9 +185,10 @@ class _EarlyStopAutoResume:
     unmodified FastGen clone (see ARCHITECTURE.md).
 
     Duck-typed rather than subclassing ``AutoResumeInterface`` so this module needs
-    no FastGen import; ``create_auto_resume`` returns the instance as-is and the
-    trainer never isinstance-checks it. ``init`` / ``get_resume_details`` /
-    ``request_resume`` are no-ops, so a termination is a clean stop, not a requeue.
+    no FastGen import; ``main`` assigns it to ``Trainer.auto_resume`` after
+    construction and the trainer never isinstance-checks it. ``init`` /
+    ``get_resume_details`` / ``request_resume`` are no-ops, so a termination is
+    a clean stop, not a requeue.
     """
 
     def __init__(self, callback: BestStudentCheckpointCallback) -> None:
@@ -585,22 +586,26 @@ def main() -> None:
     # render every output channel (variable) as its own per-channel-normalized
     # panel — one row per sample, one column per variable.  Column labels come
     # from the teacher out_packer, populated below once the teacher loads.
-    from omegaconf import DictConfig
-
     import fastgen.callbacks.wandb as _wandb_mod
     import fastgen.utils.distributed.ddp as _fastgen_ddp
     import fastgen.utils.logging_utils as logger
     from fastgen.configs.config_utils import override_config_with_opts, serialize_config
+    from fastgen.configs.instantiate import LazyCall as L
+    from fastgen.configs.instantiate import instantiate
     from fastgen.trainer import Trainer
-    from fastgen.utils import LazyCall as L
-    from fastgen.utils import instantiate
-    from fastgen.utils.distributed import clean_up, is_rank0, synchronize, world_size
-    from fastgen.utils.io_utils import set_env_vars
+    from fastgen.utils.distributed import is_rank0, world_size
+    from fastgen.utils.distributed.collectives import clean_up, synchronize
+    from fastgen.utils.env import set_env_vars
     from fastgen.utils.scripts import set_cuda_backend
+    from omegaconf import DictConfig
 
-    _orig_to_wandb = _wandb_mod.to_wandb
     # Output-variable names for panel labels; filled once the teacher loads.
     _ace_channel_names: list[str] = []
+    # FastGen v0.2.0 removed the module-level to_wandb (WandbCallback was
+    # rewritten around MediaEntry/LogModule). Until the patch is ported to the
+    # new callback, skip it rather than crash; FastGen's own renderer is used.
+    # Any: None here means "skip"; _ace_to_wandb is only installed otherwise.
+    _orig_to_wandb: Any = getattr(_wandb_mod, "to_wandb", None)
 
     def _ace_to_wandb(tensor: torch.Tensor, *args, **kwargs):
         # Only the 4D image case (ACE) gets the per-channel panel treatment;
@@ -616,9 +621,16 @@ def main() -> None:
         except Exception:  # noqa: BLE001 - sample viz is best-effort
             return _orig_to_wandb(tensor, *args, **kwargs)
 
-    _wandb_mod.to_wandb = _ace_to_wandb
-
     logger.set_log_level(args.log_level)
+
+    if _orig_to_wandb is None:
+        logger.warning(
+            "fastgen.callbacks.wandb.to_wandb not found (FastGen >= v0.2.0); "
+            "skipping the per-channel W&B sample-media patch. Media for "
+            "non-RGB ACE outputs uses FastGen's default rendering."
+        )
+    else:
+        _wandb_mod.to_wandb = _ace_to_wandb
 
     if not args.teacher_checkpoint and not args.teacher_moe_checkpoint:
         raise ValueError(
@@ -636,6 +648,10 @@ def main() -> None:
     config: BaseConfig = spike_module.create_config()
     if args.opts:
         config = override_config_with_opts(config, args.opts)
+    # FastGen v0.2.0 defaults log_config.name to None (its own loader fills in
+    # the config file name) and save_path asserts on it; keep v0.1.0's default.
+    if config.log_config.name is None:
+        config.log_config.name = "debug"
 
     # ------------------------------------------------------------------
     # 2. DDP init — must precede any CUDA allocation.
@@ -645,7 +661,7 @@ def main() -> None:
             raise RuntimeError(
                 "torch.distributed not available. Check your PyTorch install."
             )
-        _fastgen_ddp.init()
+        _fastgen_ddp.init(required=True)
         logger.info(f"DDP initialised, world_size={world_size()}")
     else:
         logger.info("Running without DDP/FSDP.")
@@ -843,7 +859,10 @@ def main() -> None:
     config.trainer.checkpointer.save_dir = (
         f"{config.log_config.save_path}/{config.trainer.checkpointer.save_dir}"
     )
-    set_env_vars(config.trainer.checkpointer.s3_credential)
+    # v0.2.0: credentials come from files in config.credentials_dir
+    # (s3.json, wandb_api.txt, ...). override=False keeps secrets that the
+    # scheduler already injected into the environment (e.g. WANDB_API_KEY).
+    set_env_vars(config.credentials_dir, override=False)
     if is_rank0():
         serialize_config(
             config,
@@ -986,7 +1005,7 @@ def main() -> None:
             teacher_model=_teacher_diffusion_model,
             best_checkpoint_path=best_student_path,
             coarse_patch_yx=coarse_patch_yx,
-            student_sample_steps=config.model.student_sample_steps,
+            student_sample_steps=config.model.student_grid_cfg.steps,
             best_tail_checkpoint_path=best_student_tail_path,
             best_spec_checkpoint_path=best_student_spec_path,
             early_stop_patience=early_stop_patience,
@@ -1012,7 +1031,7 @@ def main() -> None:
             f"combined_keep={args.combined_keep}, "
             f"state_ckpt={best_student_state_path}, "
             f"validation_mode={args.val_mode}, "
-            f"student_sample_steps={config.model.student_sample_steps}, "
+            f"student_sample_steps={config.model.student_grid_cfg.steps}, "
             f"early_stop_patience={early_stop_patience}, "
             f"spec_patience_window={args.spec_patience_window}"
         )
@@ -1038,7 +1057,12 @@ def main() -> None:
         if best_student_callback is not None and early_stop_patience is not None
         else None
     )
-    fastgen_trainer = Trainer(config, auto_resume=auto_resume)
+    # FastGen v0.2.0 builds auto-resume from config.trainer.auto_resume (a
+    # LazyCall spec) and no longer takes an instance; it is only used in
+    # Trainer.run(), so the live instance is attached after construction.
+    fastgen_trainer = Trainer(config)
+    if auto_resume is not None:
+        fastgen_trainer.auto_resume = auto_resume
     fastgen_trainer.callbacks._callbacks["ckpt_pruner"] = _CheckpointPruner(
         save_dir=config.trainer.checkpointer.save_dir,
         max_to_keep=20,

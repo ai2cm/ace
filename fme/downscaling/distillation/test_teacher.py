@@ -147,8 +147,9 @@ def test_noise_schedule_uses_teacher_sigma_range():
 def test_noise_schedule_range_survives_reset_parameters():
     """reset_parameters() must not revert the schedule to EDM default bounds.
 
-    FastGen's FSDP path calls reset_parameters(), whose base implementation
-    rebuilds the schedule with no kwargs (sigma in [0.002, 80]).
+    FastGen's FSDP path calls reset_parameters() after meta materialization;
+    it must keep the teacher's sigma range (FastGen v0.1.0 rebuilt the
+    schedule with no kwargs, i.e. sigma in [0.002, 80]).
     """
     model = _build_small_model(sigma_min=0.005, sigma_max=200.0)
     teacher = AceDiffusionTeacher(model)
@@ -207,8 +208,8 @@ def test_lazy_deepcopy_roundtrip():
     """instantiate() on a LazyCall factory returns independent deepcopied objects."""
     import copy
 
-    from fastgen.utils import LazyCall as L
-    from fastgen.utils import instantiate
+    from fastgen.configs.instantiate import LazyCall as L
+    from fastgen.configs.instantiate import instantiate
 
     def _copy_ace_teacher(teacher: AceDiffusionTeacher) -> AceDiffusionTeacher:
         return copy.deepcopy(teacher)

@@ -21,19 +21,39 @@ without any changes to the ACE model weights.
 from __future__ import annotations
 
 import contextlib
-import math
 from collections.abc import Generator
 from typing import TYPE_CHECKING, Any
 
 import torch
-from torch.nn.parallel import DistributedDataParallel as DDP
-
 from fastgen.networks.network import FastGenNetwork
 from fastgen.networks.noise_schedule import EDMNoiseSchedule
+from fastgen.networks.time_distributions import (
+    TimeDistribution,
+    TruncatedTimeDistribution,
+    larger_bound,
+)
+from fastgen.utils.tensor import as_tensor
+from torch.nn.parallel import DistributedDataParallel as DDP
 
 if TYPE_CHECKING:
     from fme.downscaling.models import DiffusionModel
     from fme.downscaling.predictors.serial_denoising import DenoisingMoEPredictor
+
+
+class LogUniformTimeDistribution(TruncatedTimeDistribution):
+    """Log-uniform training times: ``log t`` is uniform between the logs of
+    the bounds, the lower one at least ``clamp_min``.
+    """
+
+    def __init__(self, clamp_min: float):
+        self.clamp_min = clamp_min
+
+    def _icdf(self, p: torch.Tensor, min_t: Any, max_t: Any) -> torch.Tensor:
+        log_min, log_max = (
+            torch.log(as_tensor(bound, p.device, self.precision))
+            for bound in (larger_bound(min_t, self.clamp_min), max_t)
+        )
+        return torch.exp(log_min + p * (log_max - log_min))
 
 
 class AceEDMNoiseSchedule(EDMNoiseSchedule):
@@ -43,41 +63,17 @@ class AceEDMNoiseSchedule(EDMNoiseSchedule):
     multivariate MoE teachers) draw sigma log-uniformly over
     ``[sigma_min, sigma_max]``.  FastGen's stock EDM schedule has no
     equivalent ``time_dist_type``, so it is added here rather than patching
-    the vendored FastGen package.
+    the vendored FastGen package.  ``sample_t`` resolves its distribution
+    through ``_time_distribution``, which is the only hook overridden; bounds,
+    windows and clamping stay FastGen's.
     """
 
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._supported_time_dist_types = tuple(  # type: ignore
-            list(self._supported_time_dist_types) + ["loguniform"]  # type: ignore
-        )
-
-    def sample_t(
-        self,
-        n: int,
-        time_dist_type: str = "polynomial",
-        min_t: float | None = 0.002,
-        max_t: float | None = 80.0,
-        device: torch.device | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        if time_dist_type != "loguniform":
-            return super().sample_t(
-                n,
-                time_dist_type=time_dist_type,
-                min_t=min_t,
-                max_t=max_t,
-                device=device,
-                **kwargs,
-            )
-        min_t = max(min_t, self.min_t) if min_t is not None else self.min_t
-        max_t = min(max_t, self.max_t) if max_t is not None else self.max_t
-        target_device = device or self._sigmas.device
-        log_min = math.log(max(min_t, self.clamp_min))
-        log_max = math.log(max_t)  # type: ignore
-        u = torch.rand(n, device=target_device, dtype=self.t_precision)
-        t = torch.exp(u * (log_max - log_min) + log_min)
-        return self.safe_clamp(t, min_t, max_t)
+    def _time_distribution(
+        self, time_dist_type: str, *args, **kwargs
+    ) -> TimeDistribution:
+        if time_dist_type == "loguniform":
+            return LogUniformTimeDistribution(self.clamp_min)
+        return super()._time_distribution(time_dist_type, *args, **kwargs)
 
 
 class AceDiffusionTeacher(FastGenNetwork):
@@ -211,15 +207,15 @@ class AceDiffusionTeacher(FastGenNetwork):
         # parameter initialises fresh without disturbing teacher weights.
         self.logvar_scalar = torch.nn.Parameter(torch.full((1,), -9.0))
 
-    def set_noise_schedule(
+    def _set_noise_schedule(
         self, schedule_type: str | None = None, **noise_schedule_kwargs
     ) -> None:
         """Build the noise schedule with ``"loguniform"`` support.
 
-        FastGen's ``reset_parameters`` re-invokes this with no arguments,
-        which under the base implementation would rebuild the schedule with
-        default EDM bounds (sigma in [0.002, 80]) and silently lose the
-        teacher's sigma range, so the construction kwargs are remembered.
+        FastGen's ``FastGenNetwork.__init__`` calls this hook with the
+        teacher's sigma range.  The construction kwargs are remembered so a
+        later call with no arguments keeps that range instead of falling back
+        to the default EDM bounds (sigma in [0.002, 80]).
         """
         if schedule_type is not None and schedule_type != "edm":
             raise ValueError(

@@ -17,10 +17,9 @@ Adapted from:
 
 import os
 
-from omegaconf import DictConfig
-
 import fastgen.configs.methods.config_sft as config_sft_default
 from fastgen.configs.callbacks import EMA_CONST_CALLBACKS
+from omegaconf import DictConfig
 
 # Path to the pre-trained ACE teacher checkpoint.
 # Override via: config.model.pretrained_model_path = "/path/to/teacher.ckpt"
@@ -91,7 +90,7 @@ def create_config():
 
     # Sampling steps used for visualisation during training.
     # Keep at the teacher step count for the SFT sanity check.
-    config.model.student_sample_steps = 18
+    config.model.student_grid_cfg.steps = 18
 
     # ----------------------------------------------------------------- trainer
     config.trainer.ddp = True

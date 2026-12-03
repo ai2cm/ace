@@ -144,7 +144,7 @@ def create_config():
     config.trainer.callbacks.update(EMA_CONST_CALLBACKS)
 
     # Student sampling
-    config.model.student_sample_steps = STUDENT_STEPS
+    config.model.student_grid_cfg.steps = STUDENT_STEPS
 
     # ----------------------------------------------------------------- trainer
     config.trainer.ddp = True
