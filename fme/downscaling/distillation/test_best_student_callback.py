@@ -24,6 +24,7 @@ from fme.downscaling.distillation.best_student_callback import (
     _band_mass_fractions,
     _density_dev,
     _normalized_mean,
+    _reduce_hist_counts,
     _tail_deviation_score,
     _tail_magnitude,
     _tail_quantile_level,
@@ -1053,6 +1054,14 @@ def test_band_mass_fractions_count_values_histc_drops():
 def test_band_mass_fractions_no_values_is_none():
     hist = torch.zeros(_DENSITY_BINS, dtype=torch.float64)
     assert _band_mass_fractions(hist, 0.0, 0.0, 1.0, [(100, 200)], 1000.0) is None
+
+
+def test_reduce_hist_counts_fills_missing_keys_and_keeps_rows():
+    n_student, n_target = _reduce_hist_counts(
+        ["a", "b"], {"a": 6.0}, {"a": 3.0, "b": 2.0}, torch.device("cpu"), 1
+    )
+    assert n_student == {"a": 6.0, "b": 0.0}
+    assert n_target == {"a": 3.0, "b": 2.0}
 
 
 def test_density_dev_skips_nan_and_floors_zero():

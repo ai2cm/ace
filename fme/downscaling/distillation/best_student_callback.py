@@ -184,6 +184,34 @@ def _band_mass_fractions(
     return fractions
 
 
+def _reduce_hist_counts(
+    keys: list[str],
+    n_student: dict[str, float],
+    n_target: dict[str, float],
+    device: torch.device,
+    world_size: int,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Sum per-variable histogram value counts across ranks.
+
+    Returns ``(n_student, n_target)`` with an entry for every name in ``keys``
+    (0.0 where this rank saw none).  ``keys`` must be in the same order on
+    every rank, since the counts travel as one all-reduced tensor.
+    """
+    counts = torch.tensor(
+        [[n_student.get(k, 0.0) for k in keys], [n_target.get(k, 0.0) for k in keys]],
+        device=device,
+        dtype=torch.float64,
+    )
+    if world_size > 1:
+        import torch.distributed as dist
+
+        dist.all_reduce(counts, op=dist.ReduceOp.SUM)
+    return (
+        {k: float(counts[0, i]) for i, k in enumerate(keys)},
+        {k: float(counts[1, i]) for i, k in enumerate(keys)},
+    )
+
+
 def _density_dev(ratios: list[float]) -> float:
     """Mean ``|ln ratio|`` over the bands with a finite ratio (NaN if none).
 
@@ -622,7 +650,9 @@ class BestStudentCheckpointCallback:
         "_combined_saves",
     )
     # Persisted only while the density selector is on, so the sidecar is
-    # unchanged when it is off.
+    # unchanged when it is off.  A consequence: resuming once with the selector
+    # off drops the density best, and a later resume with it on starts again
+    # from inf (its first validation overwrites best_student_density.ckpt).
     _DENSITY_STATE_KEYS = ("_best_density",)
 
     def get_state(self) -> dict[str, Any]:
@@ -764,21 +794,11 @@ class BestStudentCheckpointCallback:
                 continue
             hist_lo, hist_hi = self._tail_hist_ranges[var]
             scale = self._density_unit_scales.get(var, 1.0)
-            frac_s = _band_mass_fractions(
-                hist_student[var],
-                n_student.get(var, 0.0),
-                hist_lo,
-                hist_hi,
-                bands,
-                scale,
-            )
-            frac_t = _band_mass_fractions(
-                hist_target[var],
-                n_target.get(var, 0.0),
-                hist_lo,
-                hist_hi,
-                bands,
-                scale,
+            frac_s, frac_t = (
+                _band_mass_fractions(
+                    hist[var], n.get(var, 0.0), hist_lo, hist_hi, bands, scale
+                )
+                for hist, n in ((hist_student, n_student), (hist_target, n_target))
             )
             if frac_s is None or frac_t is None:
                 continue
@@ -1654,18 +1674,9 @@ class BestStudentCheckpointCallback:
             if world_size > 1:
                 dist.all_reduce(hist_student[var], op=dist.ReduceOp.SUM)
                 dist.all_reduce(hist_target[var], op=dist.ReduceOp.SUM)
-        hist_n = torch.tensor(
-            [
-                [hist_n_student.get(v, 0.0) for v in tail_keys],
-                [hist_n_target.get(v, 0.0) for v in tail_keys],
-            ],
-            device=device,
-            dtype=torch.float64,
+        hist_n_student, hist_n_target = _reduce_hist_counts(
+            tail_keys, hist_n_student, hist_n_target, device, world_size
         )
-        if world_size > 1:
-            dist.all_reduce(hist_n, op=dist.ReduceOp.SUM)
-        hist_n_student = {v: float(hist_n[0, i]) for i, v in enumerate(tail_keys)}
-        hist_n_target = {v: float(hist_n[1, i]) for i, v in enumerate(tail_keys)}
 
         tail_by_pct: dict[float, dict[str, float]] = {}
         for pct in self._tail_percentiles:
