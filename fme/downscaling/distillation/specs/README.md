@@ -29,9 +29,12 @@ Before starting any task, read (both co-located with this folder):
 | `11-spectral-matching-loss.md` | Auxiliary spectral-matching loss penalizing the student's high-k PSD deficit | — |
 | `12-multi-tap-discriminator.md` | Multi-head (multi-scale) GAN discriminator: test FastGen's multiple-`feature_indices` critic on the lo-noise expert | 10 |
 | `13-spectral-aware-early-stopping.md` | Spectral-based checkpoint selector + patience early stop, so runs stop at their spectral optimum instead of drifting (saves compute; makes cross-run comparison honest) | — |
+| `14-retrain-prate-teacher.md` | Retrain the PRATEsfc-only teacher (new upsampling default + paper updates); regenerate val zarr, update launcher, re-baseline. Blocked on the user's config | — |
+| `15-mid-magnitude-density-metric.md` | Log student/teacher mass-fraction ratios over fixed precip bands (50–600 mm/day) in validation, from the callback's existing fixed-edge histograms | — |
 
 Tasks 01 and 02 are independent and unblock everything else; do them first.
-Tasks 11–13 are research/experiment specs (not part of the refactor series).
+Tasks 11–15 are research/experiment specs (not part of the refactor series).
+Specs 11 and 13 are implemented. Do 14 and 15 before the GAN-level sweeps.
 
 ## Shared context (verified 2026-06-10)
 
