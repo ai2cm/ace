@@ -3,8 +3,8 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 SamudrACE2-ocean_hybridsstdiag|rs0|01M8T2YK8ZMQXJPA0MNEJCDCVZ|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 SamudrACE2-ocean_hybridsstdiag|rs0|01M8T2YK8ZMQXJPA0MNEJCDCVZ|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 
-SamudrACE2-ocean_hybridsstdiag|rs1|01M8T2YYWH0HB64TERT8H578PA|wait_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
-SamudrACE2-ocean_hybridsstdiag|rs1|01M8T2YYWH0HB64TERT8H578PA|wait_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+SamudrACE2-ocean_hybridsstdiag|rs1|01M8T2YYWH0HB64TERT8H578PA|run_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
+SamudrACE2-ocean_hybridsstdiag|rs1|01M8T2YYWH0HB64TERT8H578PA|run_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 
 SamudrACE2-ocean_hybridsstdiag|rs2|01M8T2ZAMFY0T5ES0GSWS731YW|running_1pct-ic0001-130yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
 SamudrACE2-ocean_hybridsstdiag|rs2|01M8T2ZAMFY0T5ES0GSWS731YW|running_piC-ic0151-200yr|best_inference_ckpt|high|--min-runtime 8h||||||||1|
