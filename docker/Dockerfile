@@ -64,9 +64,9 @@ ENTRYPOINT ["/bin/bash"]
 FROM deps-only AS distillation
 
 COPY FastGen/ /tmp/fastgen/
-# annotators/ is git-ignored in FastGen repo so has no __init__.py; add one so find_packages() picks it up
-RUN touch /tmp/fastgen/fastgen/third_party/annotators/__init__.py && \
-    uv pip install /tmp/fastgen/ --system && rm -rf /tmp/fastgen/
+# FastGen >= v0.2.0 packages with find_namespace_packages(), so directories
+# without an __init__.py (e.g. fastgen/third_party/annotators/) are included.
+RUN uv pip install /tmp/fastgen/ --system && rm -rf /tmp/fastgen/
 
 ENTRYPOINT ["/bin/bash"]
 

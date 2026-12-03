@@ -16,10 +16,9 @@ Adapted from:
 
 import os
 
-from omegaconf import DictConfig
-
 import fastgen.configs.methods.config_dmd2 as config_dmd2_default
 from fastgen.configs.callbacks import EMA_CONST_CALLBACKS
+from omegaconf import DictConfig
 
 TEACHER_CKPT_PATH = os.environ.get("ACE_TEACHER_CKPT", "")
 
@@ -75,7 +74,7 @@ def create_config():
     )
     config.trainer.callbacks.update(EMA_CONST_CALLBACKS)
 
-    config.model.student_sample_steps = STUDENT_STEPS
+    config.model.student_grid_cfg.steps = STUDENT_STEPS
 
     # ----------------------------------------------------------------- trainer
     config.trainer.ddp = True
