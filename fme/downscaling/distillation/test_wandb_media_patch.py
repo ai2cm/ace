@@ -128,3 +128,29 @@ def test_install_twice_does_not_stack(tmp_path, monkeypatch):
     assert getattr(WandbCallback._save_batch, _ACE_ORIG_SAVE_BATCH_ATTR) is original
     entries, _ = _save_and_log(tmp_path, monkeypatch, torch.randn(1, 4, 8, 6))
     assert entries[0].prompt == "cols: new0 | new1 | new2 | new3"
+
+
+@pytest.mark.parametrize(
+    "shape, vae",
+    [
+        pytest.param((2, 4, 3, 8, 6), None, id="video"),
+        pytest.param((2, 4, 8, 6), lambda x: x[:, :3], id="vae-latent"),
+    ],
+)
+def test_video_and_vae_latents_pass_through(tmp_path, monkeypatch, shape, vae):
+    """Only decoded 4D images are re-rendered; others reach save_media as-is."""
+    seen: list = []
+    monkeypatch.setattr(
+        wandb_cb, "save_media", lambda output, *a, **kw: seen.append((output, kw))
+    )
+    _install_wandb_media_patch(["a", "b", "c", "d"])
+    tensor = torch.randn(*shape)
+
+    entries = WandbCallback._save_batch(
+        object(), tmp_path, "student", tensor, 0, ["", ""], vae, None, {}
+    )
+
+    assert len(seen) == 1
+    assert seen[0][0] is tensor
+    assert seen[0][1]["vae"] is vae
+    assert [e.prompt for e in entries] == ["", ""]
