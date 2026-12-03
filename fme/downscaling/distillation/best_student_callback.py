@@ -151,20 +151,24 @@ def _density_band_key(lo: float, hi: float) -> str:
 
 def _band_mass_fractions(
     hist: torch.Tensor,
+    total: float,
     hist_lo: float,
     hist_hi: float,
     bands: list[tuple[float, float]],
     scale: float,
 ) -> list[float] | None:
-    """Fraction of the histogram's total count that falls in each band.
+    """Fraction of all ``total`` histogrammed values that falls in each band.
 
     ``hist`` has equal-width bins over ``[hist_lo, hist_hi]`` (histogram
     units); ``bands`` are ``(lo, hi)`` in band units (histogram value *
     ``scale``).  A bin belongs to a band when its centre is in ``[lo, hi)``,
-    the same rule the diagnostic script uses.  Returns ``None`` when the
-    histogram is empty.
+    the same rule the diagnostic script uses.  ``total`` is the number of
+    values fed to the histogram, not ``hist.sum()``: ``torch.histc`` drops
+    values outside its range (e.g. slightly negative precip) and NaN, and
+    those must still count in the denominator so that a student and teacher
+    with different out-of-range fractions are compared on the same footing.
+    Returns ``None`` when ``total`` is zero.
     """
-    total = float(hist.sum().item())
     if total <= 0:
         return None
     n_bins = hist.numel()
@@ -347,6 +351,12 @@ class BestStudentCheckpointCallback:
             ``_DENSITY_MIN_BINS_PER_BAND`` bins.  Defaults to
             ``_DEFAULT_DENSITY_BANDS`` (PRATEsfc, 50-600 mm/day), restricted to
             variables that have a histogram range.  Pass ``{}`` to disable.
+            The bands are computed and validated even when no density
+            selector is set, so a caller passing a PRATEsfc
+            ``tail_hist_ranges`` entry that ends below 600 mm/day, or a
+            ``tail_hist_bins`` too small for 5 bins per band (with the default
+            0-0.1 kg/m²/s range, fewer than ~864 bins), gets a ``ValueError``
+            unless it also passes narrower ``density_bands`` or ``{}``.
         density_unit_scales: Per-variable multiplier from histogram (physical)
             units to band units (default ``_DEFAULT_DENSITY_UNIT_SCALES``:
             PRATEsfc kg/m²/s -> mm/day, 86400).  Unlisted variables use 1.0.
@@ -732,13 +742,19 @@ class BestStudentCheckpointCallback:
         self,
         hist_student: dict[str, torch.Tensor],
         hist_target: dict[str, torch.Tensor],
+        n_student: dict[str, float],
+        n_target: dict[str, float],
         warn: bool = True,
     ) -> dict[str, dict[str, float]]:
         """Band mass-fraction ratios and their summary from reduced histograms.
 
+        ``n_student`` / ``n_target`` are the per-variable counts of values fed
+        to each histogram (the mass-fraction denominators, including values
+        ``torch.histc`` dropped as out of range or NaN).
+
         Returns ``{var: {"<lo>_<hi>": student_frac / teacher_frac, ...,
         "dev": mean |ln ratio|}}`` for each variable in ``density_bands`` whose
-        student and teacher histograms are both non-empty.  A band with no
+        student and teacher value counts are both non-zero.  A band with no
         teacher mass gets ``nan`` and is excluded from ``dev``; the first time
         each such band is seen a warning is logged (when ``warn``).
         """
@@ -749,10 +765,20 @@ class BestStudentCheckpointCallback:
             hist_lo, hist_hi = self._tail_hist_ranges[var]
             scale = self._density_unit_scales.get(var, 1.0)
             frac_s = _band_mass_fractions(
-                hist_student[var], hist_lo, hist_hi, bands, scale
+                hist_student[var],
+                n_student.get(var, 0.0),
+                hist_lo,
+                hist_hi,
+                bands,
+                scale,
             )
             frac_t = _band_mass_fractions(
-                hist_target[var], hist_lo, hist_hi, bands, scale
+                hist_target[var],
+                n_target.get(var, 0.0),
+                hist_lo,
+                hist_hi,
+                bands,
+                scale,
             )
             if frac_s is None or frac_t is None:
                 continue
@@ -1030,7 +1056,12 @@ class BestStudentCheckpointCallback:
                         f"(patience={self._early_stop_patience}). Best so far: "
                         f"CRPS={self._best_crps:.6f}, "
                         f"tail={self._best_tail_score:.4f}, "
-                        f"spec={self._best_spec:.6f}."
+                        f"spec={self._best_spec:.6f}"
+                        + (
+                            f", density={self._best_density:.4f}."
+                            if self._best_density_checkpoint_path is not None
+                            else "."
+                        )
                     )
 
         # Persist the freshly-updated selection state so a preemption + resume
@@ -1354,6 +1385,10 @@ class BestStudentCheckpointCallback:
         # first batch so we know the device without assuming one here.
         hist_student: dict[str, torch.Tensor] = {}
         hist_target: dict[str, torch.Tensor] = {}
+        # Number of values fed to each histogram (incl. ones histc drops as
+        # out of range or NaN): the density mass-fraction denominators.
+        hist_n_student: dict[str, float] = {}
+        hist_n_target: dict[str, float] = {}
         # Per-variable accumulated PSD sums (shape: nw) for the spectral metric.
         psd_student_sum: dict[str, torch.Tensor] = {}
         psd_teacher_sum: dict[str, torch.Tensor] = {}
@@ -1479,9 +1514,10 @@ class BestStudentCheckpointCallback:
                     crps_sum[var] = crps_sum.get(var, 0.0) + float(crps_map.sum())
                     count[var] = count.get(var, 0) + crps_map.numel()
 
-                # Tail-fraction histogram accumulation.  torch.histc clips
-                # out-of-range values to the boundary bin, so the chosen range
-                # must cover the realistic tail; we default to a wide bound.
+                # Tail-fraction histogram accumulation.  torch.histc drops
+                # out-of-range values and NaN (it does not clip them), so the
+                # chosen range must cover the realistic tail; we default to a
+                # wide bound.
                 if var in self._tail_hist_ranges:
                     lo, hi = self._tail_hist_ranges[var]
                     if var not in hist_student:
@@ -1507,6 +1543,12 @@ class BestStudentCheckpointCallback:
                         min=lo,
                         max=hi,
                     ).to(torch.float64)
+                    hist_n_student[var] = (
+                        hist_n_student.get(var, 0.0) + student_tensor.numel()
+                    )
+                    hist_n_target[var] = (
+                        hist_n_target.get(var, 0.0) + teacher_batch.numel()
+                    )
 
                 # Zonal power spectrum — PSD-then-mean, averaged over lat.
                 student_flat = student_tensor.float().reshape(-1, H, W)
@@ -1612,6 +1654,18 @@ class BestStudentCheckpointCallback:
             if world_size > 1:
                 dist.all_reduce(hist_student[var], op=dist.ReduceOp.SUM)
                 dist.all_reduce(hist_target[var], op=dist.ReduceOp.SUM)
+        hist_n = torch.tensor(
+            [
+                [hist_n_student.get(v, 0.0) for v in tail_keys],
+                [hist_n_target.get(v, 0.0) for v in tail_keys],
+            ],
+            device=device,
+            dtype=torch.float64,
+        )
+        if world_size > 1:
+            dist.all_reduce(hist_n, op=dist.ReduceOp.SUM)
+        hist_n_student = {v: float(hist_n[0, i]) for i, v in enumerate(tail_keys)}
+        hist_n_target = {v: float(hist_n[1, i]) for i, v in enumerate(tail_keys)}
 
         tail_by_pct: dict[float, dict[str, float]] = {}
         for pct in self._tail_percentiles:
@@ -1639,7 +1693,7 @@ class BestStudentCheckpointCallback:
 
         # Mid-magnitude density bands from the same reduced histograms.
         density_by_var = self._compute_density(
-            hist_student, hist_target, warn=rank == 0
+            hist_student, hist_target, hist_n_student, hist_n_target, warn=rank == 0
         )
 
         # Spectral PSD reduction.  First broadcast nw so ranks with no batches

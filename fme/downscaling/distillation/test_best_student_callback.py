@@ -1019,18 +1019,40 @@ def _hist_with_mass(mass_by_unit_value: dict[float, float]) -> torch.Tensor:
     return hist
 
 
+def _compute_density_from_hists(cb, student, target):
+    """``_compute_density`` for variable ``a`` with no out-of-range values."""
+    return cb._compute_density(
+        {"a": student},
+        {"a": target},
+        {"a": float(student.sum())},
+        {"a": float(target.sum())},
+    )
+
+
 def test_band_mass_fractions_assigns_bins_by_centre():
     # Bins at 105 (centre) and 195 fall in [100, 200); 205 does not.
     hist = _hist_with_mass({5.0: 6.0, 105.0: 1.0, 195.0: 1.0, 205.0: 2.0})
     fractions = _band_mass_fractions(
-        hist, *_DENSITY_RANGE, [(100, 200), (200, 300)], _DENSITY_SCALE
+        hist, 10.0, *_DENSITY_RANGE, [(100, 200), (200, 300)], _DENSITY_SCALE
     )
     assert fractions == [pytest.approx(0.2), pytest.approx(0.2)]
 
 
-def test_band_mass_fractions_empty_histogram_is_none():
+def test_band_mass_fractions_count_values_histc_drops():
+    # Negative and NaN values are dropped by torch.histc but must stay in the
+    # denominator: 2 of 6 values lie in [100, 200) band units.
+    values = torch.tensor([-1e-6, -1e-6, 0.15, 0.15, 0.5, float("nan")])
+    hist = torch.histc(values, bins=_DENSITY_BINS, min=0.0, max=1.0).double()
+    assert hist.sum().item() == 3
+    fractions = _band_mass_fractions(
+        hist, values.numel(), *_DENSITY_RANGE, [(100, 200)], _DENSITY_SCALE
+    )
+    assert fractions == [pytest.approx(2 / 6)]
+
+
+def test_band_mass_fractions_no_values_is_none():
     hist = torch.zeros(_DENSITY_BINS, dtype=torch.float64)
-    assert _band_mass_fractions(hist, 0.0, 1.0, [(100, 200)], 1000.0) is None
+    assert _band_mass_fractions(hist, 0.0, 0.0, 1.0, [(100, 200)], 1000.0) is None
 
 
 def test_density_dev_skips_nan_and_floors_zero():
@@ -1047,8 +1069,8 @@ def test_density_ratios_known_values_and_empty_teacher_band(caplog):
     # Student (total 20, a different member count): fractions 0.1, 0.2, 0.05.
     student = _hist_with_mass({5.0: 13.0, 150.0: 2.0, 250.0: 4.0, 350.0: 1.0})
     with caplog.at_level(logging.WARNING):
-        density = cb._compute_density({"a": student}, {"a": target})
-        cb._compute_density({"a": student}, {"a": target})
+        density = _compute_density_from_hists(cb, student, target)
+        _compute_density_from_hists(cb, student, target)
     metrics = density["a"]
     assert metrics["100_200"] == pytest.approx(0.5)  # 0.1 / 0.2
     assert metrics["200_300"] == pytest.approx(2.0)  # 0.2 / 0.1
@@ -1063,7 +1085,7 @@ def test_density_skips_variable_with_empty_histogram():
     cb = _make_density_callback([(100, 200)])
     empty = torch.zeros(_DENSITY_BINS, dtype=torch.float64)
     target = _hist_with_mass({150.0: 1.0})
-    assert cb._compute_density({"a": empty}, {"a": target}) == {}
+    assert _compute_density_from_hists(cb, empty, target) == {}
 
 
 def test_density_band_outside_histogram_range_rejected():
