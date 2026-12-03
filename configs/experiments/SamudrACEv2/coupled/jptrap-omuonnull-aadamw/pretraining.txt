@@ -9,5 +9,5 @@ group|tag|ocean_project|ocean_wandb_id|ocean_ckpt_type|atmos_project|atmos_wandb
 #   adamw_lr 3e-4), set by the row override; 0p35 = 0.35. f < 0.7 because every coupled batch here
 #   updates the ocean: 2 x the ocean pretrain's updates per epoch. f = 0.35 matches the pretrain's
 #   per-epoch ocean distance at 0.7 x its LR if steps add coherently, f = 0.5 if they add as a random walk.
-SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p35|ace-samudra-cm4|m08m6v65|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0 optimization.ocean.lr=5.25e-4 optimization.ocean.kwargs.adamw_lr=1.05e-4|8h||
-SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p5|ace-samudra-cm4|m08m6v65|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0 optimization.ocean.lr=7.5e-4 optimization.ocean.kwargs.adamw_lr=1.5e-4|8h||
+SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p35|ace-samudra-cm4|m08m6v65|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|training|urgent|titan|8||3|ai2/ace|seed=0 optimization.ocean.lr=5.25e-4 optimization.ocean.kwargs.adamw_lr=1.05e-4|8h||
+SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p5|ace-samudra-cm4|m08m6v65|best_inference_ckpt|ace2-cm4-atmos-noLSM|u41c8n18|best_inference_ckpt|training|urgent|titan|8||3|ai2/ace|seed=0 optimization.ocean.lr=7.5e-4 optimization.ocean.kwargs.adamw_lr=1.5e-4|8h||
