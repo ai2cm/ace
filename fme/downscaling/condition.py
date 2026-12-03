@@ -8,20 +8,22 @@ Both the teacher training path and the student inference path must consume
 bit-identical conditioning tensors, so this function is the single source of truth.
 """
 
+from collections.abc import Callable
+
 import torch
 
 from fme.core.normalizer import StandardNormalizer
 from fme.core.packer import Packer
 from fme.core.typing_ import TensorMapping
 from fme.downscaling.data import StaticInputs
-from fme.downscaling.metrics_and_maths import filter_tensor_mapping, interpolate
+from fme.downscaling.metrics_and_maths import filter_tensor_mapping
 
 
 def build_condition_tensor(
     coarse: TensorMapping,
     packer: Packer,
     coarse_normalizer: StandardNormalizer,
-    downscale_factor: int,
+    upsample: Callable[[torch.Tensor], torch.Tensor],
     use_fine_topography: bool,
     interpolate_input: bool,
     static_inputs: StaticInputs | None = None,
@@ -37,7 +39,9 @@ def build_condition_tensor(
         coarse: Mapping of variable names to coarse-resolution tensors.
         packer: Packer for the input variable names (determines channel order).
         coarse_normalizer: Normalizer applied to coarse inputs.
-        downscale_factor: Integer upscaling factor (coarse → fine).
+        upsample: Upsamples a [B, C, H_coarse, W_coarse] tensor to the fine
+            grid, e.g. ``DiffusionModel._interpolate`` so the model's
+            upsampling configuration is used.
         use_fine_topography: Whether to concatenate static topography channels.
         interpolate_input: Whether to return the interpolated tensor. When False
             (i.e. the underlying network consumes un-interpolated coarse inputs),
@@ -50,7 +54,7 @@ def build_condition_tensor(
     """
     inputs = filter_tensor_mapping(coarse, packer.names)
     normalized = packer.pack(coarse_normalizer.normalize(inputs), axis=channel_axis)
-    interpolated = interpolate(normalized, downscale_factor)
+    interpolated = upsample(normalized)
 
     if use_fine_topography and static_inputs is not None:
         expected_shape = interpolated.shape[-2:]

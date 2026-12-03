@@ -5,6 +5,8 @@ from typing import Literal
 
 import click
 import dacite
+import numpy as np
+import pandas as pd
 import xarray as xr
 import yaml
 from combine_stats import combine_stats
@@ -18,6 +20,7 @@ from coupled_dataset_utils import (
     compute_coupled_ocean,
     compute_coupled_sea_ice,
 )
+from fs_utils import path_exists
 from get_stats import ClimateDataType, StatsConfig, get_stats
 from merge_stats import MergeStatsConfig, merge_stats
 from writer_utils import OutputWriterConfig
@@ -25,10 +28,16 @@ from writer_utils import OutputWriterConfig
 """Create coupled atmosphere-ocean datasets for training coupled climate emulators.
 
 This script processes separate atmosphere, ocean, and sea ice datasets, applying
-coupling logic to create consistent training datasets. The computation follows a
-three-stage dependency chain:
+coupling logic to create consistent training datasets. The computation has
+three stages; the ocean and atmosphere stages both depend on the sea ice stage:
 
-    compute_coupled_sea_ice -> compute_coupled_ocean -> compute_coupled_atmosphere
+    compute_coupled_sea_ice -> compute_coupled_ocean
+    compute_coupled_sea_ice -> compute_coupled_atmosphere
+
+Only the coupled ocean dataset keeps NaN on land and outside the sea ice mask.
+The coupled sea ice and atmosphere datasets take their fractions from the
+unmasked coupled sea ice fields. Without coupled_sea_surface the ocean stage is
+skipped.
 
 Each stage can either compute from scratch or read from existing zarr outputs:
 - If a zarr already exists, it will be read from disk instead of being recomputed
@@ -36,6 +45,9 @@ Each stage can either compute from scratch or read from existing zarr outputs:
 - Only missing datasets are computed and written, saving substantial time when
   rerunning the script with partial outputs already present
 """
+
+# merged stats subdirectories written under each coupled stats directory
+STATS_CATEGORIES = ("uncoupled_atmosphere", "coupled_atmosphere", "ocean")
 
 
 def _get_stats(
@@ -61,7 +73,7 @@ def _get_stats(
     # Check if stats directory already exists
     run_name = os.path.basename(input_zarr_path).replace(".zarr", "-stats")
     stats_dir = os.path.join(os.path.dirname(input_zarr_path), run_name)
-    if os.path.exists(stats_dir):
+    if path_exists(stats_dir):
         logging.info(
             f"Stats directory {stats_dir} already exists. Skipping stats computation."
         )
@@ -121,7 +133,7 @@ def _merge_stats(
 
     # uncoupled atmosphere training (coupled_sea_ice + uncoupled_atmos)
     output_dir = os.path.join(output_directory, "uncoupled_atmosphere")
-    if not os.path.exists(output_dir):
+    if not path_exists(output_dir):
         logging.info("Merging stats for uncoupled atmosphere training")
         logging.info(f"  Input: {sea_ice_dir}")
         logging.info(f"  Input: {uncoupled_atmos_dir}")
@@ -145,7 +157,7 @@ def _merge_stats(
             return
 
         output_dir = os.path.join(output_directory, output_subdir)
-        if os.path.exists(output_dir):
+        if path_exists(output_dir):
             logging.info(
                 f"Merged {label} stats already exist at {output_dir}, skipping"
             )
@@ -204,15 +216,14 @@ def _combine_ensemble_stats(
         logging.info("Skipping ensemble stats combining in debug mode")
         return
 
-    categories = ["uncoupled_atmosphere", "coupled_atmosphere", "ocean"]
     output_directory = os.path.join(ensemble_stats_dir, "combined")
 
-    for category in categories:
+    for category in STATS_CATEGORIES:
         # Build stats_roots for this category, checking which runs have it
         stats_roots = []
         for run_name in run_names:
             category_dir = os.path.join(ensemble_stats_dir, run_name, category)
-            if os.path.exists(category_dir):
+            if path_exists(category_dir):
                 # combine_stats uses string concatenation (root + filename),
                 # so paths must end with "/"
                 stats_roots.append(category_dir + "/")
@@ -228,6 +239,42 @@ def _combine_ensemble_stats(
             )
 
 
+def _stride_steps(time: xr.DataArray, time_stride: str) -> int:
+    """Number of input timesteps spanning time_stride.
+
+    Args:
+        time: Time coordinate of the input dataset, assumed uniform.
+        time_stride: Coarser cadence to subsample to, as a timedelta string.
+
+    Returns:
+        The stride, in input timesteps.
+
+    Raises:
+        ValueError: If the time axis has fewer than two timestamps or is not
+            uniform, or if time_stride is not a whole multiple of the input
+            cadence.
+    """
+    if len(time) < 2:
+        raise ValueError(
+            "Cannot apply a time_stride to a dataset with fewer than two "
+            f"timestamps; got {len(time)}."
+        )
+    deltas = pd.to_timedelta(pd.Series(np.diff(time.values))).unique()
+    if len(deltas) > 1:
+        raise ValueError(
+            "time_stride requires a uniform input time axis, but found "
+            f"timesteps {sorted(str(d) for d in deltas)}."
+        )
+    step = pd.Timedelta(deltas[0])
+    stride = pd.Timedelta(time_stride)
+    if stride < step or stride % step != pd.Timedelta(0):
+        raise ValueError(
+            f"time_stride {time_stride} is not a whole multiple of the input "
+            f"cadence {step}."
+        )
+    return int(stride // step)
+
+
 @dataclasses.dataclass
 class CoupledInputDatasetConfig:
     """Configuration for a single input dataset.
@@ -238,6 +285,16 @@ class CoupledInputDatasetConfig:
         time_chunk_size: Chunk size for the time dimension.
         extra_fields: Optional list of variable names/prefixes
             to copy to the outputs.
+        first_timestamp: Optional first timestamp to select.
+        last_timestamp: Optional last timestamp to select.
+        time_stride: Optional coarser cadence to subsample the store to, as a
+            timedelta (e.g., "5D"). It must be a whole multiple of the store's
+            own uniform cadence. Snapshots are selected, never averaged, and
+            the stride is anchored at the first timestamp of the range
+            first_timestamp/last_timestamp select, so first_timestamp is the
+            window origin when it is set and the record's first timestamp
+            otherwise. A record whose length is not a whole multiple of the
+            stride leaves a trailing remainder unselected.
     """
 
     zarr_path: str
@@ -247,16 +304,24 @@ class CoupledInputDatasetConfig:
     )
     first_timestamp: str | None = None
     last_timestamp: str | None = None
+    time_stride: str | None = None
 
     def get_dataset(self) -> xr.Dataset:
-        """Load the zarr dataset with specified time chunking and range.
+        """Load the zarr dataset with specified time chunking, range, and stride.
 
         Returns:
-            Dataset loaded from zarr with time selection applied.
+            Dataset loaded from zarr with time selection and subsampling applied.
         """
         logging.info(f"Loading dataset from {self.zarr_path}")
         ds = xr.open_zarr(self.zarr_path, chunks={"time": self.time_chunk_size})
         ds = ds.sel(time=slice(self.first_timestamp, self.last_timestamp))
+        if self.time_stride is not None:
+            steps = _stride_steps(ds.time, self.time_stride)
+            logging.info(
+                f"  Subsampling to {self.time_stride} "
+                f"(every {steps} input timesteps)"
+            )
+            ds = ds.isel(time=slice(None, None, steps))
         logging.info(f"  Loaded dataset with {len(ds.time)} timesteps")
         return ds
 
@@ -270,6 +335,8 @@ class CoupledInputDatasetConfig:
                 f"  time_range: {self.first_timestamp or 'start'} to "
                 f"{self.last_timestamp or 'end'}"
             )
+        if self.time_stride is not None:
+            logging.info(f"  time_stride: {self.time_stride}")
         if self.extra_fields.names_and_prefixes:
             logging.info(f"  extra_fields: {self.extra_fields.names_and_prefixes}")
 
@@ -368,8 +435,22 @@ class InputEnsembleConfig:
 
 @dataclasses.dataclass
 class CoupledStatsConfig:
+    """Configuration of output dataset stats.
+
+    Parameters:
+        start_date: Start of the stats window.
+        end_date: End of the stats window.
+        beaker_dataset: Name of the Beaker dataset upload_coupled_stats.py
+            creates from the merged stats. Not uploaded if None.
+        exclude_runs: Names of ensemble runs to leave out of the ensemble
+            stats. Their datasets are still written, but no stats are computed
+            for them.
+    """
+
     start_date: str | None = None
     end_date: str | None = None
+    beaker_dataset: str | None = None
+    exclude_runs: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -378,6 +459,8 @@ class CoupledDatasetsConfig:
 
     Parameters:
         coupled_ts: Configuration for surface temperature in coupled atmosphere.
+            Its fractions come from the coupled sea ice dataset, so they carry
+            no land or sea ice mask NaN.
         coupled_sea_surface: Configuration for sea ice in coupled ocean.
         coupled_sea_ice: Configuration for for sea ice in the uncoupled atmosphere.
         input_field_names: Names of input fields.
@@ -397,15 +480,16 @@ class CoupledDatasetsConfig:
     )
 
     def validate(self, input_datasets: InputDatasetsConfig):
-        if self.coupled_sea_surface is None:
-            if self.coupled_ts is not None:
-                raise ValueError(
-                    "coupled_ts configured but coupled_sea_surface config is None. "
-                    "The coupled ocean dataset must be created in order to compute "
-                    "the coupled atmosphere dataset. Please remove coupled_ts or add "
-                    "coupled_sea_surface and configure the ocean input dataset."
-                )
-        elif isinstance(input_datasets.ocean, NullCoupledInputDatasetConfig):
+        if not isinstance(input_datasets.ocean, NullCoupledInputDatasetConfig):
+            return
+        if self.coupled_ts is not None:
+            raise ValueError(
+                "coupled_ts configured but the ocean input dataset is not. "
+                "The coupled atmosphere dataset takes its SST from the ocean "
+                "input dataset. Please remove coupled_ts or configure the ocean "
+                "input dataset."
+            )
+        if self.coupled_sea_surface is not None:
             raise ValueError(
                 "Ocean input dataset not configured but coupled_sea_surface "
                 "config is not None."
@@ -471,6 +555,7 @@ class CoupledDatasetsConfig:
         stats_config: CoupledStatsConfig,
         debug: bool,
         subsample: bool,
+        compute_stats: bool = True,
     ):
         self.validate(input_datasets)
 
@@ -483,9 +568,9 @@ class CoupledDatasetsConfig:
         logging.info("=" * 80)
 
         # Check if outputs already exist (unless in debug mode)
-        sea_ice_exists = not debug and os.path.exists(sea_ice_output_store)
-        ocean_exists = not debug and os.path.exists(ocean_output_store)
-        atmos_exists = not debug and os.path.exists(atmosphere_output_store)
+        sea_ice_exists = not debug and path_exists(sea_ice_output_store)
+        ocean_exists = not debug and path_exists(ocean_output_store)
+        atmos_exists = not debug and path_exists(atmosphere_output_store)
 
         compute_ocean = self.coupled_sea_surface is not None
         compute_atmos = self.coupled_ts is not None
@@ -552,8 +637,8 @@ class CoupledDatasetsConfig:
                 atmos_extras=atmos_extras,
                 sea_ice_extras=input_datasets.sea_ice.extra_fields,
             )
-        elif need_compute_ocean:
-            # Need coupled_sea_ice as input for downstream ocean computation
+        elif need_compute_ocean or need_compute_atmos:
+            # Need coupled_sea_ice as input for the ocean and atmosphere stages
             logging.info(
                 f"Reading existing coupled sea ice from {sea_ice_output_store}"
             )
@@ -579,24 +664,21 @@ class CoupledDatasetsConfig:
                 input_field_names=self.input_field_names,
                 extras=input_datasets.ocean.extra_fields,
             )
-        elif compute_ocean and need_compute_atmos:
-            # Need coupled_ocean as input for downstream atmosphere computation
-            logging.info(f"Reading existing coupled ocean from {ocean_output_store}")
-            coupled_ocean = xr.open_zarr(ocean_output_store)
 
         # Stage 3: Coupled atmosphere — compute if needed
         coupled_atmos: xr.Dataset | None = None
         if need_compute_atmos:
             assert self.coupled_ts is not None
             assert ocean is not None
-            assert coupled_ocean is not None
+            assert coupled_sea_ice is not None
             logging.info("=" * 80)
             logging.info("Computing coupled atmosphere fields")
             logging.info("=" * 80)
             coupled_atmos = compute_coupled_atmosphere(
                 atmos=atmos,
                 ocean=ocean,
-                coupled_ocean=coupled_ocean,
+                # unmasked fractions: only the ocean store keeps land NaN
+                coupled_ocean=coupled_sea_ice,
                 config=self.coupled_ts,
                 input_field_names=self.input_field_names,
                 extras=atmos_extras,
@@ -635,6 +717,10 @@ class CoupledDatasetsConfig:
                 self.output_writer.write(coupled_ocean, ocean_output_store)
 
         self.output_writer.close_dask_client()
+
+        if not compute_stats:
+            logging.info(f"Skipping stats for {coupled_stats_directory}")
+            return
 
         self._get_and_merge_stats(
             input_datasets,
@@ -726,9 +812,50 @@ class CreateCoupledDatasetsConfig:
             f"{self.version}-{self.family_name}-stats",
         )
 
+    @property
+    def merged_stats_directory(self) -> str:
+        """Get the directory holding one merged stats subdirectory per category.
+
+        Returns:
+            coupled_stats_directory for a single dataset, or its "combined"
+            subdirectory for an ensemble.
+        """
+        if isinstance(self.input_datasets, InputEnsembleConfig):
+            return os.path.join(self.coupled_stats_directory, "combined")
+        return self.coupled_stats_directory
+
     def __post_init__(self):
         """Initialize and print dataset information after dataclass construction."""
+        self._validate_exclude_runs()
         self.input_datasets.log_info()
+
+    def _validate_exclude_runs(self):
+        exclude_runs = self.stats.exclude_runs
+        if not exclude_runs:
+            return
+        if not isinstance(self.input_datasets, InputEnsembleConfig):
+            raise ValueError(
+                "stats.exclude_runs is only supported for ensemble input datasets."
+            )
+        unknown = [run for run in exclude_runs if run not in self.input_datasets.runs]
+        if unknown:
+            raise ValueError(
+                f"stats.exclude_runs contains runs not in input_datasets.runs: "
+                f"{unknown}."
+            )
+        if not self.stats_run_names:
+            raise ValueError("stats.exclude_runs excludes every ensemble run.")
+
+    @property
+    def stats_run_names(self) -> list[str]:
+        """Names of the ensemble runs combined into the ensemble stats."""
+        if not isinstance(self.input_datasets, InputEnsembleConfig):
+            return []
+        return [
+            run
+            for run in self.input_datasets.runs
+            if run not in self.stats.exclude_runs
+        ]
 
     def write_coupled_datasets(self, debug: bool, subsample: bool):
         """Create coupled atmosphere and ocean datasets.
@@ -813,12 +940,13 @@ class CreateCoupledDatasetsConfig:
                     stats_config=self.stats,
                     debug=debug,
                     subsample=subsample,
+                    compute_stats=run_name not in self.stats.exclude_runs,
                 )
 
             logging.info("Combining ensemble stats...")
             _combine_ensemble_stats(
                 ensemble_stats_dir,
-                run_names=list(self.input_datasets.runs.keys()),
+                run_names=self.stats_run_names,
                 debug=debug,
                 history=self._history,
             )
