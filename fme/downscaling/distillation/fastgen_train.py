@@ -40,6 +40,7 @@ import importlib
 import multiprocessing
 import os
 import warnings
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import dacite
@@ -97,6 +98,48 @@ def _set_teacher_as_net(config: BaseConfig, teacher: AceDiffusionTeacher) -> Non
     config.model.net = L(_copy_ace_teacher)(teacher=teacher)
     config.model.pretrained_model_path = None
     config.model.use_ema = []
+
+
+def _channels_side_by_side(images: torch.Tensor) -> torch.Tensor:
+    """``[B, C, H, W]`` -> ``[B, 3, H, C * W]``: each channel as a grayscale
+    panel, panels side by side along the width.
+    """
+    b, c, h, w = images.shape
+    strip = images.permute(0, 2, 1, 3).reshape(b, 1, h, c * w)
+    return strip.expand(-1, 3, -1, -1)
+
+
+def _save_media_any_channels(save_media: Callable) -> Callable:
+    """Wrap FastGen's ``save_media`` so 4D image batches with ``C != 3``
+    channels are saved via :func:`_channels_side_by_side` instead of failing
+    in PIL.  Other outputs are passed through unchanged.
+    """
+
+    def wrapped(output: Any, *args, **kwargs):
+        # isinstance: FastGen passes a tensor or a modality dict here.
+        if (
+            isinstance(output, torch.Tensor)
+            and output.ndim == 4
+            and output.shape[1] != 3
+        ):
+            output = _channels_side_by_side(output)
+        return save_media(output, *args, **kwargs)
+
+    return wrapped
+
+
+def _set_cuda_backend(config: BaseConfig) -> None:
+    """Apply the trainer's cuDNN / TF32 settings, as upstream ``setup`` does."""
+    from fastgen.utils.scripts import set_cuda_backend
+
+    set_cuda_backend(
+        config.trainer.cudnn.deterministic,
+        config.trainer.cudnn.benchmark,
+        config.trainer.tf32_matmul,
+        config.trainer.tf32_conv,
+        config.trainer.fp16_reduced_precision_reduction,
+        torch_compile_enabled=config.model.torch_compile_mode is not None,
+    )
 
 
 def _instantiate_fastgen_model(config: BaseConfig) -> Any:
@@ -633,7 +676,6 @@ def main() -> None:
     from fastgen.utils.distributed import is_rank0, world_size
     from fastgen.utils.distributed.collectives import clean_up, synchronize
     from fastgen.utils.env import set_env_vars
-    from fastgen.utils.scripts import set_cuda_backend
     from omegaconf import DictConfig
 
     # Output-variable names for panel labels; filled once the teacher loads.
@@ -664,8 +706,12 @@ def main() -> None:
         logger.warning(
             "fastgen.callbacks.wandb.to_wandb not found (FastGen >= v0.2.0); "
             "skipping the per-channel W&B sample-media patch. Media for "
-            "non-RGB ACE outputs uses FastGen's default rendering."
+            "non-RGB ACE outputs is rendered as one grayscale panel per "
+            "channel, side by side."
         )
+        # FastGen's save_media (PIL) cannot write images with C != 3 and
+        # WandbCallback calls it at iteration 1, which would crash training.
+        _wandb_mod.save_media = _save_media_any_channels(_wandb_mod.save_media)
     else:
         _wandb_mod.to_wandb = _ace_to_wandb
 
@@ -703,11 +749,7 @@ def main() -> None:
     else:
         logger.info("Running without DDP/FSDP.")
 
-    set_cuda_backend(
-        config.trainer.cudnn.deterministic,
-        config.trainer.cudnn.benchmark,
-        config.trainer.tf32_enabled,
-    )
+    _set_cuda_backend(config)
 
     # ------------------------------------------------------------------
     # 3. Load ACE teacher checkpoint.

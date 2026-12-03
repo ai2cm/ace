@@ -94,6 +94,9 @@ def create_config():
 
     # ----------------------------------------------------------------- trainer
     config.trainer.ddp = True
+    # TF32 matmuls, as with FastGen v0.1.0's tf32_enabled=True (v0.2.0
+    # defaults tf32_matmul to False).
+    config.trainer.tf32_matmul = True
     config.trainer.batch_size_global = 32  # start small for GPU budget
     config.trainer.max_iter = 50_000
     config.trainer.save_ckpt_iter = 130
