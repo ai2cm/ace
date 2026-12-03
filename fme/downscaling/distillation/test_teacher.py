@@ -147,8 +147,9 @@ def test_noise_schedule_uses_teacher_sigma_range():
 def test_noise_schedule_range_survives_reset_parameters():
     """reset_parameters() must not revert the schedule to EDM default bounds.
 
-    FastGen's FSDP path calls reset_parameters(), whose base implementation
-    rebuilds the schedule with no kwargs (sigma in [0.002, 80]).
+    FastGen's FSDP path calls reset_parameters() after meta materialization;
+    it must keep the teacher's sigma range (FastGen v0.1.0 rebuilt the
+    schedule with no kwargs, i.e. sigma in [0.002, 80]).
     """
     model = _build_small_model(sigma_min=0.005, sigma_max=200.0)
     teacher = AceDiffusionTeacher(model)
@@ -207,8 +208,8 @@ def test_lazy_deepcopy_roundtrip():
     """instantiate() on a LazyCall factory returns independent deepcopied objects."""
     import copy
 
-    from fastgen.utils import LazyCall as L
-    from fastgen.utils import instantiate
+    from fastgen.configs.instantiate import LazyCall as L
+    from fastgen.configs.instantiate import instantiate
 
     def _copy_ace_teacher(teacher: AceDiffusionTeacher) -> AceDiffusionTeacher:
         return copy.deepcopy(teacher)
@@ -248,7 +249,8 @@ def test_moe_teacher_single_expert_selects_in_domain_range():
     """``expert_index`` restricts the teacher to one expert over its own sigma
     range with no dispatch (per-expert distillation)."""
     model = _build_moe_model(sigma_ranges=((0.1, 0.5), (0.5, 1.0)))
-    expert_modules = [e.module for e in model._experts]
+    # The teacher unwraps each expert's DummyWrapper to the bare module.
+    expert_modules = [e.module.module for e in model._experts]
 
     lo = AceDiffusionTeacher(model, expert_index=0)
     assert lo._moe_experts is None
@@ -374,3 +376,27 @@ def test_moe_teacher_forward_shape():
 
     x0 = teacher(x_t, t, condition=condition)
     assert x0.shape == (B, C, H, W)
+
+
+@pytest.mark.parametrize(
+    "num_steps, sample_steps, expected_steps",
+    [(0, 0, 3), (2, 0, 2), (0, 4, 4)],
+)
+def test_sample_step_count(monkeypatch, num_steps, sample_steps, expected_steps):
+    """FastGen v0.2.0 callers pass ``sample_steps``; ACE callers ``num_steps``."""
+    import fme.downscaling.samplers as samplers
+
+    seen_steps = []
+    original = samplers.stochastic_sampler
+
+    def recording_sampler(*args, **sampler_kwargs):
+        seen_steps.append(sampler_kwargs["num_steps"])
+        return original(*args, **sampler_kwargs)
+
+    monkeypatch.setattr(samplers, "stochastic_sampler", recording_sampler)
+    model = _build_small_model()
+    teacher = AceDiffusionTeacher(model)
+    noise = torch.randn(1, 1, 16, 32)
+    condition = torch.randn(1, 1, 16, 32)
+    teacher.sample(noise, condition, num_steps=num_steps, sample_steps=sample_steps)
+    assert seen_steps == [expected_steps]

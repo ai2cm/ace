@@ -40,7 +40,8 @@ import importlib
 import multiprocessing
 import os
 import warnings
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 import dacite
 import torch
@@ -63,14 +64,94 @@ if TYPE_CHECKING:
 
 
 # Must be module-level for pickling under DDP / checkpointing.
-def _copy_ace_teacher(teacher: AceDiffusionTeacher) -> AceDiffusionTeacher:
+def _copy_ace_teacher(
+    teacher: AceDiffusionTeacher, student_grid_cfg: Any = None
+) -> AceDiffusionTeacher:
     """Return an independent deepcopy of *teacher*.
 
     Used as a ``LazyCall`` target so each ``instantiate(config.model.net)``
     call in FastGen (for student, teacher-copy, EMA, ...) returns a distinct
     ``AceDiffusionTeacher`` with no shared weight tensors.
+
+    FastGen v0.2.0 builds the student (and EMA) networks with
+    ``instantiate(config.net, student_grid_cfg=config.student_grid_cfg)``; the
+    grid sets the student's sampling steps/times, so it is attached to the
+    copy's noise schedule (otherwise it would keep the 1-step default).
     """
-    return copy.deepcopy(teacher)
+    result = copy.deepcopy(teacher)
+    if student_grid_cfg is not None:
+        result.noise_scheduler.student_grid_cfg = student_grid_cfg
+    return result
+
+
+def _set_teacher_as_net(config: BaseConfig, teacher: AceDiffusionTeacher) -> None:
+    """Point FastGen's ``config.model.net`` at deepcopies of *teacher*.
+
+    FastGen calls ``instantiate(config.model.net)`` for the student, the
+    frozen teacher copy and any EMA network; each gets its own deepcopy, so
+    freezing the teacher copy never affects the student.  Weights come from
+    the copy, so no pretrained checkpoint path is set (FastGen v0.2.0 tries to
+    load any non-``None`` path, including ``""``).
+    """
+    from fastgen.configs.instantiate import LazyCall as L
+
+    config.model.net = L(_copy_ace_teacher)(teacher=teacher)
+    config.model.pretrained_model_path = None
+    config.model.use_ema = []
+
+
+def _channels_side_by_side(images: torch.Tensor) -> torch.Tensor:
+    """``[B, C, H, W]`` -> ``[B, 3, H, C * W]``: each channel as a grayscale
+    panel, panels side by side along the width.
+    """
+    b, c, h, w = images.shape
+    strip = images.permute(0, 2, 1, 3).reshape(b, 1, h, c * w)
+    return strip.expand(-1, 3, -1, -1)
+
+
+def _save_media_any_channels(save_media: Callable) -> Callable:
+    """Wrap FastGen's ``save_media`` so 4D image batches with ``C != 3``
+    channels are saved via :func:`_channels_side_by_side` instead of failing
+    in PIL.  Other outputs are passed through unchanged.
+    """
+
+    def wrapped(output: Any, *args, **kwargs):
+        # isinstance: FastGen passes a tensor or a modality dict here.
+        if (
+            isinstance(output, torch.Tensor)
+            and output.ndim == 4
+            and output.shape[1] != 3
+        ):
+            output = _channels_side_by_side(output)
+        return save_media(output, *args, **kwargs)
+
+    return wrapped
+
+
+def _set_cuda_backend(config: BaseConfig) -> None:
+    """Apply the trainer's cuDNN / TF32 settings, as upstream ``setup`` does."""
+    from fastgen.utils.scripts import set_cuda_backend
+
+    set_cuda_backend(
+        config.trainer.cudnn.deterministic,
+        config.trainer.cudnn.benchmark,
+        config.trainer.tf32_matmul,
+        config.trainer.tf32_conv,
+        config.trainer.fp16_reduced_precision_reduction,
+        torch_compile_enabled=config.model.torch_compile_mode is not None,
+    )
+
+
+def _instantiate_fastgen_model(config: BaseConfig) -> Any:
+    """Build the FastGen method model from ``config.model_class``.
+
+    ``config.model`` is passed as a keyword (as upstream ``train.py`` does)
+    rather than assigned into the LazyCall: assignment converts the attrs
+    ``ModelConfig`` to a ``DictConfig``, which v0.2.0 methods cannot read.
+    """
+    from fastgen.configs.instantiate import instantiate
+
+    return instantiate(config.model_class, config=config.model)
 
 
 def _unwrap_denoiser(module: torch.nn.Module) -> torch.nn.Module:
@@ -185,9 +266,10 @@ class _EarlyStopAutoResume:
     unmodified FastGen clone (see ARCHITECTURE.md).
 
     Duck-typed rather than subclassing ``AutoResumeInterface`` so this module needs
-    no FastGen import; ``create_auto_resume`` returns the instance as-is and the
-    trainer never isinstance-checks it. ``init`` / ``get_resume_details`` /
-    ``request_resume`` are no-ops, so a termination is a clean stop, not a requeue.
+    no FastGen import; ``main`` assigns it to ``Trainer.auto_resume`` after
+    construction and the trainer never isinstance-checks it. ``init`` /
+    ``get_resume_details`` / ``request_resume`` are no-ops, so a termination is
+    a clean stop, not a requeue.
     """
 
     def __init__(self, callback: BestStudentCheckpointCallback) -> None:
@@ -585,22 +667,24 @@ def main() -> None:
     # render every output channel (variable) as its own per-channel-normalized
     # panel — one row per sample, one column per variable.  Column labels come
     # from the teacher out_packer, populated below once the teacher loads.
-    from omegaconf import DictConfig
-
     import fastgen.callbacks.wandb as _wandb_mod
     import fastgen.utils.distributed.ddp as _fastgen_ddp
     import fastgen.utils.logging_utils as logger
     from fastgen.configs.config_utils import override_config_with_opts, serialize_config
+    from fastgen.configs.instantiate import LazyCall as L
     from fastgen.trainer import Trainer
-    from fastgen.utils import LazyCall as L
-    from fastgen.utils import instantiate
-    from fastgen.utils.distributed import clean_up, is_rank0, synchronize, world_size
-    from fastgen.utils.io_utils import set_env_vars
-    from fastgen.utils.scripts import set_cuda_backend
+    from fastgen.utils.distributed import is_rank0, world_size
+    from fastgen.utils.distributed.collectives import clean_up, synchronize
+    from fastgen.utils.env import set_env_vars
+    from omegaconf import DictConfig
 
-    _orig_to_wandb = _wandb_mod.to_wandb
     # Output-variable names for panel labels; filled once the teacher loads.
     _ace_channel_names: list[str] = []
+    # FastGen v0.2.0 removed the module-level to_wandb (WandbCallback was
+    # rewritten around MediaEntry/LogModule). Until the patch is ported to the
+    # new callback, skip it rather than crash; FastGen's own renderer is used.
+    # Any: None here means "skip"; _ace_to_wandb is only installed otherwise.
+    _orig_to_wandb: Any = getattr(_wandb_mod, "to_wandb", None)
 
     def _ace_to_wandb(tensor: torch.Tensor, *args, **kwargs):
         # Only the 4D image case (ACE) gets the per-channel panel treatment;
@@ -616,9 +700,20 @@ def main() -> None:
         except Exception:  # noqa: BLE001 - sample viz is best-effort
             return _orig_to_wandb(tensor, *args, **kwargs)
 
-    _wandb_mod.to_wandb = _ace_to_wandb
-
     logger.set_log_level(args.log_level)
+
+    if _orig_to_wandb is None:
+        logger.warning(
+            "fastgen.callbacks.wandb.to_wandb not found (FastGen >= v0.2.0); "
+            "skipping the per-channel W&B sample-media patch. Media for "
+            "non-RGB ACE outputs is rendered as one grayscale panel per "
+            "channel, side by side."
+        )
+        # FastGen's save_media (PIL) cannot write images with C != 3 and
+        # WandbCallback calls it at iteration 1, which would crash training.
+        _wandb_mod.save_media = _save_media_any_channels(_wandb_mod.save_media)
+    else:
+        _wandb_mod.to_wandb = _ace_to_wandb
 
     if not args.teacher_checkpoint and not args.teacher_moe_checkpoint:
         raise ValueError(
@@ -636,6 +731,10 @@ def main() -> None:
     config: BaseConfig = spike_module.create_config()
     if args.opts:
         config = override_config_with_opts(config, args.opts)
+    # FastGen v0.2.0 defaults log_config.name to None (its own loader fills in
+    # the config file name) and save_path asserts on it; keep v0.1.0's default.
+    if config.log_config.name is None:
+        config.log_config.name = "debug"
 
     # ------------------------------------------------------------------
     # 2. DDP init — must precede any CUDA allocation.
@@ -645,16 +744,12 @@ def main() -> None:
             raise RuntimeError(
                 "torch.distributed not available. Check your PyTorch install."
             )
-        _fastgen_ddp.init()
+        _fastgen_ddp.init(required=True)
         logger.info(f"DDP initialised, world_size={world_size()}")
     else:
         logger.info("Running without DDP/FSDP.")
 
-    set_cuda_backend(
-        config.trainer.cudnn.deterministic,
-        config.trainer.cudnn.benchmark,
-        config.trainer.tf32_enabled,
-    )
+    _set_cuda_backend(config)
 
     # ------------------------------------------------------------------
     # 3. Load ACE teacher checkpoint.
@@ -769,9 +864,7 @@ def main() -> None:
     #    Using L(_copy_ace_teacher) ensures each call returns an independent
     #    deepcopy so freezing the teacher-copy never affects the student.
     # ------------------------------------------------------------------
-    config.model.net = L(_copy_ace_teacher)(teacher=teacher)
-    config.model.pretrained_model_path = ""  # weights come from deepcopy above
-    config.model.use_ema = []
+    _set_teacher_as_net(config, teacher)
 
     # Strip EMA callbacks — they fire on EMA objects that no longer exist.
     config.trainer.callbacks = DictConfig(
@@ -843,7 +936,10 @@ def main() -> None:
     config.trainer.checkpointer.save_dir = (
         f"{config.log_config.save_path}/{config.trainer.checkpointer.save_dir}"
     )
-    set_env_vars(config.trainer.checkpointer.s3_credential)
+    # v0.2.0: credentials come from files in config.credentials_dir
+    # (s3.json, wandb_api.txt, ...). override=False keeps secrets that the
+    # scheduler already injected into the environment (e.g. WANDB_API_KEY).
+    set_env_vars(config.credentials_dir, override=False)
     if is_rank0():
         serialize_config(
             config,
@@ -898,9 +994,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # 9. Instantiate FastGen model and run training.
     # ------------------------------------------------------------------
-    config.model_class.config = config.model
-    model = instantiate(config.model_class)
-    config.model_class.config = None
+    model = _instantiate_fastgen_model(config)
     if spectral_loss is not None:
         model.set_spectral_loss(spectral_loss, args.spectral_loss_weight)
     synchronize()
@@ -986,7 +1080,7 @@ def main() -> None:
             teacher_model=_teacher_diffusion_model,
             best_checkpoint_path=best_student_path,
             coarse_patch_yx=coarse_patch_yx,
-            student_sample_steps=config.model.student_sample_steps,
+            student_sample_steps=config.model.student_grid_cfg.steps,
             best_tail_checkpoint_path=best_student_tail_path,
             best_spec_checkpoint_path=best_student_spec_path,
             early_stop_patience=early_stop_patience,
@@ -1012,7 +1106,7 @@ def main() -> None:
             f"combined_keep={args.combined_keep}, "
             f"state_ckpt={best_student_state_path}, "
             f"validation_mode={args.val_mode}, "
-            f"student_sample_steps={config.model.student_sample_steps}, "
+            f"student_sample_steps={config.model.student_grid_cfg.steps}, "
             f"early_stop_patience={early_stop_patience}, "
             f"spec_patience_window={args.spec_patience_window}"
         )
@@ -1038,7 +1132,12 @@ def main() -> None:
         if best_student_callback is not None and early_stop_patience is not None
         else None
     )
-    fastgen_trainer = Trainer(config, auto_resume=auto_resume)
+    # FastGen v0.2.0 builds auto-resume from config.trainer.auto_resume (a
+    # LazyCall spec) and no longer takes an instance; it is only used in
+    # Trainer.run(), so the live instance is attached after construction.
+    fastgen_trainer = Trainer(config)
+    if auto_resume is not None:
+        fastgen_trainer.auto_resume = auto_resume
     fastgen_trainer.callbacks._callbacks["ckpt_pruner"] = _CheckpointPruner(
         save_dir=config.trainer.checkpointer.save_dir,
         max_to_keep=20,

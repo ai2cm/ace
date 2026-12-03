@@ -972,8 +972,8 @@ class BestStudentCheckpointCallback:
     ) -> torch.Tensor | None:
         """Interpolated-coarse base for a residual teacher, in normalized space.
 
-        Returns ``(B_kept, C_out, H_fine, W_fine)`` = ``interpolate(pack(
-        coarse_normalizer.normalize(coarse_out_vars)), downscale_factor)`` —
+        Returns ``(B_kept, C_out, H_fine, W_fine)`` = ``model._interpolate(pack(
+        coarse_normalizer.normalize(coarse_out_vars)))`` —
         exactly the base ``DiffusionModel`` adds back at generation. Returns
         ``None`` when the teacher is not a residual model (nothing to add).
         ``keep_mask`` subsets the batch to times present in the teacher zarr,
@@ -983,8 +983,6 @@ class BestStudentCheckpointCallback:
         cfg = getattr(model, "config", None)
         if cfg is None or not getattr(cfg, "predict_residual", False):
             return None
-        from fme.downscaling.metrics_and_maths import interpolate
-
         names = model.out_packer.names
         coarse = batch.data
         keep_idx = (
@@ -998,7 +996,7 @@ class BestStudentCheckpointCallback:
             phys[k] = v
         norm = model.normalizer.coarse.normalize(phys)
         packed = model.out_packer.pack(norm, axis=-3)  # (B, C_out, H_c, W_c)
-        return interpolate(packed, model.downscale_factor)  # (B, C_out, H, W)
+        return model._interpolate(packed)  # (B, C_out, H, W)
 
     def _packed_target_norm(
         self, teacher_phys: dict[str, torch.Tensor]

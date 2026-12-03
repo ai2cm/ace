@@ -29,9 +29,14 @@ Before starting any task, read (both co-located with this folder):
 | `11-spectral-matching-loss.md` | Auxiliary spectral-matching loss penalizing the student's high-k PSD deficit | — |
 | `12-multi-tap-discriminator.md` | Multi-head (multi-scale) GAN discriminator: test FastGen's multiple-`feature_indices` critic on the lo-noise expert | 10 |
 | `13-spectral-aware-early-stopping.md` | Spectral-based checkpoint selector + patience early stop, so runs stop at their spectral optimum instead of drifting (saves compute; makes cross-run comparison honest) | — |
+| `14-retrain-prate-teacher.md` | Retrain the PRATEsfc-only teacher (new upsampling default + paper updates); regenerate val zarr, update launcher, re-baseline. Blocked on the user's config | — |
+| `15-mid-magnitude-density-metric.md` | Log student/teacher mass-fraction ratios over fixed precip bands (50–600 mm/day) in validation, from the callback's existing fixed-edge histograms | — |
+| `16-update-fastgen-upstream.md` | Bump FastGen v0.1.0 → v0.2.0+: fix moved imports, redo the W&B media patch, re-verify runtime patches; v0.2.0 discriminator takes per-level channels (multi-level taps) | with 14 |
+| `16-15-subtasks.md` | Parallel agent briefs T1–T5 for specs 15 and 16, single-model scope (bump, W&B patch, `--disc-feature-res` API, Beaker verification, density metric) | 15, 16 |
 
 Tasks 01 and 02 are independent and unblock everything else; do them first.
-Tasks 11–13 are research/experiment specs (not part of the refactor series).
+Tasks 11–16 are research/experiment specs (not part of the refactor series).
+Specs 11 and 13 are implemented. Do 14, 15 and 16 before the GAN-level sweeps (14 and 16 together, so baselines are re-run once).
 
 ## Shared context (verified 2026-06-10)
 
@@ -49,14 +54,25 @@ Tasks 11–13 are research/experiment specs (not part of the refactor series).
 
 **FastGen facts:**
 
-- Git submodule at repo root `FastGen/`, pinned to upstream
-  `NVlabs/FastGen @ 123e6a2f92d5c851403b75ad6cb5ee4337c88e3c`
-  ("Remove one-logger-utils (#16)").  Working tree is clean — **we carry no
-  patches**, so installing the same commit from GitHub is lossless.
-- It is pip-installable (`docker/Dockerfile:60-65` does
-  `uv pip install /tmp/fastgen/ --system`), with one packaging wart: the
-  git-ignored `fastgen/third_party/annotators/` directory needs a `touch
-  .../__init__.py` before install or `find_packages()` misses it.
+- Git submodule at repo root `FastGen/`, pinned to upstream tag `v0.2.0`
+  (`NVlabs/FastGen @ deb93e6`, "FastGen v0.2.0 (#45)", bumped 2026-12-03 from
+  `v0.1.0` / `123e6a2`).  The later upstream commits up to `14d1141` touch only
+  docs, CI and one CIFAR-10 LADD example config, so `v0.2.0` is the newest code
+  we need.  Working tree is clean — **we carry no patches**, so installing the
+  same commit from GitHub is lossless.
+- It is pip-installable (`docker/Dockerfile`, `distillation` stage, does
+  `uv pip install /tmp/fastgen/ --system`).  Since v0.2.0 it packages with
+  `find_namespace_packages()`, so the old `touch
+  fastgen/third_party/annotators/__init__.py` workaround is gone.
+- v0.2.0 moved symbols we use: `LazyCall`/`instantiate` →
+  `fastgen.configs.instantiate`; `set_env_vars` → `fastgen.utils.env` (now
+  takes a credentials directory, `config.credentials_dir`); `clean_up`,
+  `synchronize` → `fastgen.utils.distributed.collectives`;
+  `config.model.student_sample_steps` → `config.model.student_grid_cfg.steps`;
+  `Trainer(config)` builds auto-resume from `config.trainer.auto_resume`;
+  `fastgen.callbacks.wandb.to_wandb` is gone (`WandbCallback` rewritten).
+  Config classes are now slotted `attrs` classes, so assigning a field that
+  does not exist raises instead of silently adding it.
 - Import-time dependency chain (observed): `loguru`, `ftfy`, `einops`,
   `imageio`, `Pillow`, `omegaconf`, `attrs`, `diffusers`, `scipy`,
   `numpy`, `torch`; spike README additionally lists `hydra-core`, `boto3`,
