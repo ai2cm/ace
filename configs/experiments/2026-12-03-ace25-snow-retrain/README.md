@@ -1,0 +1,76 @@
+# ACE2.5 snow round: CM4 scenario arms on a re-split 1pctCO2, and ERA5
+
+This round retrains the control and masked-naive snow arms with the ACE2.5 architecture and loss
+(arXiv 2611.28315: `NoiseConditionedSFNO` with `embed_dim: 512`, `noise_embed_dim: 32`,
+`spectral_ratio: 0.125`, `filter_num_groups: 16`, `normalize_big_skip: true`; loss weight
+`h500: 5.0`). It keeps this project's fine-tuning recipe (random 1-5 forward steps, last step
+only) and the energy corrector. Both stages are shorter than in `2026-11-23-ace2s-snow-randco2-retrain`:
+there, inline climate and snow error stopped improving by stage-1 epochs 10-15 while validation
+loss kept falling, and long fine-tunes drifted inline.
+
+## CM4: piControl + 1pctCO2 + random CO2
+
+The 1pctCO2 split moves the test period to the warm end of the ramp:
+
+| years | role |
+|---|---|
+| 0001-0005 | validation (`val_1pct_early`) |
+| 0006-0085 | training |
+| 0086-0090 | validation (`val_1pct_late`) |
+| 0091-0130 | test |
+| 0131-0140 | final holdout, never read |
+
+The piControl (train 0156-0235, validation 0236-0240, tail 0311-0351 held out) and random-CO2
+(ic_0001 and ic_0002 train, ic_0003 year 0155 validates) splits are unchanged. The
+`inference_1pct` rollouts start 0001-01-02, 0002-0004 and 0081-0084, so every one ends before 0090.
+Both arms normalize with stats pooled over the new training windows,
+`2026-12-03-cm4-pic-1pct-randco2-daily-land-snow-masked-stats` (`01M8XSXT34C44DX3PPBZQ9XEV1`),
+so the variables they share cannot have different stats. It holds the `_masked` entries, which
+the control arm does not read; its other entries are identical to
+`2026-12-03-cm4-pic-1pct-randco2-daily-stats`. Both datasets were built from
+`2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0006-0086` (branch
+`scripts/cm4-scenario-1deg-daily-datasets`) and `run_scenario_pipeline.sh` (branch
+`scripts/snow-masked-channels-per-land-area`).
+
+| arm | stage-1 seeds | fine-tunes |
+|---|---|---|
+| masked-naive | rs0-rs3, 15 epochs; rs0 runs to 45 (`-45ep` config) | 2 per seed from `ema_ckpt_0015.tar`, plus 2 from rs0's `ema_ckpt_0045.tar` |
+| control | rs0, rs1, 15 epochs | 1 per seed from `ema_ckpt_0015.tar` |
+
+Stage 1 saves an EMA checkpoint every 5 epochs and fine-tunes save one every epoch, for 20 epochs.
+The rs0 run is the length check: its epoch-15 checkpoint is that seed's stage-1 model, and its
+epoch-45 fine-tunes are compared with its epoch-15 ones against the fine-tune seed spread.
+
+**Checkpoint choice.** Each fine-tune is screened at epochs 10, 15 and 20 (and 5 for the rs0
+fine-tunes) on the trained ramp, 0001-01-02 to 0090-11-13, without field writes (`screen`). Among
+the screened epochs where snow stays stable, the one with the lowest inline 5-year error is
+selected; if none is stable, epoch 20 is taken and the run counts as unstable. The test period
+never enters the choice. The selected checkpoint then runs `1pctco2` (to 0130-11-13),
+`test-restart` (0091-01-01 to 0130-11-12), `picontrol` and `randco2-{1x,2x,4x}co2`.
+
+## ERA5
+
+Same data, split and stats as `2026-09-17-ace2s-snow-inline-metrics-train` (training 1940-1995,
+2011-2019 and 2021-2025, about 25,500 samples per epoch). Stage 1 runs 40 epochs with an EMA
+checkpoint every 10; fine-tunes run 10 epochs from `ema_ckpt_0040.tar`, saving every epoch. Runs:
+masked-naive rs0 and rs1, control rs0, one fine-tune each. Fine-tune epoch 10 is evaluated on the
+2026-09-25 holdout set (8 x 5 years, `holdout`), and the masked-naive runs also with the snow
+gain cap of `2026-12-02-era5-snow-gain-cap` (`holdout-gain-cap`).
+
+## Launching
+
+All scripts run from this directory; W&B group `ace25-snow-retrain`, outputs under
+`gs://vcm-ml-intermediate/2026-12-03-ace25-snow-retrain/`. `DRY_RUN=1` prints the gantry commands.
+
+1. `./run-dry-run.sh stage1`, then `./run-dry-run.sh finetune cm4 <dataset>` and
+   `./run-dry-run.sh screen <dataset>` from the dry-run results.
+2. `./run-ace-train.sh [run ...]`: the nine stage-1 runs, named `<arm>-rs<seed>`.
+3. `./run-ace-finetune.sh <arm>-rs<seed>-ep<epoch>-ft<seed> <stage-1 dataset> ...`.
+4. `./run-ace-evaluator.sh [filter]`, after adding the fine-tunes' result datasets at its bottom.
+
+## Runs
+
+Result datasets are recorded here as the jobs finish.
+
+| run | Beaker experiment | result dataset |
+|---|---|---|
