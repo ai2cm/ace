@@ -64,6 +64,7 @@ def restore_checkpoint(trainer: "Trainer") -> None:
     checkpoint = torch.load(
         trainer.epoch_checkpoint_path, map_location="cpu", weights_only=False
     )
+    trainer.model.validate_upsampling_matches_state(checkpoint["model"])
     trainer.model.module.load_state_dict(checkpoint["model"]["module"])
     trainer.optimization.load_state(checkpoint["optimization"])
 
@@ -184,7 +185,9 @@ class Trainer:
             region_sampling=self.config.region_sampling,
         )
         outputs = None
+        dist = Distributed.get_instance()
         for i, batch in enumerate(train_batch_generator):
+            dist.park_if_terminating()
             self.num_batches_seen += 1
             if i % 10 == 0:
                 logging.info(f"Training on batch {i + 1}")
@@ -265,6 +268,7 @@ class Trainer:
                 self.validation_data, random_offset=False, shuffle=False
             )
             for batch in validation_batch_generator:
+                Distributed.get_instance().park_if_terminating()
                 outputs = self.model.train_on_batch(
                     batch,
                     self.null_optimization,
@@ -336,6 +340,7 @@ class Trainer:
         if self.epoch_checkpoint_path is not None:
             logging.info(f"Saving latest checkpoint")
             _save_checkpoint(self, self.epoch_checkpoint_path)
+            WandB.get_instance().mark_checkpoint()
             with self._ema_context():
                 _save_checkpoint(self, self.ema_checkpoint_path)
         else:
