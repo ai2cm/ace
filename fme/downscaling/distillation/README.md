@@ -41,24 +41,23 @@ export PYTHONPATH="$(git rev-parse --show-toplevel)/FastGen:$PYTHONPATH"
 conda activate fme   # or fme-py312
 uv pip install -c constraints.txt torch==2.10.0 \
     "botocore==1.43.117" "boto3<1.44" hydra-core torchvision \
-    "diffusers==0.35.1" "transformers==4.49.0" loguru ftfy einops timm \
-    accelerate imageio webdataset av sentencepiece nvidia-ml-py \
-    opencv-python-headless
-# transformers==4.49.0 downgrades huggingface-hub below 1.0; restore it.
-uv pip install -c constraints.txt torch==2.10.0 huggingface-hub==2.5.0
+    "diffusers==0.40.0" "transformers==5.15.0" "torchao==0.16.0" "peft==0.20.0" \
+    loguru ftfy einops timm accelerate "imageio[ffmpeg]" webdataset av \
+    sentencepiece nvidia-ml-py opencv-python-headless python-dotenv psutil
 ```
 
-These are the FastGen imports the distillation code and tests need, taken from
-`FastGen/requirements.txt`. Do not `pip install -r FastGen/requirements.txt`
-directly: it pins `numpy<2.0`, which conflicts with the fme environment. The
-explicit pins keep the fme environment's versions:
+These are the FastGen v0.2.0 dependencies the distillation code and tests
+need, taken from `FastGen/requirements.txt`. Do not
+`pip install -r FastGen/requirements.txt` directly: it pins `numpy<2.0`, which
+conflicts with the fme environment. The explicit pins keep the fme
+environment's versions:
 
-- `torch==2.10.0`: stops `torchvision` from pulling a different torch.
-- `huggingface-hub==2.5.0` (second command): `transformers==4.49.0` requires
-  `huggingface-hub<1.0`, so the two cannot be resolved in one call. The resulting `uv pip check` warnings for `transformers` and
-  `tokenizers` are expected and harmless: only FastGen's text-to-image networks
-  (SD15, Flux, Wan, ...) import `transformers`, and the ACE path never loads
-  them.
+- `torch==2.10.0`: stops `torchvision` and `torchao` from pulling a different
+  torch (FastGen v0.2.0 requires `torch>=2.10,<2.11`).
+- `diffusers`, `transformers`, `torchao`, `peft`: FastGen v0.2.0's pins.
+  `transformers==5.15.0` requires `huggingface-hub>=1.5,<2.0` (and
+  `diffusers==0.40.0` `<2.0`), so this command installs a `huggingface-hub`
+  1.x; nothing on the ACE side needs 2.x. `uv pip check` is clean afterwards.
 - `botocore`/`boto3`: keep `botocore` within the range `aiobotocore` (used by
   `s3fs`) accepts.
 

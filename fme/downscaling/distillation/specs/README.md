@@ -54,14 +54,25 @@ Specs 11 and 13 are implemented. Do 14, 15 and 16 before the GAN-level sweeps (1
 
 **FastGen facts:**
 
-- Git submodule at repo root `FastGen/`, pinned to upstream
-  `NVlabs/FastGen @ 123e6a2f92d5c851403b75ad6cb5ee4337c88e3c`
-  ("Remove one-logger-utils (#16)").  Working tree is clean — **we carry no
-  patches**, so installing the same commit from GitHub is lossless.
-- It is pip-installable (`docker/Dockerfile:60-65` does
-  `uv pip install /tmp/fastgen/ --system`), with one packaging wart: the
-  git-ignored `fastgen/third_party/annotators/` directory needs a `touch
-  .../__init__.py` before install or `find_packages()` misses it.
+- Git submodule at repo root `FastGen/`, pinned to upstream tag `v0.2.0`
+  (`NVlabs/FastGen @ deb93e6`, "FastGen v0.2.0 (#45)", bumped 2026-12-03 from
+  `v0.1.0` / `123e6a2`).  The later upstream commits up to `14d1141` touch only
+  docs, CI and one CIFAR-10 LADD example config, so `v0.2.0` is the newest code
+  we need.  Working tree is clean — **we carry no patches**, so installing the
+  same commit from GitHub is lossless.
+- It is pip-installable (`docker/Dockerfile`, `distillation` stage, does
+  `uv pip install /tmp/fastgen/ --system`).  Since v0.2.0 it packages with
+  `find_namespace_packages()`, so the old `touch
+  fastgen/third_party/annotators/__init__.py` workaround is gone.
+- v0.2.0 moved symbols we use: `LazyCall`/`instantiate` →
+  `fastgen.configs.instantiate`; `set_env_vars` → `fastgen.utils.env` (now
+  takes a credentials directory, `config.credentials_dir`); `clean_up`,
+  `synchronize` → `fastgen.utils.distributed.collectives`;
+  `config.model.student_sample_steps` → `config.model.student_grid_cfg.steps`;
+  `Trainer(config)` builds auto-resume from `config.trainer.auto_resume`;
+  `fastgen.callbacks.wandb.to_wandb` is gone (`WandbCallback` rewritten).
+  Config classes are now slotted `attrs` classes, so assigning a field that
+  does not exist raises instead of silently adding it.
 - Import-time dependency chain (observed): `loguru`, `ftfy`, `einops`,
   `imageio`, `Pillow`, `omegaconf`, `attrs`, `diffusers`, `scipy`,
   `numpy`, `torch`; spike README additionally lists `hydra-core`, `boto3`,
