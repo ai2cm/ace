@@ -124,6 +124,77 @@ _DEFAULT_TAIL_DIRECTIONS: dict[str, str] = {"PRMSL": "lower"}
 _DEFAULT_TAIL_REFERENCES: dict[str, float] = {"PRMSL": 1000.0}  # hPa
 
 
+# Per-variable mid-magnitude density bands (spec 15), in the units given by
+# ``_DEFAULT_DENSITY_UNIT_SCALES`` (band value = histogram value * scale).  The
+# PRATEsfc bands are mm/day and match ``DEFAULT_BANDS`` in
+# scripts/downscaling/diagnose_eval_histogram_spectrum.py, where f-distill
+# students were found to move mass from 50-200 into 200-600 mm/day.
+_DEFAULT_DENSITY_BANDS: dict[str, list[tuple[float, float]]] = {
+    "PRATEsfc": [(50, 100), (100, 200), (200, 300), (300, 400), (400, 600)],
+}
+_DEFAULT_DENSITY_UNIT_SCALES: dict[str, float] = {
+    "PRATEsfc": 86400.0,  # kg/m^2/s -> mm/day
+}
+# A band must cover at least this many histogram bins, so binning error (bins
+# are assigned to a band by their centre) stays small relative to the band.
+_DENSITY_MIN_BINS_PER_BAND = 5
+# Floor on a band's student/teacher ratio inside ``density_dev``, so a band the
+# student leaves empty gives a large but finite |log ratio| (ln 1e3 ~ 6.9)
+# instead of an infinite score that no selector could ever rank.
+_DENSITY_RATIO_FLOOR = 1e-3
+
+
+def _density_band_key(lo: float, hi: float) -> str:
+    """W&B key fragment for a band, e.g. ``(50, 100)`` -> ``"50_100"``."""
+    return f"{lo:g}_{hi:g}"
+
+
+def _band_mass_fractions(
+    hist: torch.Tensor,
+    hist_lo: float,
+    hist_hi: float,
+    bands: list[tuple[float, float]],
+    scale: float,
+) -> list[float] | None:
+    """Fraction of the histogram's total count that falls in each band.
+
+    ``hist`` has equal-width bins over ``[hist_lo, hist_hi]`` (histogram
+    units); ``bands`` are ``(lo, hi)`` in band units (histogram value *
+    ``scale``).  A bin belongs to a band when its centre is in ``[lo, hi)``,
+    the same rule the diagnostic script uses.  Returns ``None`` when the
+    histogram is empty.
+    """
+    total = float(hist.sum().item())
+    if total <= 0:
+        return None
+    n_bins = hist.numel()
+    width = (hist_hi - hist_lo) / n_bins
+    centres = (
+        hist_lo
+        + (torch.arange(n_bins, device=hist.device, dtype=torch.float64) + 0.5) * width
+    ) * scale
+    fractions = []
+    for lo, hi in bands:
+        selected = (centres >= lo) & (centres < hi)
+        fractions.append(float(hist[selected].sum().item()) / total)
+    return fractions
+
+
+def _density_dev(ratios: list[float]) -> float:
+    """Mean ``|ln ratio|`` over the bands with a finite ratio (NaN if none).
+
+    Log ratios make a 2x excess and a 2x deficit count equally.  NaN ratios
+    (bands with no teacher mass) are skipped; ratios below
+    ``_DENSITY_RATIO_FLOOR`` are floored so the score stays finite.
+    """
+    logs = [
+        abs(float(np.log(max(r, _DENSITY_RATIO_FLOOR))))
+        for r in ratios
+        if np.isfinite(r)
+    ]
+    return float(np.mean(logs)) if logs else float("nan")
+
+
 def _tail_quantile_level(percentile: float, direction: str) -> float:
     """Map an extremeness ``percentile`` + tail ``direction`` to a CDF quantile.
 
@@ -251,6 +322,22 @@ class BestStudentCheckpointCallback:
         tail_hist_bins: Number of equal-width bins inside each variable's
             range (default 10000).  Resolution is ``(hi - lo) / tail_hist_bins``
             — for PRATEsfc that's 1e-5 kg/m²/s.
+        density_bands: Per-variable magnitude bands ``[(lo, hi), ...]`` for the
+            mid-magnitude density metric, in the units set by
+            ``density_unit_scales``.  For each band the callback logs
+            ``val/density_<lo>_<hi>_<var>`` = student mass fraction / teacher
+            mass fraction (1.0 is ideal), computed from the same fixed-edge
+            histograms as the tail metric, and ``val/density_dev_<var>`` = mean
+            ``|ln ratio|`` over the bands.  A band with no teacher mass is
+            logged as NaN and left out of ``density_dev`` (with a one-time
+            warning).  Every listed variable must have a ``tail_hist_ranges``
+            entry, and every band must lie inside that range and span at least
+            ``_DENSITY_MIN_BINS_PER_BAND`` bins.  Defaults to
+            ``_DEFAULT_DENSITY_BANDS`` (PRATEsfc, 50-600 mm/day), restricted to
+            variables that have a histogram range.  Pass ``{}`` to disable.
+        density_unit_scales: Per-variable multiplier from histogram (physical)
+            units to band units (default ``_DEFAULT_DENSITY_UNIT_SCALES``:
+            PRATEsfc kg/m²/s -> mm/day, 86400).  Unlisted variables use 1.0.
         best_tail_checkpoint_path: Optional destination path for a checkpoint
             selected by the tail metric rather than CRPS.  When provided,
             saves whenever the highest-percentile tail score improves, where
@@ -353,6 +440,8 @@ class BestStudentCheckpointCallback:
         tail_directions: dict[str, str] | None = None,
         tail_references: dict[str, float] | None = None,
         tail_hist_bins: int = 10000,
+        density_bands: dict[str, list[tuple[float, float]]] | None = None,
+        density_unit_scales: dict[str, float] | None = None,
         best_tail_checkpoint_path: str | None = None,
         best_spec_checkpoint_path: str | None = None,
         early_stop_patience: int | None = None,
@@ -406,6 +495,25 @@ class BestStudentCheckpointCallback:
         # normalizer; missing entries fall back to 1.0 (no normalization).
         self._crps_scales: dict[str, float] = self._per_var_scales(teacher_model)
         self._tail_hist_bins = tail_hist_bins
+        self._density_unit_scales: dict[str, float] = (
+            dict(density_unit_scales)
+            if density_unit_scales is not None
+            else dict(_DEFAULT_DENSITY_UNIT_SCALES)
+        )
+        if density_bands is None:
+            # Defaults apply only where a histogram exists to compute them from.
+            density_bands = {
+                var: bands
+                for var, bands in _DEFAULT_DENSITY_BANDS.items()
+                if var in self._tail_hist_ranges
+            }
+        self._density_bands: dict[str, list[tuple[float, float]]] = {
+            var: [(float(lo), float(hi)) for lo, hi in bands]
+            for var, bands in density_bands.items()
+        }
+        self._validate_density_bands()
+        # (var, band key) pairs already warned about having no teacher mass.
+        self._warned_empty_density_bands: set[tuple[str, str]] = set()
         self._best_tail_checkpoint_path = best_tail_checkpoint_path
         if validation_mode not in ("from_noise", "lo_renoise", "hi_cascade"):
             raise ValueError(
@@ -546,6 +654,93 @@ class BestStudentCheckpointCallback:
             scales[name] = value if value > 0 else 1.0
         return scales
 
+    def _validate_density_bands(self) -> None:
+        """Check every density band lies in its histogram range and spans bins."""
+        for var, bands in self._density_bands.items():
+            if var not in self._tail_hist_ranges:
+                raise ValueError(
+                    f"density_bands[{var!r}] needs a tail_hist_ranges entry for "
+                    f"{var!r} (the bands are computed from that histogram)."
+                )
+            scale = self._density_unit_scales.get(var, 1.0)
+            if scale <= 0:
+                raise ValueError(
+                    f"density_unit_scales[{var!r}] must be > 0, got {scale}."
+                )
+            hist_lo, hist_hi = self._tail_hist_ranges[var]
+            range_lo, range_hi = hist_lo * scale, hist_hi * scale
+            bin_width = (range_hi - range_lo) / self._tail_hist_bins
+            for lo, hi in bands:
+                if not lo < hi:
+                    raise ValueError(
+                        f"density_bands[{var!r}] band ({lo:g}, {hi:g}) must have "
+                        "lo < hi."
+                    )
+                if lo < range_lo or hi > range_hi:
+                    raise ValueError(
+                        f"density_bands[{var!r}] band ({lo:g}, {hi:g}) lies "
+                        f"outside the histogram range ({range_lo:g}, "
+                        f"{range_hi:g}) (tail_hist_ranges * density_unit_scales)."
+                    )
+                n_bins = (hi - lo) / bin_width
+                if n_bins < _DENSITY_MIN_BINS_PER_BAND:
+                    raise ValueError(
+                        f"density_bands[{var!r}] band ({lo:g}, {hi:g}) spans "
+                        f"only {n_bins:.1f} histogram bins (bin width "
+                        f"{bin_width:g}); need at least "
+                        f"{_DENSITY_MIN_BINS_PER_BAND}. Widen the band or raise "
+                        "tail_hist_bins."
+                    )
+
+    def _compute_density(
+        self,
+        hist_student: dict[str, torch.Tensor],
+        hist_target: dict[str, torch.Tensor],
+        warn: bool = True,
+    ) -> dict[str, dict[str, float]]:
+        """Band mass-fraction ratios and their summary from reduced histograms.
+
+        Returns ``{var: {"<lo>_<hi>": student_frac / teacher_frac, ...,
+        "dev": mean |ln ratio|}}`` for each variable in ``density_bands`` whose
+        student and teacher histograms are both non-empty.  A band with no
+        teacher mass gets ``nan`` and is excluded from ``dev``; the first time
+        each such band is seen a warning is logged (when ``warn``).
+        """
+        result: dict[str, dict[str, float]] = {}
+        for var, bands in self._density_bands.items():
+            if var not in hist_student or var not in hist_target:
+                continue
+            hist_lo, hist_hi = self._tail_hist_ranges[var]
+            scale = self._density_unit_scales.get(var, 1.0)
+            frac_s = _band_mass_fractions(
+                hist_student[var], hist_lo, hist_hi, bands, scale
+            )
+            frac_t = _band_mass_fractions(
+                hist_target[var], hist_lo, hist_hi, bands, scale
+            )
+            if frac_s is None or frac_t is None:
+                continue
+            metrics: dict[str, float] = {}
+            ratios: list[float] = []
+            for (lo, hi), fs, ft in zip(bands, frac_s, frac_t):
+                key = _density_band_key(lo, hi)
+                if ft > 0:
+                    ratio = fs / ft
+                else:
+                    ratio = float("nan")
+                    if warn and (var, key) not in self._warned_empty_density_bands:
+                        self._warned_empty_density_bands.add((var, key))
+                        logging.getLogger(__name__).warning(
+                            f"[BestStudentCallback] density band {key} of {var} "
+                            "has no teacher mass; logging NaN and leaving it out "
+                            f"of val/density_dev_{var} (warned once)."
+                        )
+                metrics[key] = ratio
+                ratios.append(ratio)
+            metrics["dev"] = _density_dev(ratios)
+            result[var] = metrics
+        return result
+
     # ------------------------------------------------------------------
     # FastGen callback interface — only on_save_checkpoint_success does work.
     # ------------------------------------------------------------------
@@ -562,7 +757,7 @@ class BestStudentCheckpointCallback:
 
         student: AceDiffusionTeacher = model.net
         # Validation runs on ALL ranks (sharded) — see class docstring.
-        crps_by_var, tail_by_pct, spec_by_var, spec_curves = (
+        crps_by_var, tail_by_pct, spec_by_var, spec_curves, density_by_var = (
             self._compute_validation_crps(student)
         )
 
@@ -575,7 +770,12 @@ class BestStudentCheckpointCallback:
             student, crps_by_var, tail_by_pct, spec_by_var, iteration
         )
         self._log_to_wandb(
-            crps_by_var, tail_by_pct, spec_by_var, spec_curves, iteration
+            crps_by_var,
+            tail_by_pct,
+            spec_by_var,
+            spec_curves,
+            iteration,
+            density_by_var=density_by_var,
         )
 
     def should_stop(self) -> bool:
@@ -792,8 +992,9 @@ class BestStudentCheckpointCallback:
         spec_by_var: dict[str, dict[str, float]],
         spec_curves: dict[str, dict[str, list[float]]],
         iteration: int,
+        density_by_var: dict[str, dict[str, float]] | None = None,
     ) -> None:
-        """Log CRPS, tail-fraction, and spectral scalars + PSD curves to wandb."""
+        """Log CRPS, tail, density and spectral scalars + PSD curves to wandb."""
         if not np.isfinite(crps_by_var.get("mean", float("inf"))):
             return
         try:
@@ -813,6 +1014,10 @@ class BestStudentCheckpointCallback:
                 payload[f"val/tail_{pct}_{k}"] = v
         if self._best_tail_checkpoint_path and np.isfinite(self._best_tail_score):
             payload["val/tail_best_score"] = self._best_tail_score
+        # val/density_<lo>_<hi>_<var> band ratios and val/density_dev_<var>.
+        for var, metrics in (density_by_var or {}).items():
+            for band, v in metrics.items():
+                payload[f"val/density_{band}_{var}"] = v
         for var, metrics in spec_by_var.items():
             for band, v in metrics.items():
                 payload[f"val/spec_{band}_{var}"] = v
@@ -1033,8 +1238,10 @@ class BestStudentCheckpointCallback:
         dict[float, dict[str, float]],
         dict[str, dict[str, float]],
         dict[str, dict[str, list[float]]],
+        dict[str, dict[str, float]],
     ]:
-        """Return ``(crps_by_var, tail_by_pct, spec_by_var, spec_curves)``.
+        """Return ``(crps_by_var, tail_by_pct, spec_by_var, spec_curves,
+        density_by_var)``.
 
         ``crps_by_var``: ``{"<var>": crps, "mean": <var-averaged>}``.
         ``tail_by_pct``: ``{percentile: {"<var>": student_pXX / target_pXX,
@@ -1048,6 +1255,8 @@ class BestStudentCheckpointCallback:
         ``spec_curves``: ``{"<var>": {"student": [...], "teacher": [...]}}`` —
         the raw mean PSD per zonal wavenumber for each, so the band MAEs above
         can be read against the absolute energy at each scale.
+        ``density_by_var``: band mass-fraction ratios from the same reduced
+        histograms as the tail metric (see ``_compute_density``).
 
         Sampling uses the FastGen "predict x0 → renoise" loop (via
         ``fastgen_sampler``) instead of ACE's Heun sampler so validation
@@ -1366,6 +1575,11 @@ class BestStudentCheckpointCallback:
                 by_var["mean"] = float(np.mean(list(by_var.values())))
                 tail_by_pct[pct] = by_var
 
+        # Mid-magnitude density bands from the same reduced histograms.
+        density_by_var = self._compute_density(
+            hist_student, hist_target, warn=rank == 0
+        )
+
         # Spectral PSD reduction.  First broadcast nw so ranks with no batches
         # can allocate zeros of the right shape for the collective.
         psd_nw_local = 0
@@ -1429,4 +1643,4 @@ class BestStudentCheckpointCallback:
                     "teacher": mean_t.clamp(min=1e-30).cpu().tolist(),
                 }
 
-        return crps_result, tail_by_pct, spec_by_var, spec_curves
+        return crps_result, tail_by_pct, spec_by_var, spec_curves, density_by_var

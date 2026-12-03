@@ -19,7 +19,10 @@ import torch
 
 from fme.core.packer import Packer
 from fme.downscaling.distillation.best_student_callback import (
+    _DEFAULT_DENSITY_BANDS,
     BestStudentCheckpointCallback,
+    _band_mass_fractions,
+    _density_dev,
     _normalized_mean,
     _tail_deviation_score,
     _tail_magnitude,
@@ -965,3 +968,164 @@ def test_get_state_is_a_real_method_not_getattr_stub(tmp_path):
     state = cb.get_state()
     assert state is not None
     assert "_best_crps" in state and "_checks_since_improvement" in state
+
+
+# ---------------------------------------------------------------------------
+# Mid-magnitude density bands (spec 15).
+#
+# Synthetic histograms over (0, 1) in 100 bins (bin width 0.01) with a unit
+# scale of 1000, so band units are 0-1000 and each bin is 10 units wide.
+# ---------------------------------------------------------------------------
+
+_DENSITY_RANGE = (0.0, 1.0)
+_DENSITY_BINS = 100
+_DENSITY_SCALE = 1000.0
+
+
+def _make_density_callback(bands, **kwargs) -> BestStudentCheckpointCallback:
+    return BestStudentCheckpointCallback(
+        val_dataset_path="unused.zarr",
+        coarse_val_data=None,  # type: ignore[arg-type]
+        teacher_model=_FakeTeacherModel(["a"]),  # type: ignore[arg-type]
+        best_checkpoint_path="unused.ckpt",
+        tail_hist_ranges={"a": _DENSITY_RANGE},
+        tail_hist_bins=_DENSITY_BINS,
+        density_bands={"a": bands},
+        density_unit_scales={"a": _DENSITY_SCALE},
+        **kwargs,
+    )
+
+
+def _hist_with_mass(mass_by_unit_value: dict[float, float]) -> torch.Tensor:
+    """Histogram over ``_DENSITY_RANGE`` with ``count`` in the bin at ``value``.
+
+    ``value`` is in band units (histogram value * ``_DENSITY_SCALE``).
+    """
+    hist = torch.zeros(_DENSITY_BINS, dtype=torch.float64)
+    width = (_DENSITY_RANGE[1] - _DENSITY_RANGE[0]) * _DENSITY_SCALE / _DENSITY_BINS
+    for value, count in mass_by_unit_value.items():
+        hist[int(value // width)] += count
+    return hist
+
+
+def test_band_mass_fractions_assigns_bins_by_centre():
+    # Bins at 105 (centre) and 195 fall in [100, 200); 205 does not.
+    hist = _hist_with_mass({5.0: 6.0, 105.0: 1.0, 195.0: 1.0, 205.0: 2.0})
+    fractions = _band_mass_fractions(
+        hist, *_DENSITY_RANGE, [(100, 200), (200, 300)], _DENSITY_SCALE
+    )
+    assert fractions == [pytest.approx(0.2), pytest.approx(0.2)]
+
+
+def test_band_mass_fractions_empty_histogram_is_none():
+    hist = torch.zeros(_DENSITY_BINS, dtype=torch.float64)
+    assert _band_mass_fractions(hist, 0.0, 1.0, [(100, 200)], 1000.0) is None
+
+
+def test_density_dev_skips_nan_and_floors_zero():
+    assert _density_dev([2.0, 0.5, float("nan")]) == pytest.approx(np.log(2.0))
+    assert np.isnan(_density_dev([float("nan")]))
+    assert np.isfinite(_density_dev([0.0]))
+
+
+def test_density_ratios_known_values_and_empty_teacher_band(caplog):
+    bands = [(100, 200), (200, 300), (300, 400)]
+    cb = _make_density_callback(bands)
+    # Teacher (total 10): 2 in [100, 200), 1 in [200, 300), none in [300, 400).
+    target = _hist_with_mass({5.0: 7.0, 150.0: 2.0, 250.0: 1.0})
+    # Student (total 20, a different member count): fractions 0.1, 0.2, 0.05.
+    student = _hist_with_mass({5.0: 13.0, 150.0: 2.0, 250.0: 4.0, 350.0: 1.0})
+    with caplog.at_level(logging.WARNING):
+        density = cb._compute_density({"a": student}, {"a": target})
+        cb._compute_density({"a": student}, {"a": target})
+    metrics = density["a"]
+    assert metrics["100_200"] == pytest.approx(0.5)  # 0.1 / 0.2
+    assert metrics["200_300"] == pytest.approx(2.0)  # 0.2 / 0.1
+    assert np.isnan(metrics["300_400"])  # no teacher mass
+    # The NaN band is left out: mean(|ln 0.5|, |ln 2|) = ln 2.
+    assert metrics["dev"] == pytest.approx(np.log(2.0))
+    # Warned once across two validations.
+    assert caplog.text.count("300_400") == 1
+
+
+def test_density_skips_variable_with_empty_histogram():
+    cb = _make_density_callback([(100, 200)])
+    empty = torch.zeros(_DENSITY_BINS, dtype=torch.float64)
+    target = _hist_with_mass({150.0: 1.0})
+    assert cb._compute_density({"a": empty}, {"a": target}) == {}
+
+
+def test_density_band_outside_histogram_range_rejected():
+    with pytest.raises(ValueError, match="outside the histogram range"):
+        _make_density_callback([(900, 1100)])
+
+
+def test_density_band_too_few_bins_rejected():
+    # 30 units = 3 bins of width 10 < the 5-bin minimum.
+    with pytest.raises(ValueError, match="histogram bins"):
+        _make_density_callback([(100, 130)])
+
+
+def test_density_band_needs_histogram_range():
+    with pytest.raises(ValueError, match="tail_hist_ranges"):
+        BestStudentCheckpointCallback(
+            val_dataset_path="unused.zarr",
+            coarse_val_data=None,  # type: ignore[arg-type]
+            teacher_model=_FakeTeacherModel(["a"]),  # type: ignore[arg-type]
+            best_checkpoint_path="unused.ckpt",
+            tail_hist_ranges={},
+            density_bands={"a": [(100, 200)]},
+        )
+
+
+def test_default_density_bands_fit_default_precip_histogram():
+    # The PRATEsfc mm/day defaults must pass validation against the default
+    # (0, 0.1) kg/m^2/s range in 10000 bins (~0.86 mm/day per bin).
+    cb = _make_callback(_FakeTeacherModel(["PRATEsfc"]))
+    assert cb._density_bands == {
+        "PRATEsfc": [
+            (float(lo), float(hi)) for lo, hi in _DEFAULT_DENSITY_BANDS["PRATEsfc"]
+        ]
+    }
+
+
+def test_default_density_bands_dropped_without_histogram_range():
+    cb = BestStudentCheckpointCallback(
+        val_dataset_path="unused.zarr",
+        coarse_val_data=None,  # type: ignore[arg-type]
+        teacher_model=_FakeTeacherModel(["a"]),  # type: ignore[arg-type]
+        best_checkpoint_path="unused.ckpt",
+        tail_hist_ranges={"a": (0.0, 1.0)},
+    )
+    assert cb._density_bands == {}
+
+
+class _FakeWandb:
+    """Stand-in ``wandb`` module recording ``wandb.log`` payloads."""
+
+    def __init__(self) -> None:
+        self.run = object()
+        self.logged: list[tuple[dict, int]] = []
+
+    def log(self, payload: dict, step: int) -> None:
+        self.logged.append((payload, step))
+
+
+def test_log_to_wandb_includes_density_keys(monkeypatch):
+    fake_wandb = _FakeWandb()
+    monkeypatch.setitem(__import__("sys").modules, "wandb", fake_wandb)
+    cb = _make_callback(_FakeTeacherModel(["PRATEsfc"]))
+    density = {"PRATEsfc": {"50_100": 0.9, "300_400": float("nan"), "dev": 0.1}}
+    cb._log_to_wandb(
+        {"PRATEsfc": 1.0, "mean": 1.0},
+        {},
+        {},
+        {},
+        iteration=7,
+        density_by_var=density,
+    )
+    ((payload, step),) = fake_wandb.logged
+    assert step == 7
+    assert payload["val/density_50_100_PRATEsfc"] == pytest.approx(0.9)
+    assert np.isnan(payload["val/density_300_400_PRATEsfc"])
+    assert payload["val/density_dev_PRATEsfc"] == pytest.approx(0.1)
