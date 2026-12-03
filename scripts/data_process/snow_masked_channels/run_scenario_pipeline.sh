@@ -42,7 +42,7 @@ RANDCO2_DIR=${BUCKET}/2026-10-11-CM4-like-AM4-random-CO2-1deg-daily
 # every stats dataset as the inline-inference references (the pooled
 # time-mean.nc mixes the scenarios' climates).
 PIC_TIME_MEAN=${BUCKET}/${PIC}-stats-0156-0236/${PIC}/time-mean.nc
-PCT_TIME_MEAN=${BUCKET}/${PCT}-stats-0046-0126/${PCT}/time-mean.nc
+PCT_TIME_MEAN=${BUCKET}/${PCT}-stats-0006-0086/${PCT}/time-mean.nc
 
 case "$STAGE" in
   all|stores|stats) ;;

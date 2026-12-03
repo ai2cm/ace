@@ -63,7 +63,7 @@ and the stats script.
 
 Training on piControl + 1pctCO2 (`pic-1pct`) or + the random-CO2 ensemble (`pic-1pct-randco2`)
 normalizes with stats pooled over the training windows of every parent in the source set
-(piControl 0156-0235, 1pctCO2 0046-0125, random-CO2 ic_0001 and ic_0002 from 0153), which is
+(piControl 0156-0235, 1pctCO2 0006-0085, random-CO2 ic_0001 and ic_0002 from 0153), which is
 what gives `carbon_dioxide` a usable standard deviation. `pool_daily_stats.py` pools the
 per-store daily stats the data pipeline computed over those windows; `fit_masked_snow_stats.py
 --pool` adds the `_masked` entries fit over all the parents' valid cells, weighting each parent by

@@ -119,13 +119,13 @@ PARENTS = {
         ),
         stats_url=(
             "gs://vcm-ml-intermediate/"
-            "2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0046-0126/"
+            "2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0006-0086/"
             "2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily"
         ),
         cover_scale=100.0,
         divide_by_land_fraction=False,
-        stats_start="0046-01-01",
-        stats_stop="0126-01-01",
+        stats_start="0006-01-01",
+        stats_stop="0086-01-01",
         stats_pair_stride_days=8,
     ),
     "cm4-picontrol-2026": Parent(
