@@ -64,6 +64,13 @@ class Samudra(torch.nn.Module):
         the block at the coarsest resolution. ``"all_blocks"`` conditions every block.
         Required when ``context_config`` is given.
 
+    input_hidden_channels : int, optional
+        Width of the inner convolutions of the first block, the only block whose
+        width follows the number of input channels. By default (None) it is
+        ``input_channels * upscale_factor``. Set it to the width of a trained
+        network to keep that network's first block when the number of input
+        channels changes.
+
     Example:
     --------
     >>> import torch
@@ -97,6 +104,7 @@ class Samudra(torch.nn.Module):
         context_config: ContextConfig | None = None,
         conditioned_blocks: ConditionedBlocks | None = None,
         lat_pad: LatPad = "constant",
+        input_hidden_channels: int | None = None,
     ):
         super().__init__()
 
@@ -177,6 +185,7 @@ class Samudra(torch.nn.Module):
                     checkpoint_strategy=self.checkpoint_strategy,
                     context_config=block_context(),
                     lat_pad=self.lat_pad,
+                    hidden_channels=input_hidden_channels if i == 0 else None,
                 )
             )
             layers.append(AvgPool())

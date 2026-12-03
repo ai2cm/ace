@@ -210,6 +210,9 @@ class ConvNeXtBlock(torch.nn.Module):
     ``pad`` is the longitude padding mode and ``lat_pad`` the latitude one
     (see ``pad_latitude``). Latitude is padded before longitude, which "pole"
     relies on for the corners.
+
+    ``hidden_channels`` is the width of the block's two inner convolutions. By
+    default (None) it is ``in_channels * upscale_factor``.
     """
 
     def __init__(
@@ -227,6 +230,7 @@ class ConvNeXtBlock(torch.nn.Module):
         checkpoint_strategy: Literal["all", "simple"] | None = None,
         context_config: ContextConfig | None = None,
         lat_pad: LatPad = "constant",
+        hidden_channels: int | None = None,
     ):
         super().__init__()
         assert kernel_size % 2 != 0, "Cannot use even kernel sizes!"
@@ -261,7 +265,8 @@ class ConvNeXtBlock(torch.nn.Module):
                 padding="same",
             )
 
-        hidden_channels = int(in_channels * upscale_factor)
+        if hidden_channels is None:
+            hidden_channels = int(in_channels * upscale_factor)
 
         # Convolution block. Layer order is unchanged from the unconditioned
         # block, so checkpoints trained before conditioning existed still load;
