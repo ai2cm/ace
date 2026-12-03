@@ -7,7 +7,7 @@
 #   ./compute_dataset.sh --time-coarsen --config configs/CM4-1pctCO2-atmosphere-1deg-8layer-140yr-daily.yaml
 # (never pass --dataset, which would rewrite the 6-hourly source).
 #
-# The daily stats over the scenario-training window 0046-0125 are computed by
+# The daily stats over the scenario-training window 0006-0085 are computed by
 #   ./compute_dataset.sh --stats --config configs/CM4-1pctCO2-atmosphere-1deg-8layer-140yr-daily.yaml
 # WITHOUT --time-coarsen: time_coarsen.py's existence check is a local-path test,
 # so a second --time-coarsen run would rewrite the daily store on GCS. The
@@ -27,15 +27,15 @@ stats:
   # The 6-hourly stats already exist here (full record) and are skipped; the
   # dates apply to the daily stats under time_coarsen.
   output_directory: gs://vcm-ml-intermediate/2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-stats
-  start_date: "0046-01-01T00:00:00"
-  end_date: "0126-01-01T00:00:00"
+  start_date: "0006-01-01T00:00:00"
+  end_date: "0086-01-01T00:00:00"
   data_type: CM4
   beaker_dataset: 2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr
 time_coarsen:
   factor: 4
   data_output_directory: gs://vcm-ml-intermediate/2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily
-  stats_output_directory: gs://vcm-ml-intermediate/2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0046-0126
-  beaker_dataset: 2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0046-0126
+  stats_output_directory: gs://vcm-ml-intermediate/2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0006-0086
+  beaker_dataset: 2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr-daily-stats-0006-0086
   output_names:
     # Without this the coarsened store would take the source store's name, and
     # the downstream configs expect the -daily suffix.
