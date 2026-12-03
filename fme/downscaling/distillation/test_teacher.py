@@ -248,7 +248,8 @@ def test_moe_teacher_single_expert_selects_in_domain_range():
     """``expert_index`` restricts the teacher to one expert over its own sigma
     range with no dispatch (per-expert distillation)."""
     model = _build_moe_model(sigma_ranges=((0.1, 0.5), (0.5, 1.0)))
-    expert_modules = [e.module for e in model._experts]
+    # The teacher unwraps each expert's DummyWrapper to the bare module.
+    expert_modules = [e.module.module for e in model._experts]
 
     lo = AceDiffusionTeacher(model, expert_index=0)
     assert lo._moe_experts is None

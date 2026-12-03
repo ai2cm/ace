@@ -10,6 +10,7 @@ from fme.core.normalizer import StandardNormalizer
 from fme.core.packer import Packer
 from fme.downscaling.condition import build_condition_tensor
 from fme.downscaling.data import StaticInput, StaticInputs
+from fme.downscaling.metrics_and_maths import interpolate
 
 
 def make_identity_normalizer(names):
@@ -17,6 +18,13 @@ def make_identity_normalizer(names):
         means={n: torch.tensor(0.0) for n in names},
         stds={n: torch.tensor(1.0) for n in names},
     )
+
+
+def make_upsample(factor: int):
+    def upsample(tensor: torch.Tensor) -> torch.Tensor:
+        return interpolate(tensor, factor, mode="bicubic", align_corners=False)
+
+    return upsample
 
 
 def make_static_inputs(shape):
@@ -43,7 +51,7 @@ def test_shape_no_topography():
         coarse=coarse,
         packer=packer,
         coarse_normalizer=normalizer,
-        downscale_factor=factor,
+        upsample=make_upsample(factor),
         use_fine_topography=False,
         interpolate_input=True,
     )
@@ -66,7 +74,7 @@ def test_shape_with_topography():
         coarse=coarse,
         packer=packer,
         coarse_normalizer=normalizer,
-        downscale_factor=factor,
+        upsample=make_upsample(factor),
         use_fine_topography=True,
         interpolate_input=True,
         static_inputs=static_inputs,
@@ -87,7 +95,7 @@ def test_no_interpolation_returns_normalized_coarse():
         coarse=coarse,
         packer=packer,
         coarse_normalizer=normalizer,
-        downscale_factor=2,
+        upsample=make_upsample(2),
         use_fine_topography=False,
         interpolate_input=False,
     )
@@ -111,7 +119,7 @@ def test_normalization_applied():
         coarse=coarse,
         packer=packer,
         coarse_normalizer=normalizer,
-        downscale_factor=1,
+        upsample=make_upsample(1),
         use_fine_topography=False,
         interpolate_input=True,
     )
@@ -137,7 +145,7 @@ def test_topography_shape_mismatch_raises():
             coarse=coarse,
             packer=packer,
             coarse_normalizer=normalizer,
-            downscale_factor=factor,
+            upsample=make_upsample(factor),
             use_fine_topography=True,
             interpolate_input=True,
             static_inputs=static_inputs,
@@ -169,7 +177,7 @@ def test_multi_static_fields():
         coarse=coarse,
         packer=packer,
         coarse_normalizer=normalizer,
-        downscale_factor=factor,
+        upsample=make_upsample(factor),
         use_fine_topography=True,
         interpolate_input=True,
         static_inputs=static_inputs,
