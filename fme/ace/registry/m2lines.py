@@ -39,6 +39,12 @@ class SamudraBuilder(ModuleConfig):
             network.
         lat_pad: Latitude padding mode: "constant" (default, zeros) or
             "pole" (continues across the pole). See ``Samudra``.
+        input_hidden_channels: Width of the inner convolutions of the first
+            block. By default (None) it is the number of input channels times
+            ``upscale_factor``. When fine-tuning with fewer or more input
+            variables than the network was trained with, set it to the trained
+            network's value (its number of input channels times
+            ``upscale_factor``) so the first block keeps its trained weights.
     """
 
     ch_width: list[int] = dataclasses.field(
@@ -55,6 +61,7 @@ class SamudraBuilder(ModuleConfig):
     lat_pad: LatPad = "constant"
     noise_embed_dim: int = 0
     conditioned_blocks: ConditionedBlocks | None = None
+    input_hidden_channels: int | None = None
 
     @classmethod
     def remove_deprecated_keys(cls, state: Mapping[str, Any]) -> dict[str, Any]:
@@ -108,6 +115,7 @@ class SamudraBuilder(ModuleConfig):
             checkpoint_strategy=self.checkpoint_strategy,
             zonally_periodic_upsample=self.zonally_periodic_upsample,
             lat_pad=self.lat_pad,
+            input_hidden_channels=self.input_hidden_channels,
             context_config=context_config,
             conditioned_blocks=self.conditioned_blocks,
         )

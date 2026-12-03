@@ -39,6 +39,7 @@ from fme.core.step.step import StepABC, StepConfigABC, StepSelector
 from fme.core.stepper_state import StepperState
 from fme.core.typing_ import TensorDict, TensorMapping
 from fme.core.var_masking import VariableMasking, VariableMaskingConfig
+from fme.core.weight_ops import ChannelNames
 
 DEFAULT_TIMESTEP = datetime.timedelta(hours=6)
 DEFAULT_ENCODED_TIMESTEP = encode_timestep(DEFAULT_TIMESTEP)
@@ -444,6 +445,12 @@ class SingleModuleStep(StepABC):
         n_out_channels = len(config.out_names)
         self.in_packer = Packer(packed_in_names)
         self.out_packer = Packer(config.out_names)
+        module_in_names = list(packed_in_names)
+        if config.include_channel_mask_inputs:
+            module_in_names += [f"{name}:channel_mask" for name in packed_in_names]
+        self._module_channel_names = ChannelNames(
+            in_names=module_in_names, out_names=list(config.out_names)
+        )
         self._normalizer = normalizer
         residual_prediction = config._residual_prediction_config
         if residual_prediction is None:
@@ -548,6 +555,12 @@ class SingleModuleStep(StepABC):
         modules = [self.module.torch_module]
         modules.extend(self.secondary_decoder.torch_modules)
         return nn.ModuleList(modules)
+
+    @property
+    def module_channel_names(self) -> list[ChannelNames | None]:
+        names: list[ChannelNames | None] = [self._module_channel_names]
+        names.extend(None for _ in self.secondary_decoder.torch_modules)
+        return names
 
     def step(
         self,

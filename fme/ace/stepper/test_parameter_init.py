@@ -16,12 +16,13 @@ from fme.ace.stepper.parameter_init import (
     ParameterClassification,
     ParameterInitializationConfig,
 )
-from fme.ace.stepper.single_module import load_weights_and_history
+from fme.ace.stepper.single_module import load_channel_names, load_weights_and_history
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
 from fme.core.device import get_device
 from fme.core.normalizer import NetworkAndLossNormalizationConfig, NormalizationConfig
 from fme.core.registry.module import ModuleSelector
+from fme.core.step.args import StepArgs
 from fme.core.step.single_module import SingleModuleStepConfig
 from fme.core.step.step import StepSelector
 from fme.core.training_history import TrainingHistory
@@ -465,3 +466,105 @@ def test_parameter_init_weights_loaded_once(tmpdir):
     )
     # the weights should not be loaded again
     mock_load_weights_and_history.assert_called_once()
+
+
+def _get_named_stepper_config(
+    in_names: list[str], out_names: list[str], input_hidden_channels: int | None = None
+) -> StepperConfig:
+    all_names = sorted(set(in_names).union(out_names))
+    return StepperConfig(
+        step=StepSelector(
+            type="single_module",
+            config=dataclasses.asdict(
+                SingleModuleStepConfig(
+                    builder=ModuleSelector(
+                        type="Samudra",
+                        config={
+                            "ch_width": [8, 12],
+                            "dilation": [1, 2],
+                            "n_layers": [1, 1],
+                            "input_hidden_channels": input_hidden_channels,
+                        },
+                    ),
+                    in_names=in_names,
+                    out_names=out_names,
+                    normalization=NetworkAndLossNormalizationConfig(
+                        network=NormalizationConfig(
+                            means={name: 0.5 for name in all_names},
+                            stds={name: 2.0 for name in all_names},
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def test_match_channels_by_name_drops_variables(tmpdir):
+    """A stepper initialized from one with more variables predicts the same
+    values for the variables it keeps, if the dropped input is at its mean."""
+    torch.manual_seed(0)
+    img_shape = (16, 32)
+    base_in, base_out = ["a", "drop_in", "b", "f"], ["a", "drop_out", "b", "d", "e"]
+    new_in, new_out = ["a", "b", "f"], ["e", "a", "b", "d"]
+    base_config = _get_named_stepper_config(base_in, base_out)
+    base_stepper = base_config.get_stepper(dataset_info=get_dataset_info(img_shape))
+    path = str(tmpdir / "weights.ckpt")
+    torch.save({"stepper": base_stepper.get_state()}, path)
+
+    # the first block keeps the width it has in the base model, 4 inputs x 4
+    new_config = _get_named_stepper_config(new_in, new_out, input_hidden_channels=16)
+    without_matching = ParameterInitializationConfig(weights_path=path).build(
+        load_weights_and_history, load_channel_names
+    )
+    with pytest.raises(ValueError, match="needs to be greater"):
+        new_config.get_stepper(
+            dataset_info=get_dataset_info(img_shape),
+            parameter_initializer=without_matching,
+        )
+    initializer = ParameterInitializationConfig(
+        weights_path=path, match_channels_by_name=True
+    ).build(load_weights_and_history, load_channel_names)
+    new_stepper = new_config.get_stepper(
+        dataset_info=get_dataset_info(img_shape),
+        parameter_initializer=initializer,
+    )
+
+    data = {name: torch.randn(2, *img_shape, device=get_device()) for name in base_in}
+    # the mean of drop_in, so it is zero in the network's normalized input
+    data["drop_in"] = torch.full_like(data["drop_in"], 0.5)
+    base_stepper.set_eval()
+    new_stepper.set_eval()
+    with torch.no_grad():
+        expected = base_stepper.step(
+            StepArgs(input=data, next_step_input_data={}, labels=None)
+        ).output
+        result = new_stepper.step(
+            StepArgs(
+                input={name: data[name] for name in new_in},
+                next_step_input_data={},
+                labels=None,
+            )
+        ).output
+    assert set(result) == set(new_out)
+    for name in new_out:
+        torch.testing.assert_close(result[name], expected[name], rtol=1e-5, atol=1e-6)
+
+
+def test_match_channels_by_name_requires_channel_names_loader(tmpdir):
+    config = _get_named_stepper_config(["a", "b"], ["a", "b"])
+    stepper = config.get_stepper(dataset_info=get_dataset_info())
+    path = str(tmpdir / "weights.ckpt")
+    torch.save({"stepper": stepper.get_state()}, path)
+    initializer = ParameterInitializationConfig(
+        weights_path=path, match_channels_by_name=True
+    ).build(load_weights_and_history)
+    with pytest.raises(ValueError, match="requires a function to load"):
+        _get_named_stepper_config(["a"], ["a", "b"], 8).get_stepper(
+            dataset_info=get_dataset_info(), parameter_initializer=initializer
+        )
+
+
+def test_match_channels_by_name_with_regularizer_raises():
+    with pytest.raises(ValueError, match="alpha"):
+        ParameterInitializationConfig(match_channels_by_name=True, alpha=1.0)
