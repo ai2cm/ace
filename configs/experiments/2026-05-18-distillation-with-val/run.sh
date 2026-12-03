@@ -41,6 +41,11 @@
 #                (ACE_DISC_FEATURE_DEPTH; default 0 = bottleneck/coarsest). Raise
 #                to move the policed spectral band finer (candidate fix for the
 #                coarse-PRMSL GAN damage). Resolved (res, channels) print at launch.
+#   --disc-feature-res: comma-separated encoder resolutions the GAN discriminator
+#                taps, one head per level, e.g. 32,64 (ACE_DISC_FEATURE_RES).
+#                Each head is sized to its level's channel count. Single-model
+#                teacher only (refused with --moe-teacher); mutually exclusive
+#                with --disc-feature-depth. Resolved levels print at launch.
 #   --spectral-weight: overall weight of the auxiliary spectral-matching loss
 #                (ACE_SPECTRAL_LOSS_WEIGHT; fdistill only). 0/unset = off, method
 #                unchanged. Matches the student's zonal power spectrum to the
@@ -82,6 +87,7 @@ GAN_R1=""
 GAN_WEIGHT=""
 LR_DECAY_STEPS=""
 DISC_FEATURE_DEPTH=""
+DISC_FEATURE_RES=""
 SPECTRAL_WEIGHT=""
 SPECTRAL_BAND_GAMMA=""
 SPECTRAL_MIN_WAVENUMBER=""
@@ -146,6 +152,10 @@ while [[ $# -gt 0 ]]; do
             DISC_FEATURE_DEPTH="${2:?--disc-feature-depth requires a value}"
             shift 2
             ;;
+        --disc-feature-res)
+            DISC_FEATURE_RES="${2:?--disc-feature-res requires a value}"
+            shift 2
+            ;;
         --spectral-weight)
             SPECTRAL_WEIGHT="${2:?--spectral-weight requires a value}"
             shift 2
@@ -175,6 +185,14 @@ done
 
 if [[ -n "$EXPERT" && "$MOE_TEACHER" != "true" ]]; then
     echo "--expert requires --moe-teacher" >&2
+    exit 1
+fi
+if [[ -n "$DISC_FEATURE_RES" && "$MOE_TEACHER" == "true" ]]; then
+    echo "--disc-feature-res supports a single-model teacher only (not --moe-teacher)" >&2
+    exit 1
+fi
+if [[ -n "$DISC_FEATURE_RES" && -n "$DISC_FEATURE_DEPTH" ]]; then
+    echo "--disc-feature-res and --disc-feature-depth are mutually exclusive" >&2
     exit 1
 fi
 
@@ -312,6 +330,12 @@ fi
 # ACE_DISC_FEATURE_DEPTH): offset toward finer resolution from the bottleneck.
 if [[ -n "$DISC_FEATURE_DEPTH" ]]; then
     TEACHER_ENV_FLAGS+=(--env ACE_DISC_FEATURE_DEPTH=$DISC_FEATURE_DEPTH)
+fi
+# Optional resolution-based discriminator taps (read by fastgen_train as
+# ACE_DISC_FEATURE_RES), e.g. 32,64; fastgen_train refuses it with an MoE
+# teacher or together with ACE_DISC_FEATURE_DEPTH.
+if [[ -n "$DISC_FEATURE_RES" ]]; then
+    TEACHER_ENV_FLAGS+=(--env "ACE_DISC_FEATURE_RES=$DISC_FEATURE_RES")
 fi
 
 # Optional spectral-matching auxiliary loss (fdistill only), read by
