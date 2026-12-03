@@ -11,7 +11,9 @@ which FastGen v0.2.0 ``Discriminator_EDM`` builds its heads, so each head gets
 the feature map of the level it was sized for.
 
 Resolutions are the encoder level labels (the ``{res}x{res}`` prefix of the
-SongUNet block key), not a configurable patch size.
+SongUNet block key), which SongUNet derives from the patch height. FastGen's
+heads check them against the feature width, so, like ``--disc-feature-depth``,
+this assumes square fine patches.
 
 This module does not import FastGen, so it can be tested without it.
 """

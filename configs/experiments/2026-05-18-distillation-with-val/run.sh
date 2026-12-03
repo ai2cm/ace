@@ -5,7 +5,8 @@
 # it is captured as a Beaker dataset artifact alongside the raw .pth files.
 #
 # Usage: ./run.sh <method> [--suffix <variant>] [--moe-teacher] \
-#            [--expert <0|1>] [--student-steps <N>]
+#            [--expert <0|1>] [--student-steps <N>] \
+#            [--disc-feature-depth <K> | --disc-feature-res <RES[,RES...]>]
 #   method:      dmd2 | fdistill | scm
 #   --suffix:    optional training-variant tag appended to JOB_NAME, e.g.
 #                "1step" → ace-downscaling-distillation-fdistill-with-val-1step.
