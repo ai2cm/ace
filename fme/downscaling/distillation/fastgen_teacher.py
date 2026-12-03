@@ -488,6 +488,7 @@ class AceDiffusionTeacher(FastGenNetwork):
         neg_condition: Any | None = None,
         guidance_scale: float | None = None,
         num_steps: int = 0,
+        sample_steps: int = 0,
         **kwargs,
     ) -> torch.Tensor:
         """Generate a sample using ACE's Heun/EDM sampler.
@@ -499,11 +500,13 @@ class AceDiffusionTeacher(FastGenNetwork):
             guidance_scale: Unused; FastGenNetwork interface compat.
             num_steps: Number of Heun steps. Falls back to the teacher's
                 configured step count when 0 or not provided.
+            sample_steps: FastGen v0.2.0's name for ``num_steps`` (e.g. SFT's
+                sampling); used when ``num_steps`` is not given.
             **kwargs: Unused; FastGenNetwork interface compat.
         """
         from fme.downscaling.samplers import stochastic_sampler
 
-        n_steps = num_steps if num_steps > 0 else self._default_num_steps
+        n_steps = num_steps or sample_steps or self._default_num_steps
         device_type = noise.device.type
         # MoE teachers route each sampler step to the expert covering its sigma;
         # single-model teachers (and student copies) use their one net.

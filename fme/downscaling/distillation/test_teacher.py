@@ -376,3 +376,27 @@ def test_moe_teacher_forward_shape():
 
     x0 = teacher(x_t, t, condition=condition)
     assert x0.shape == (B, C, H, W)
+
+
+@pytest.mark.parametrize(
+    "num_steps, sample_steps, expected_steps",
+    [(0, 0, 3), (2, 0, 2), (0, 4, 4)],
+)
+def test_sample_step_count(monkeypatch, num_steps, sample_steps, expected_steps):
+    """FastGen v0.2.0 callers pass ``sample_steps``; ACE callers ``num_steps``."""
+    import fme.downscaling.samplers as samplers
+
+    seen_steps = []
+    original = samplers.stochastic_sampler
+
+    def recording_sampler(*args, **sampler_kwargs):
+        seen_steps.append(sampler_kwargs["num_steps"])
+        return original(*args, **sampler_kwargs)
+
+    monkeypatch.setattr(samplers, "stochastic_sampler", recording_sampler)
+    model = _build_small_model()
+    teacher = AceDiffusionTeacher(model)
+    noise = torch.randn(1, 1, 16, 32)
+    condition = torch.randn(1, 1, 16, 32)
+    teacher.sample(noise, condition, num_steps=num_steps, sample_steps=sample_steps)
+    assert seen_steps == [expected_steps]
