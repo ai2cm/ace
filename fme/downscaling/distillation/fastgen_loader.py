@@ -75,8 +75,10 @@ class AceConditionBuilder:
         sampler to generate a clean x0 target.
 
         Returns:
-            ``{"real": x0, "condition": cond}`` where both tensors have shape
-            ``[B, C, H_fine, W_fine]``.
+            ``{"real": x0, "condition": cond, "neg_condition": zeros, "idx": i}``
+            where the first three have shape ``[B, C, H_fine, W_fine]`` and
+            ``idx`` is the per-sample index ``[B]`` that FastGen v0.2.0 reads
+            the batch size from.
         """
         m = self._model
         static_inputs = m._subset_static_if_available(batch)
@@ -96,6 +98,7 @@ class AceConditionBuilder:
             "real": x0,
             "condition": condition,
             "neg_condition": torch.zeros_like(condition),
+            "idx": torch.arange(B),
         }
 
     def iter_fastgen_batches(

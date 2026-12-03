@@ -40,7 +40,7 @@ import importlib
 import multiprocessing
 import os
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import dacite
 import torch
@@ -63,14 +63,66 @@ if TYPE_CHECKING:
 
 
 # Must be module-level for pickling under DDP / checkpointing.
-def _copy_ace_teacher(teacher: AceDiffusionTeacher) -> AceDiffusionTeacher:
+def _copy_ace_teacher(
+    teacher: AceDiffusionTeacher, student_grid_cfg: Any = None
+) -> AceDiffusionTeacher:
     """Return an independent deepcopy of *teacher*.
 
     Used as a ``LazyCall`` target so each ``instantiate(config.model.net)``
     call in FastGen (for student, teacher-copy, EMA, ...) returns a distinct
     ``AceDiffusionTeacher`` with no shared weight tensors.
+
+    FastGen v0.2.0 builds the student (and EMA) networks with
+    ``instantiate(config.net, student_grid_cfg=config.student_grid_cfg)``; the
+    grid sets the student's sampling steps/times, so it is attached to the
+    copy's noise schedule (otherwise it would keep the 1-step default).
     """
-    return copy.deepcopy(teacher)
+    result = copy.deepcopy(teacher)
+    if student_grid_cfg is not None:
+        result.noise_scheduler.student_grid_cfg = student_grid_cfg
+    return result
+
+
+def _set_teacher_as_net(config: BaseConfig, teacher: AceDiffusionTeacher) -> None:
+    """Point FastGen's ``config.model.net`` at deepcopies of *teacher*.
+
+    FastGen calls ``instantiate(config.model.net)`` for the student, the
+    frozen teacher copy and any EMA network; each gets its own deepcopy, so
+    freezing the teacher copy never affects the student.  Weights come from
+    the copy, so no pretrained checkpoint path is set (FastGen v0.2.0 tries to
+    load any non-``None`` path, including ``""``).
+    """
+    from fastgen.configs.instantiate import LazyCall as L
+
+    config.model.net = L(_copy_ace_teacher)(teacher=teacher)
+    config.model.pretrained_model_path = None
+    config.model.use_ema = []
+
+
+def _set_cuda_backend(config: BaseConfig) -> None:
+    """Apply the trainer's cuDNN / TF32 settings, as upstream ``setup`` does."""
+    from fastgen.utils.scripts import set_cuda_backend
+
+    set_cuda_backend(
+        config.trainer.cudnn.deterministic,
+        config.trainer.cudnn.benchmark,
+        config.trainer.tf32_matmul,
+        config.trainer.tf32_conv,
+        config.trainer.fp16_reduced_precision_reduction,
+        torch_compile_enabled=config.model.torch_compile_mode is not None,
+    )
+
+
+def _instantiate_fastgen_model(config: BaseConfig) -> Any:
+    """Build the FastGen method model from ``config.model_class``.
+
+    ``config.model`` is passed as a keyword (as upstream ``train.py`` does)
+    rather than assigned into the LazyCall: assignment converts the attrs
+    ``ModelConfig`` to a ``DictConfig``, which v0.2.0 methods cannot read.
+    """
+    from fastgen.configs.instantiate import instantiate
+
+    return instantiate(config.model_class, config=config.model)
 
 
 def _unwrap_denoiser(module: torch.nn.Module) -> torch.nn.Module:
@@ -91,36 +143,111 @@ def _unwrap_denoiser(module: torch.nn.Module) -> torch.nn.Module:
     return raw
 
 
-def _channels_to_grid(
-    tensor: torch.Tensor, channel_names: list[str], max_samples: int = 8
+def _channels_to_panels(
+    tensor: torch.Tensor, channel_names: list[str]
 ) -> tuple[torch.Tensor, str]:
-    """Tile a ``[B, C, H, W]`` batch as a per-channel panel grid for logging.
+    """Render each sample of a ``[B, C, H, W]`` batch as a row of channel panels.
 
-    One row per sample, one column per output channel (variable), each channel
-    independently min-max normalized to ``[0, 1]`` so disparate fields (e.g.
-    PRMSL vs precip) are each visible.  Returns the ``[3, Hg, Wg]`` grid tensor
-    (grayscale replicated to RGB) and a caption naming the columns.
-
-    Replaces the previous behavior of showing only channel 0 — ACE has 4 output
-    variables, so dropping channels 1-3 hid most of the state (see
-    MOE_DISTILLATION_STATUS.md train-media note).
+    Each output channel (variable) becomes its own grayscale panel, min-max
+    normalized to ``[0, 1]`` per channel over the whole batch so disparate
+    fields (e.g. PRMSL vs precip) are each visible and samples are comparable.
+    Returns a ``[B, 3, Hp, Wp]`` tensor in ``[0, 1]`` (one image per sample,
+    grayscale replicated to RGB, channels laid out left to right) and a caption
+    naming the columns.
     """
     import torchvision
 
     b, c, h, w = tensor.shape
-    n = min(b, max_samples)
-    panels = tensor[:n].detach().float().cpu()
-    # Per-channel min-max over the displayed samples → [0, 1].
+    panels = tensor.detach().float().cpu()
     flat = panels.permute(1, 0, 2, 3).reshape(c, -1)
     lo = flat.min(dim=1).values.view(1, c, 1, 1)
     hi = flat.max(dim=1).values.view(1, c, 1, 1)
     panels = ((panels - lo) / (hi - lo).clamp(min=1e-8)).clamp(0.0, 1.0)
-    # Sample-major flatten so make_grid lays out each sample's channels in a row.
-    grid_in = panels.reshape(n * c, 1, h, w).expand(n * c, 3, h, w)
-    grid = torchvision.utils.make_grid(grid_in, nrow=c, pad_value=1.0)
-    names = list(channel_names) or [f"ch{i}" for i in range(c)]
-    caption = "cols: " + " | ".join(names) + "  (rows: samples)"
-    return grid, caption
+    rows = [
+        torchvision.utils.make_grid(
+            panels[i].unsqueeze(1).expand(c, 3, h, w), nrow=c, pad_value=1.0
+        )
+        for i in range(b)
+    ]
+    names = (
+        list(channel_names) if len(channel_names) == c else [f"ch{i}" for i in range(c)]
+    )
+    caption = "cols: " + " | ".join(names)
+    return torch.stack(rows), caption
+
+
+# Marks a patched ``WandbCallback._save_batch`` and holds the unpatched one.
+_ACE_ORIG_SAVE_BATCH_ATTR = "_ace_orig_save_batch"
+
+
+def _install_wandb_media_patch(channel_names: list[str]) -> None:
+    """Make FastGen's W&B sample media render non-RGB ACE outputs.
+
+    FastGen v0.2.0 writes sample media in ``WandbCallback._save_batch``, which
+    hands the tensor to ``save_media`` (PIL) and later logs the PNGs with
+    ``wandb.Image``.  PIL cannot encode ``C`` other than 1/3/4 channels and
+    would treat ``C == 4`` as RGBA, so 4D image tensors with ``C != 3`` are
+    replaced by per-channel panels (see ``_channels_to_panels``) and their
+    W&B captions name the columns.  RGB tensors, videos, audio and latents
+    that a VAE will decode are passed through unchanged.
+
+    ``channel_names`` is read at call time, so the caller may fill the list
+    later.  Installing twice replaces the previous patch rather than stacking.
+    """
+    from fastgen.callbacks.wandb import WandbCallback
+
+    orig = getattr(
+        WandbCallback._save_batch,
+        _ACE_ORIG_SAVE_BATCH_ATTR,
+        WandbCallback._save_batch,
+    )
+
+    def _ace_save_batch(
+        self,
+        save_dir,
+        kind,
+        tensor,
+        rank,
+        prompts,
+        vae,
+        precision_amp_enc,
+        model_media_kwargs,
+    ):
+        if (
+            vae is None
+            and isinstance(tensor, torch.Tensor)
+            and tensor.ndim == 4
+            and tensor.shape[0] > 0
+            and tensor.shape[1] != 3
+        ):
+            panels, caption = _channels_to_panels(tensor, channel_names)
+            # save_media expects FastGen's [-1, 1] pixel range.
+            entries = orig(
+                self,
+                save_dir,
+                kind,
+                panels.mul(2.0).sub(1.0),
+                rank,
+                prompts,
+                vae,
+                precision_amp_enc,
+                model_media_kwargs,
+            )
+            return [e if e.prompt else e._replace(prompt=caption) for e in entries]
+        return orig(
+            self,
+            save_dir,
+            kind,
+            tensor,
+            rank,
+            prompts,
+            vae,
+            precision_amp_enc,
+            model_media_kwargs,
+        )
+
+    setattr(_ace_save_batch, _ACE_ORIG_SAVE_BATCH_ATTR, orig)
+    WandbCallback._save_batch = _ace_save_batch
 
 
 class _CheckpointPruner:
@@ -185,9 +312,10 @@ class _EarlyStopAutoResume:
     unmodified FastGen clone (see ARCHITECTURE.md).
 
     Duck-typed rather than subclassing ``AutoResumeInterface`` so this module needs
-    no FastGen import; ``create_auto_resume`` returns the instance as-is and the
-    trainer never isinstance-checks it. ``init`` / ``get_resume_details`` /
-    ``request_resume`` are no-ops, so a termination is a clean stop, not a requeue.
+    no FastGen import; ``main`` assigns it to ``Trainer.auto_resume`` after
+    construction and the trainer never isinstance-checks it. ``init`` /
+    ``get_resume_details`` / ``request_resume`` are no-ops, so a termination is
+    a clean stop, not a requeue.
     """
 
     def __init__(self, callback: BestStudentCheckpointCallback) -> None:
@@ -544,6 +672,19 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--density-selector",
+        action="store_true",
+        default=os.environ.get("ACE_DENSITY_SELECTOR", "").lower()
+        in ("1", "true", "yes"),
+        dest="density_selector",
+        help=(
+            "Also save best_student_density.ckpt, the checkpoint with the "
+            "lowest mean val/density_dev (mid-magnitude band mass-fraction "
+            "error; PRATEsfc 50-600 mm/day). Off by default. Defaults to "
+            "$ACE_DENSITY_SELECTOR (1/true/yes)."
+        ),
+    )
+    parser.add_argument(
         "opts",
         default=None,
         nargs=argparse.REMAINDER,
@@ -580,45 +721,22 @@ def main() -> None:
 
     # Defer all FastGen imports until after arg parsing so `--help` works
     # in environments without the full FastGen dependency chain installed.
-    # Patch FastGen's to_wandb to handle non-RGB tensors (ACE outputs C != 3).
-    # WandbCallback.to_wandb asserts C == 3 and would otherwise fail; instead we
-    # render every output channel (variable) as its own per-channel-normalized
-    # panel — one row per sample, one column per variable.  Column labels come
-    # from the teacher out_packer, populated below once the teacher loads.
-    from omegaconf import DictConfig
-
-    import fastgen.callbacks.wandb as _wandb_mod
     import fastgen.utils.distributed.ddp as _fastgen_ddp
     import fastgen.utils.logging_utils as logger
     from fastgen.configs.config_utils import override_config_with_opts, serialize_config
+    from fastgen.configs.instantiate import LazyCall as L
     from fastgen.trainer import Trainer
-    from fastgen.utils import LazyCall as L
-    from fastgen.utils import instantiate
-    from fastgen.utils.distributed import clean_up, is_rank0, synchronize, world_size
-    from fastgen.utils.io_utils import set_env_vars
-    from fastgen.utils.scripts import set_cuda_backend
+    from fastgen.utils.distributed import is_rank0, world_size
+    from fastgen.utils.distributed.collectives import clean_up, synchronize
+    from fastgen.utils.env import set_env_vars
+    from omegaconf import DictConfig
 
-    _orig_to_wandb = _wandb_mod.to_wandb
     # Output-variable names for panel labels; filled once the teacher loads.
     _ace_channel_names: list[str] = []
-
-    def _ace_to_wandb(tensor: torch.Tensor, *args, **kwargs):
-        # Only the 4D image case (ACE) gets the per-channel panel treatment;
-        # already-RGB or video tensors fall back to FastGen's renderer.  Guarded
-        # so a viz failure can never crash training.
-        if tensor.ndim != 4 or tensor.shape[-3] == 3:
-            return _orig_to_wandb(tensor, *args, **kwargs)
-        try:
-            import torchvision.transforms.functional as tv_F
-
-            grid, caption = _channels_to_grid(tensor, _ace_channel_names)
-            return _wandb_mod.wandb.Image(tv_F.to_pil_image(grid), caption=caption)
-        except Exception:  # noqa: BLE001 - sample viz is best-effort
-            return _orig_to_wandb(tensor, *args, **kwargs)
-
-    _wandb_mod.to_wandb = _ace_to_wandb
-
     logger.set_log_level(args.log_level)
+
+    # Render non-RGB ACE outputs as per-channel W&B sample-media panels.
+    _install_wandb_media_patch(_ace_channel_names)
 
     if not args.teacher_checkpoint and not args.teacher_moe_checkpoint:
         raise ValueError(
@@ -636,6 +754,10 @@ def main() -> None:
     config: BaseConfig = spike_module.create_config()
     if args.opts:
         config = override_config_with_opts(config, args.opts)
+    # FastGen v0.2.0 defaults log_config.name to None (its own loader fills in
+    # the config file name) and save_path asserts on it; keep v0.1.0's default.
+    if config.log_config.name is None:
+        config.log_config.name = "debug"
 
     # ------------------------------------------------------------------
     # 2. DDP init — must precede any CUDA allocation.
@@ -645,16 +767,12 @@ def main() -> None:
             raise RuntimeError(
                 "torch.distributed not available. Check your PyTorch install."
             )
-        _fastgen_ddp.init()
+        _fastgen_ddp.init(required=True)
         logger.info(f"DDP initialised, world_size={world_size()}")
     else:
         logger.info("Running without DDP/FSDP.")
 
-    set_cuda_backend(
-        config.trainer.cudnn.deterministic,
-        config.trainer.cudnn.benchmark,
-        config.trainer.tf32_enabled,
-    )
+    _set_cuda_backend(config)
 
     # ------------------------------------------------------------------
     # 3. Load ACE teacher checkpoint.
@@ -714,8 +832,8 @@ def main() -> None:
         else teacher_model
     )
     c_out_teacher = len(_ref_model.out_packer.names)
-    # Label the sample-media panels with the output-variable names (see the
-    # to_wandb patch above).
+    # Label the sample-media panels with the output-variable names (see
+    # _install_wandb_media_patch above).
     _ace_channel_names[:] = list(_ref_model.out_packer.names)
     c_out_config = config.model.input_shape[0]
     if c_out_config != c_out_teacher:
@@ -769,9 +887,7 @@ def main() -> None:
     #    Using L(_copy_ace_teacher) ensures each call returns an independent
     #    deepcopy so freezing the teacher-copy never affects the student.
     # ------------------------------------------------------------------
-    config.model.net = L(_copy_ace_teacher)(teacher=teacher)
-    config.model.pretrained_model_path = ""  # weights come from deepcopy above
-    config.model.use_ema = []
+    _set_teacher_as_net(config, teacher)
 
     # Strip EMA callbacks — they fire on EMA objects that no longer exist.
     config.trainer.callbacks = DictConfig(
@@ -843,7 +959,10 @@ def main() -> None:
     config.trainer.checkpointer.save_dir = (
         f"{config.log_config.save_path}/{config.trainer.checkpointer.save_dir}"
     )
-    set_env_vars(config.trainer.checkpointer.s3_credential)
+    # v0.2.0: credentials come from files in config.credentials_dir
+    # (s3.json, wandb_api.txt, ...). override=False keeps secrets that the
+    # scheduler already injected into the environment (e.g. WANDB_API_KEY).
+    set_env_vars(config.credentials_dir, override=False)
     if is_rank0():
         serialize_config(
             config,
@@ -898,9 +1017,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # 9. Instantiate FastGen model and run training.
     # ------------------------------------------------------------------
-    config.model_class.config = config.model
-    model = instantiate(config.model_class)
-    config.model_class.config = None
+    model = _instantiate_fastgen_model(config)
     if spectral_loss is not None:
         model.set_spectral_loss(spectral_loss, args.spectral_loss_weight)
     synchronize()
@@ -931,6 +1048,11 @@ def main() -> None:
         )
         best_student_spec_path = os.path.join(
             best_student_dir, "best_student_spec.ckpt"
+        )
+        best_student_density_path = (
+            os.path.join(best_student_dir, "best_student_density.ckpt")
+            if args.density_selector
+            else None
         )
         # Sidecar holding the callback's selection state (bests + early-stop
         # counter) so a preemption + relaunch against the same save_path
@@ -986,9 +1108,10 @@ def main() -> None:
             teacher_model=_teacher_diffusion_model,
             best_checkpoint_path=best_student_path,
             coarse_patch_yx=coarse_patch_yx,
-            student_sample_steps=config.model.student_sample_steps,
+            student_sample_steps=config.model.student_grid_cfg.steps,
             best_tail_checkpoint_path=best_student_tail_path,
             best_spec_checkpoint_path=best_student_spec_path,
+            best_density_checkpoint_path=best_student_density_path,
             early_stop_patience=early_stop_patience,
             spec_patience_window=args.spec_patience_window,
             combined_checkpoint_dir=combined_checkpoint_dir,
@@ -1006,13 +1129,14 @@ def main() -> None:
             f"best_ckpt={best_student_path}, "
             f"best_tail_ckpt={best_student_tail_path}, "
             f"best_spec_ckpt={best_student_spec_path}, "
+            f"best_density_ckpt={best_student_density_path}, "
             f"combined_dir={combined_checkpoint_dir}, "
             f"combined_tolerance={args.combined_tolerance}, "
             f"combined_improvement={args.combined_improvement}, "
             f"combined_keep={args.combined_keep}, "
             f"state_ckpt={best_student_state_path}, "
             f"validation_mode={args.val_mode}, "
-            f"student_sample_steps={config.model.student_sample_steps}, "
+            f"student_sample_steps={config.model.student_grid_cfg.steps}, "
             f"early_stop_patience={early_stop_patience}, "
             f"spec_patience_window={args.spec_patience_window}"
         )
@@ -1038,7 +1162,12 @@ def main() -> None:
         if best_student_callback is not None and early_stop_patience is not None
         else None
     )
-    fastgen_trainer = Trainer(config, auto_resume=auto_resume)
+    # FastGen v0.2.0 builds auto-resume from config.trainer.auto_resume (a
+    # LazyCall spec) and no longer takes an instance; it is only used in
+    # Trainer.run(), so the live instance is attached after construction.
+    fastgen_trainer = Trainer(config)
+    if auto_resume is not None:
+        fastgen_trainer.auto_resume = auto_resume
     fastgen_trainer.callbacks._callbacks["ckpt_pruner"] = _CheckpointPruner(
         save_dir=config.trainer.checkpointer.save_dir,
         max_to_keep=20,

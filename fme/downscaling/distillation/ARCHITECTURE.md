@@ -20,8 +20,8 @@ run the spikes.
 | `configs/experiments/2026-05-18-distillation-with-val/run.sh` (repo root) | Beaker/gantry submission. Chooses teacher checkpoint, val dataset, and sets the `ACE_*` env vars per teacher. |
 
 FastGen itself is a **clean, unmodified clone of NVlabs/FastGen** at the repo
-root (`Fastgen/`, copied into the distillation Docker image by
-`docker/Dockerfile`).  Do not patch it — anything ACE-specific belongs in an
+root (`FastGen/`, a git submodule pinned to tag `v0.2.0`, `deb93e6`; copied into
+the distillation Docker image by `docker/Dockerfile`).  Do not patch it — anything ACE-specific belongs in an
 adapter or subclass in this package (e.g. `AceEDMNoiseSchedule`).
 
 ## How FastGen consumes the ACE model
@@ -37,7 +37,11 @@ so each `instantiate()` returns an independent `deepcopy` of the loaded
 `AceDiffusionTeacher`.  Consequences:
 
 - The student is **initialized from teacher weights** (no
-  `pretrained_model_path` loading; it is set to `""`).
+  `pretrained_model_path` loading; it is set to `None`, since FastGen
+  v0.2.0 tries to load any other value, including `""`).
+- The student copy gets `config.model.student_grid_cfg` attached to its noise
+  schedule (v0.2.0 passes it to `instantiate(config.net, ...)`), so it samples
+  with the configured number of steps.
 - `AceDiffusionTeacher.__deepcopy__` deliberately drops `_moe_experts` so
   student/teacher copies carry only the **primary expert's** weights, not the
   whole MoE.  Only the *original* instance (used by `AceConditionBuilder` for
@@ -68,10 +72,12 @@ for a bundle) and passes them as `min_t` / `max_t` to the
 - initial-noise scaling (`schedule.latents`: `noise * sigma(max_t)`),
 - the student's sampling `t_list` (`get_t_list` spans `[max_t, 0]`).
 
-Caveat fixed in `AceDiffusionTeacher.set_noise_schedule`: FastGen's
-`reset_parameters()` (FSDP path) rebuilds the schedule **with no kwargs**,
-i.e. EDM defaults sigma ∈ [0.002, 80].  Our override remembers the
-construction kwargs so the teacher's range survives.
+`AceDiffusionTeacher._set_noise_schedule` (the hook `FastGenNetwork.__init__`
+calls in v0.2.0) builds an `AceEDMNoiseSchedule` and remembers the
+construction kwargs, so a later call with no kwargs keeps the teacher's range
+instead of EDM's default sigma ∈ [0.002, 80].  (FastGen v0.1.0's
+`reset_parameters()` rebuilt the schedule that way; v0.2.0 resets the
+existing scheduler in place.)
 
 ### 2. `sample_t_cfg` (manual — spike configs + `ACE_*` env vars)
 
@@ -105,7 +111,8 @@ On the ACE side, `DiffusionModelConfig.training_noise_distribution` is either
 Distillation should sample t where the teacher is competent, so layer 2 must
 mirror this.  FastGen's stock `EDMNoiseSchedule` has no log-uniform option —
 `AceEDMNoiseSchedule` in `fastgen_teacher.py` adds `time_dist_type="loguniform"`
-(`t = exp(uniform(log min_t, log max_t))`).
+(`t = exp(uniform(log min_t, log max_t))`) by overriding FastGen's
+`_time_distribution` hook with a `LogUniformTimeDistribution`.
 
 ### Known teacher parameter sets
 
@@ -148,8 +155,10 @@ dataset.
 
 - `torch.load` is globally patched to `weights_only=False` (ACE checkpoints
   contain numpy scalars FastGen's allowlist rejects).
-- `fastgen.callbacks.wandb.to_wandb` is patched to replicate channel 0 to RGB
-  (FastGen asserts C==3 for sample images).
+- `fastgen.callbacks.wandb.to_wandb` was patched (FastGen v0.1.0) to render
+  each output channel as its own panel (FastGen asserted C==3 for sample
+  images).  v0.2.0 removed `to_wandb`; the patch now skips itself with a
+  logged warning until it is ported to the new `WandbCallback`.
 - EMA callbacks from the method defaults are stripped and replaced
   (`EMA_CONST_CALLBACKS` in the spike configs; `config.model.use_ema = []` is
   forced in `fastgen_train.py` since EMA objects don't exist for the injected

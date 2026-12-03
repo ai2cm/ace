@@ -15,12 +15,11 @@ Adapted from:
 
 import os
 
-from omegaconf import DictConfig
-
 import fastgen.configs.methods.config_scm as config_scm_default
 from fastgen.configs.callbacks import EMA_CONST_CALLBACKS
-from fastgen.utils import LazyCall as L
+from fastgen.configs.instantiate import LazyCall as L
 from fastgen.utils.lr_scheduler import LambdaInverseSquareRootScheduler
+from omegaconf import DictConfig
 
 TEACHER_CKPT_PATH = os.environ.get("ACE_TEACHER_CKPT", "")
 
@@ -95,10 +94,13 @@ def create_config():
     config.trainer.callbacks.grad_clip.grad_norm = 10
 
     # Student inference: 2-step (recommended for sCM with EDM teacher)
-    config.model.student_sample_steps = STUDENT_STEPS
+    config.model.student_grid_cfg.steps = STUDENT_STEPS
 
     # ----------------------------------------------------------------- trainer
     config.trainer.ddp = True
+    # TF32 matmuls, as with FastGen v0.1.0's tf32_enabled=True (v0.2.0
+    # defaults tf32_matmul to False).
+    config.trainer.tf32_matmul = True
     config.trainer.batch_size_global = 32
     config.trainer.max_iter = 200_000
     config.trainer.save_ckpt_iter = 500

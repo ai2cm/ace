@@ -59,6 +59,18 @@
 #   --spec-patience-window: window (in validations) of the rolling median used by
 #                the spectral selector and its early-stop improvement check
 #                (ACE_SPEC_PATIENCE_WINDOW; default 5).
+#   --density-selector: also save best_student_density.ckpt, selected by the
+#                lowest val/density_dev (PRATEsfc 50-600 mm/day band mass
+#                fractions vs teacher) (ACE_DENSITY_SELECTOR; off by default).
+#   --priority:  Beaker priority: low | normal | high (default normal, so sweeps
+#                do not crowd out teammates). urgent needs an owner grant.
+#   --min-runtime: guaranteed runtime before the job may be preempted (default
+#                8h, matching current team jobs). 0 = fully preemptible. Jobs
+#                auto-resume after preemption.
+#   --dry-run:   print the gantry request without submitting it.
+#
+# Submits through the agent-VM gantry proxy, which sets the workspace and
+# budget. Set WANDB_USERNAME in the environment to attribute the W&B run.
 
 set -e
 
@@ -78,10 +90,26 @@ SPECTRAL_BAND_GAMMA=""
 SPECTRAL_MIN_WAVENUMBER=""
 EARLY_STOP_PATIENCE=""
 SPEC_PATIENCE_WINDOW=""
+DENSITY_SELECTOR=false
 FROZEN_LO_DATASET=""
 FROZEN_LO_PATH="best_student.ckpt"
+PRIORITY="normal"
+MIN_RUNTIME="8h"
+DRY_RUN_FLAGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --priority)
+            PRIORITY="$2"
+            shift 2
+            ;;
+        --min-runtime)
+            MIN_RUNTIME="$2"
+            shift 2
+            ;;
+        --dry-run)
+            DRY_RUN_FLAGS=(--dry-run)
+            shift
+            ;;
         --suffix)
             SUFFIX="${2:?--suffix requires a value}"
             shift 2
@@ -142,6 +170,10 @@ while [[ $# -gt 0 ]]; do
             SPEC_PATIENCE_WINDOW="${2:?--spec-patience-window requires a value}"
             shift 2
             ;;
+        --density-selector)
+            DENSITY_SELECTOR=true
+            shift
+            ;;
         *)
             echo "Unknown arg: $1" >&2
             exit 1
@@ -175,7 +207,12 @@ esac
 
 JOB_NAME="ace-downscaling-distillation-${METHOD}-with-val${SUFFIX:+-${SUFFIX}}"
 
-BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
+# W&B attribution. `beaker account whoami` is unavailable through the
+# agent-VM proxy, so take it from the environment when set.
+WANDB_USER_FLAGS=()
+if [[ -n "${WANDB_USERNAME:-}" ]]; then
+    WANDB_USER_FLAGS=(--env WANDB_USERNAME=$WANDB_USERNAME)
+fi
 REPO_ROOT=$(git rev-parse --show-toplevel)
 # Relative path from repo root to this script's directory — stable regardless
 # of where the script is invoked from.
@@ -309,6 +346,12 @@ if [[ -n "$SPEC_PATIENCE_WINDOW" ]]; then
     TEACHER_ENV_FLAGS+=(--env ACE_SPEC_PATIENCE_WINDOW=$SPEC_PATIENCE_WINDOW)
 fi
 
+# Optional density selector (spec 15): best_student_density.ckpt by lowest
+# val/density_dev.  The val/density_* metrics are logged regardless.
+if [[ "$DENSITY_SELECTOR" == "true" ]]; then
+    TEACHER_ENV_FLAGS+=(--env ACE_DENSITY_SELECTOR=1)
+fi
+
 # Frozen Lo student for hi_cascade validation (expert 1): mount the dataset
 # holding its best_student.ckpt at /frozen_lo.
 EXTRA_DATASET_FLAGS=()
@@ -317,26 +360,23 @@ if [[ -n "$FROZEN_LO_DATASET" ]]; then
 fi
 
 gantry run \
+    "${DRY_RUN_FLAGS[@]}" \
     --name $JOB_NAME \
     --description "$DESCRIPTION" \
-    --workspace ai2/climate-titan \
-    --priority urgent \
-    --preemptible \
+    --priority $PRIORITY \
+    --min-runtime $MIN_RUNTIME \
     --cluster ai2/titan \
     --beaker-image $IMAGE \
-    --env WANDB_USERNAME=$BEAKER_USERNAME \
+    "${WANDB_USER_FLAGS[@]}" \
     --env WANDB_JOB_TYPE=distillation \
     --env FASTGEN_OUTPUT_ROOT=/results \
-    --env GOOGLE_APPLICATION_CREDENTIALS=/tmp/google_application_credentials.json \
     "${TEACHER_ENV_FLAGS[@]}" \
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
-    --dataset-secret google-credentials:/tmp/google_application_credentials.json \
     --dataset $TEACHER_DATASET:/checkpoints \
     "${EXTRA_DATASET_FLAGS[@]}" \
     --weka climate-default:/climate-default \
     --gpus $NGPU \
     --shared-memory 100GiB \
-    --budget ai2/atec-climate \
     --system-python \
     --install "pip install --no-deps ." \
     -- torchrun --nproc-per-node $NGPU -m fme.downscaling.distillation.fastgen_train \

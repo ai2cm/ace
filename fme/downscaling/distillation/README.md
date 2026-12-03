@@ -39,8 +39,27 @@ export PYTHONPATH="$(git rev-parse --show-toplevel)/FastGen:$PYTHONPATH"
 
 ```bash
 conda activate fme   # or fme-py312
-pip install hydra-core boto3 torchvision   # FastGen extras not in fme env
+uv pip install -c constraints.txt torch==2.10.0 \
+    "botocore==1.43.117" "boto3<1.44" hydra-core torchvision \
+    "diffusers==0.40.0" "transformers==5.15.0" "torchao==0.16.0" "peft==0.20.0" \
+    loguru ftfy einops timm accelerate "imageio[ffmpeg]" webdataset av \
+    sentencepiece nvidia-ml-py opencv-python-headless python-dotenv psutil
 ```
+
+These are the FastGen v0.2.0 dependencies the distillation code and tests
+need, taken from `FastGen/requirements.txt`. Do not
+`pip install -r FastGen/requirements.txt` directly: it pins `numpy<2.0`, which
+conflicts with the fme environment. The explicit pins keep the fme
+environment's versions:
+
+- `torch==2.10.0`: stops `torchvision` and `torchao` from pulling a different
+  torch (FastGen v0.2.0 requires `torch>=2.10,<2.11`).
+- `diffusers`, `transformers`, `torchao`, `peft`: FastGen v0.2.0's pins.
+  `transformers==5.15.0` requires `huggingface-hub>=1.5,<2.0` (and
+  `diffusers==0.40.0` `<2.0`), so this command installs a `huggingface-hub`
+  1.x; nothing on the ACE side needs 2.x. `uv pip check` is clean afterwards.
+- `botocore`/`boto3`: keep `botocore` within the range `aiobotocore` (used by
+  `s3fs`) accepts.
 
 ### 3. Required environment variables
 
@@ -262,8 +281,9 @@ sCM methods are expected to meet this bar; DMD2 (reverse KL) is not.
 **`ModuleNotFoundError: No module named 'fastgen'`**
 → Set `PYTHONPATH` to include the `FastGen/` directory (see Prerequisites).
 
-**`ModuleNotFoundError: No module named 'hydra'` / `boto3` / `torchvision`**
-→ Install the missing FastGen extras: `pip install hydra-core boto3 torchvision`.
+**`ModuleNotFoundError: No module named 'hydra'` / `diffusers` / `loguru` / `ftfy` / ...**
+→ Install the missing FastGen extras with the `uv pip install` command in
+Prerequisites step 2.
 
 **`ValueError: Provide --teacher-checkpoint or set $ACE_TEACHER_CKPT`**
 → Export `ACE_TEACHER_CKPT` or pass `--teacher-checkpoint /path/to/ckpt`.
