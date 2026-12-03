@@ -40,7 +40,7 @@ import importlib
 import multiprocessing
 import os
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import dacite
 import torch
@@ -63,14 +63,66 @@ if TYPE_CHECKING:
 
 
 # Must be module-level for pickling under DDP / checkpointing.
-def _copy_ace_teacher(teacher: AceDiffusionTeacher) -> AceDiffusionTeacher:
+def _copy_ace_teacher(
+    teacher: AceDiffusionTeacher, student_grid_cfg: Any = None
+) -> AceDiffusionTeacher:
     """Return an independent deepcopy of *teacher*.
 
     Used as a ``LazyCall`` target so each ``instantiate(config.model.net)``
     call in FastGen (for student, teacher-copy, EMA, ...) returns a distinct
     ``AceDiffusionTeacher`` with no shared weight tensors.
+
+    FastGen v0.2.0 builds the student (and EMA) networks with
+    ``instantiate(config.net, student_grid_cfg=config.student_grid_cfg)``; the
+    grid sets the student's sampling steps/times, so it is attached to the
+    copy's noise schedule (otherwise it would keep the 1-step default).
     """
-    return copy.deepcopy(teacher)
+    result = copy.deepcopy(teacher)
+    if student_grid_cfg is not None:
+        result.noise_scheduler.student_grid_cfg = student_grid_cfg
+    return result
+
+
+def _set_teacher_as_net(config: BaseConfig, teacher: AceDiffusionTeacher) -> None:
+    """Point FastGen's ``config.model.net`` at deepcopies of *teacher*.
+
+    FastGen calls ``instantiate(config.model.net)`` for the student, the
+    frozen teacher copy and any EMA network; each gets its own deepcopy, so
+    freezing the teacher copy never affects the student.  Weights come from
+    the copy, so no pretrained checkpoint path is set (FastGen v0.2.0 tries to
+    load any non-``None`` path, including ``""``).
+    """
+    from fastgen.configs.instantiate import LazyCall as L
+
+    config.model.net = L(_copy_ace_teacher)(teacher=teacher)
+    config.model.pretrained_model_path = None
+    config.model.use_ema = []
+
+
+def _set_cuda_backend(config: BaseConfig) -> None:
+    """Apply the trainer's cuDNN / TF32 settings, as upstream ``setup`` does."""
+    from fastgen.utils.scripts import set_cuda_backend
+
+    set_cuda_backend(
+        config.trainer.cudnn.deterministic,
+        config.trainer.cudnn.benchmark,
+        config.trainer.tf32_matmul,
+        config.trainer.tf32_conv,
+        config.trainer.fp16_reduced_precision_reduction,
+        torch_compile_enabled=config.model.torch_compile_mode is not None,
+    )
+
+
+def _instantiate_fastgen_model(config: BaseConfig) -> Any:
+    """Build the FastGen method model from ``config.model_class``.
+
+    ``config.model`` is passed as a keyword (as upstream ``train.py`` does)
+    rather than assigned into the LazyCall: assignment converts the attrs
+    ``ModelConfig`` to a ``DictConfig``, which v0.2.0 methods cannot read.
+    """
+    from fastgen.configs.instantiate import instantiate
+
+    return instantiate(config.model_class, config=config.model)
 
 
 def _unwrap_denoiser(module: torch.nn.Module) -> torch.nn.Module:
@@ -660,12 +712,10 @@ def main() -> None:
     import fastgen.utils.logging_utils as logger
     from fastgen.configs.config_utils import override_config_with_opts, serialize_config
     from fastgen.configs.instantiate import LazyCall as L
-    from fastgen.configs.instantiate import instantiate
     from fastgen.trainer import Trainer
     from fastgen.utils.distributed import is_rank0, world_size
     from fastgen.utils.distributed.collectives import clean_up, synchronize
     from fastgen.utils.env import set_env_vars
-    from fastgen.utils.scripts import set_cuda_backend
     from omegaconf import DictConfig
 
     # Output-variable names for panel labels; filled once the teacher loads.
@@ -709,11 +759,7 @@ def main() -> None:
     else:
         logger.info("Running without DDP/FSDP.")
 
-    set_cuda_backend(
-        config.trainer.cudnn.deterministic,
-        config.trainer.cudnn.benchmark,
-        config.trainer.tf32_enabled,
-    )
+    _set_cuda_backend(config)
 
     # ------------------------------------------------------------------
     # 3. Load ACE teacher checkpoint.
@@ -828,9 +874,7 @@ def main() -> None:
     #    Using L(_copy_ace_teacher) ensures each call returns an independent
     #    deepcopy so freezing the teacher-copy never affects the student.
     # ------------------------------------------------------------------
-    config.model.net = L(_copy_ace_teacher)(teacher=teacher)
-    config.model.pretrained_model_path = ""  # weights come from deepcopy above
-    config.model.use_ema = []
+    _set_teacher_as_net(config, teacher)
 
     # Strip EMA callbacks — they fire on EMA objects that no longer exist.
     config.trainer.callbacks = DictConfig(
@@ -960,9 +1004,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # 9. Instantiate FastGen model and run training.
     # ------------------------------------------------------------------
-    config.model_class.config = config.model
-    model = instantiate(config.model_class)
-    config.model_class.config = None
+    model = _instantiate_fastgen_model(config)
     if spectral_loss is not None:
         model.set_spectral_loss(spectral_loss, args.spectral_loss_weight)
     synchronize()
