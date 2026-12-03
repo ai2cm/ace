@@ -40,7 +40,7 @@ import importlib
 import multiprocessing
 import os
 import warnings
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import dacite
 import torch
@@ -91,36 +91,111 @@ def _unwrap_denoiser(module: torch.nn.Module) -> torch.nn.Module:
     return raw
 
 
-def _channels_to_grid(
-    tensor: torch.Tensor, channel_names: list[str], max_samples: int = 8
+def _channels_to_panels(
+    tensor: torch.Tensor, channel_names: list[str]
 ) -> tuple[torch.Tensor, str]:
-    """Tile a ``[B, C, H, W]`` batch as a per-channel panel grid for logging.
+    """Render each sample of a ``[B, C, H, W]`` batch as a row of channel panels.
 
-    One row per sample, one column per output channel (variable), each channel
-    independently min-max normalized to ``[0, 1]`` so disparate fields (e.g.
-    PRMSL vs precip) are each visible.  Returns the ``[3, Hg, Wg]`` grid tensor
-    (grayscale replicated to RGB) and a caption naming the columns.
-
-    Replaces the previous behavior of showing only channel 0 — ACE has 4 output
-    variables, so dropping channels 1-3 hid most of the state (see
-    MOE_DISTILLATION_STATUS.md train-media note).
+    Each output channel (variable) becomes its own grayscale panel, min-max
+    normalized to ``[0, 1]`` per channel over the whole batch so disparate
+    fields (e.g. PRMSL vs precip) are each visible and samples are comparable.
+    Returns a ``[B, 3, Hp, Wp]`` tensor in ``[0, 1]`` (one image per sample,
+    grayscale replicated to RGB, channels laid out left to right) and a caption
+    naming the columns.
     """
     import torchvision
 
     b, c, h, w = tensor.shape
-    n = min(b, max_samples)
-    panels = tensor[:n].detach().float().cpu()
-    # Per-channel min-max over the displayed samples → [0, 1].
+    panels = tensor.detach().float().cpu()
     flat = panels.permute(1, 0, 2, 3).reshape(c, -1)
     lo = flat.min(dim=1).values.view(1, c, 1, 1)
     hi = flat.max(dim=1).values.view(1, c, 1, 1)
     panels = ((panels - lo) / (hi - lo).clamp(min=1e-8)).clamp(0.0, 1.0)
-    # Sample-major flatten so make_grid lays out each sample's channels in a row.
-    grid_in = panels.reshape(n * c, 1, h, w).expand(n * c, 3, h, w)
-    grid = torchvision.utils.make_grid(grid_in, nrow=c, pad_value=1.0)
-    names = list(channel_names) or [f"ch{i}" for i in range(c)]
-    caption = "cols: " + " | ".join(names) + "  (rows: samples)"
-    return grid, caption
+    rows = [
+        torchvision.utils.make_grid(
+            panels[i].unsqueeze(1).expand(c, 3, h, w), nrow=c, pad_value=1.0
+        )
+        for i in range(b)
+    ]
+    names = (
+        list(channel_names) if len(channel_names) == c else [f"ch{i}" for i in range(c)]
+    )
+    caption = "cols: " + " | ".join(names)
+    return torch.stack(rows), caption
+
+
+# Marks a patched ``WandbCallback._save_batch`` and holds the unpatched one.
+_ACE_ORIG_SAVE_BATCH_ATTR = "_ace_orig_save_batch"
+
+
+def _install_wandb_media_patch(channel_names: list[str]) -> None:
+    """Make FastGen's W&B sample media render non-RGB ACE outputs.
+
+    FastGen v0.2.0 writes sample media in ``WandbCallback._save_batch``, which
+    hands the tensor to ``save_media`` (PIL) and later logs the PNGs with
+    ``wandb.Image``.  PIL cannot encode ``C`` other than 1/3/4 channels and
+    would treat ``C == 4`` as RGBA, so 4D image tensors with ``C != 3`` are
+    replaced by per-channel panels (see ``_channels_to_panels``) and their
+    W&B captions name the columns.  RGB tensors, videos, audio and latents
+    that a VAE will decode are passed through unchanged.
+
+    ``channel_names`` is read at call time, so the caller may fill the list
+    later.  Installing twice replaces the previous patch rather than stacking.
+    """
+    from fastgen.callbacks.wandb import WandbCallback
+
+    orig = getattr(
+        WandbCallback._save_batch,
+        _ACE_ORIG_SAVE_BATCH_ATTR,
+        WandbCallback._save_batch,
+    )
+
+    def _ace_save_batch(
+        self,
+        save_dir,
+        kind,
+        tensor,
+        rank,
+        prompts,
+        vae,
+        precision_amp_enc,
+        model_media_kwargs,
+    ):
+        if (
+            vae is None
+            and isinstance(tensor, torch.Tensor)
+            and tensor.ndim == 4
+            and tensor.shape[0] > 0
+            and tensor.shape[1] != 3
+        ):
+            panels, caption = _channels_to_panels(tensor, channel_names)
+            # save_media expects FastGen's [-1, 1] pixel range.
+            entries = orig(
+                self,
+                save_dir,
+                kind,
+                panels.mul(2.0).sub(1.0),
+                rank,
+                prompts,
+                vae,
+                precision_amp_enc,
+                model_media_kwargs,
+            )
+            return [e if e.prompt else e._replace(prompt=caption) for e in entries]
+        return orig(
+            self,
+            save_dir,
+            kind,
+            tensor,
+            rank,
+            prompts,
+            vae,
+            precision_amp_enc,
+            model_media_kwargs,
+        )
+
+    setattr(_ace_save_batch, _ACE_ORIG_SAVE_BATCH_ATTR, orig)
+    WandbCallback._save_batch = _ace_save_batch
 
 
 class _CheckpointPruner:
@@ -581,12 +656,6 @@ def main() -> None:
 
     # Defer all FastGen imports until after arg parsing so `--help` works
     # in environments without the full FastGen dependency chain installed.
-    # Patch FastGen's to_wandb to handle non-RGB tensors (ACE outputs C != 3).
-    # WandbCallback.to_wandb asserts C == 3 and would otherwise fail; instead we
-    # render every output channel (variable) as its own per-channel-normalized
-    # panel — one row per sample, one column per variable.  Column labels come
-    # from the teacher out_packer, populated below once the teacher loads.
-    import fastgen.callbacks.wandb as _wandb_mod
     import fastgen.utils.distributed.ddp as _fastgen_ddp
     import fastgen.utils.logging_utils as logger
     from fastgen.configs.config_utils import override_config_with_opts, serialize_config
@@ -601,36 +670,10 @@ def main() -> None:
 
     # Output-variable names for panel labels; filled once the teacher loads.
     _ace_channel_names: list[str] = []
-    # FastGen v0.2.0 removed the module-level to_wandb (WandbCallback was
-    # rewritten around MediaEntry/LogModule). Until the patch is ported to the
-    # new callback, skip it rather than crash; FastGen's own renderer is used.
-    # Any: None here means "skip"; _ace_to_wandb is only installed otherwise.
-    _orig_to_wandb: Any = getattr(_wandb_mod, "to_wandb", None)
-
-    def _ace_to_wandb(tensor: torch.Tensor, *args, **kwargs):
-        # Only the 4D image case (ACE) gets the per-channel panel treatment;
-        # already-RGB or video tensors fall back to FastGen's renderer.  Guarded
-        # so a viz failure can never crash training.
-        if tensor.ndim != 4 or tensor.shape[-3] == 3:
-            return _orig_to_wandb(tensor, *args, **kwargs)
-        try:
-            import torchvision.transforms.functional as tv_F
-
-            grid, caption = _channels_to_grid(tensor, _ace_channel_names)
-            return _wandb_mod.wandb.Image(tv_F.to_pil_image(grid), caption=caption)
-        except Exception:  # noqa: BLE001 - sample viz is best-effort
-            return _orig_to_wandb(tensor, *args, **kwargs)
-
     logger.set_log_level(args.log_level)
 
-    if _orig_to_wandb is None:
-        logger.warning(
-            "fastgen.callbacks.wandb.to_wandb not found (FastGen >= v0.2.0); "
-            "skipping the per-channel W&B sample-media patch. Media for "
-            "non-RGB ACE outputs uses FastGen's default rendering."
-        )
-    else:
-        _wandb_mod.to_wandb = _ace_to_wandb
+    # Render non-RGB ACE outputs as per-channel W&B sample-media panels.
+    _install_wandb_media_patch(_ace_channel_names)
 
     if not args.teacher_checkpoint and not args.teacher_moe_checkpoint:
         raise ValueError(
@@ -730,8 +773,8 @@ def main() -> None:
         else teacher_model
     )
     c_out_teacher = len(_ref_model.out_packer.names)
-    # Label the sample-media panels with the output-variable names (see the
-    # to_wandb patch above).
+    # Label the sample-media panels with the output-variable names (see
+    # _install_wandb_media_patch above).
     _ace_channel_names[:] = list(_ref_model.out_packer.names)
     c_out_config = config.model.input_shape[0]
     if c_out_config != c_out_teacher:
