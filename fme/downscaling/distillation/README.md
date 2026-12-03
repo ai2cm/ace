@@ -39,8 +39,28 @@ export PYTHONPATH="$(git rev-parse --show-toplevel)/FastGen:$PYTHONPATH"
 
 ```bash
 conda activate fme   # or fme-py312
-pip install hydra-core boto3 torchvision   # FastGen extras not in fme env
+uv pip install -c constraints.txt torch==2.10.0 \
+    "botocore==1.43.117" "boto3<1.44" hydra-core torchvision \
+    "diffusers==0.35.1" "transformers==4.49.0" loguru ftfy einops timm \
+    accelerate imageio webdataset av sentencepiece nvidia-ml-py \
+    opencv-python-headless
+# transformers==4.49.0 downgrades huggingface-hub below 1.0; restore it.
+uv pip install -c constraints.txt torch==2.10.0 huggingface-hub==2.5.0
 ```
+
+These are the FastGen imports the distillation code and tests need, taken from
+`FastGen/requirements.txt`. Do not `pip install -r FastGen/requirements.txt`
+directly: it pins `numpy<2.0`, which conflicts with the fme environment. The
+explicit pins keep the fme environment's versions:
+
+- `torch==2.10.0`: stops `torchvision` from pulling a different torch.
+- `huggingface-hub==2.5.0` (second command): `transformers==4.49.0` requires
+  `huggingface-hub<1.0`, so the two cannot be resolved in one call. The resulting `uv pip check` warnings for `transformers` and
+  `tokenizers` are expected and harmless: only FastGen's text-to-image networks
+  (SD15, Flux, Wan, ...) import `transformers`, and the ACE path never loads
+  them.
+- `botocore`/`boto3`: keep `botocore` within the range `aiobotocore` (used by
+  `s3fs`) accepts.
 
 ### 3. Required environment variables
 
@@ -262,8 +282,9 @@ sCM methods are expected to meet this bar; DMD2 (reverse KL) is not.
 **`ModuleNotFoundError: No module named 'fastgen'`**
 → Set `PYTHONPATH` to include the `FastGen/` directory (see Prerequisites).
 
-**`ModuleNotFoundError: No module named 'hydra'` / `boto3` / `torchvision`**
-→ Install the missing FastGen extras: `pip install hydra-core boto3 torchvision`.
+**`ModuleNotFoundError: No module named 'hydra'` / `diffusers` / `loguru` / `ftfy` / ...**
+→ Install the missing FastGen extras with the `uv pip install` command in
+Prerequisites step 2.
 
 **`ValueError: Provide --teacher-checkpoint or set $ACE_TEACHER_CKPT`**
 → Export `ACE_TEACHER_CKPT` or pass `--teacher-checkpoint /path/to/ckpt`.
