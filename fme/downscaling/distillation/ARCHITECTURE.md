@@ -37,7 +37,11 @@ so each `instantiate()` returns an independent `deepcopy` of the loaded
 `AceDiffusionTeacher`.  Consequences:
 
 - The student is **initialized from teacher weights** (no
-  `pretrained_model_path` loading; it is set to `""`).
+  `pretrained_model_path` loading; it is set to `None`, since FastGen
+  v0.2.0 tries to load any other value, including `""`).
+- The student copy gets `config.model.student_grid_cfg` attached to its noise
+  schedule (v0.2.0 passes it to `instantiate(config.net, ...)`), so it samples
+  with the configured number of steps.
 - `AceDiffusionTeacher.__deepcopy__` deliberately drops `_moe_experts` so
   student/teacher copies carry only the **primary expert's** weights, not the
   whole MoE.  Only the *original* instance (used by `AceConditionBuilder` for
