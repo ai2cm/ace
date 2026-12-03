@@ -9,6 +9,9 @@ ENSO hindcast protocol; both models hold those years out), 185 days each:
   temperature, UFS/MOM6 surface fractions).
 - native: the snow atmosphere alone on the stores it was trained on (ERA5
   fractions); its labels are the 00Z six hours after each start stamp.
+- hybfrac / coupledhyb: as ufsfrac / coupled with the hybrid fraction store merged
+  first (ERA5 land fraction except large lakes without MOM6 ocean); the UFS land
+  fraction costs the snow model its snow in lake-rich cells.
 
 Snow water, snow cover and 2 m temperature are written as 5-day means.
 """
@@ -25,6 +28,7 @@ SEEDS = (1, 2, 3)
 N_DAYS = 185
 STORE = "2026-12-03-era5-1deg-daily-land-snow-ufs-coupled-1993-2011.zarr"
 NATIVE = "2026-08-07-era5-1deg-8layer-daily-1940-2025"
+HYBRID = "2026-12-03-era5-1deg-daily-ufs-coupled-hybrid-fractions-1993-2011.zarr"
 OCEAN = "2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr"
 SAVE = ["surface_snow_amount_masked", "surface_snow_area_fraction_masked", "TMP2m"]
 LOGGING = {
@@ -53,7 +57,11 @@ def weka(pattern: str) -> dict:
     return {"data_path": "/climate-default", "file_pattern": pattern, "engine": "zarr"}
 
 
-def coupled(year: int, seed: int) -> dict:
+def atmosphere_store(hybrid: bool) -> dict:
+    return {"merge": [weka(HYBRID), weka(STORE)]} if hybrid else weka(STORE)
+
+
+def coupled(year: int, seed: int, hybrid: bool = False) -> dict:
     stress = ["eastward_surface_wind_stress", "northward_surface_wind_stress"]
     return {
         "experiment_dir": "/results",
@@ -75,7 +83,7 @@ def coupled(year: int, seed: int) -> dict:
         "coupled_steps_in_memory": 2,
         "loader": {
             "num_data_workers": 2,
-            "dataset": {"ocean": weka(OCEAN), "atmosphere": weka(STORE)},
+            "dataset": {"ocean": weka(OCEAN), "atmosphere": atmosphere_store(hybrid)},
             "start_indices": {"times": starts(year)},
         },
         "aggregator": {"log_zonal_mean_images": False, "log_histograms": False},
@@ -93,14 +101,14 @@ def coupled(year: int, seed: int) -> dict:
     }
 
 
-def uncoupled(year: int, seed: int, native: bool) -> dict:
+def uncoupled(year: int, seed: int, native: bool, hybrid: bool = False) -> dict:
     if native:
         dataset: dict = {
             "merge": [weka(f"{NATIVE}.zarr"), weka(f"{NATIVE}-land-snow-masked.zarr")]
         }
         times = [plus_6h(t) for t in starts(year)]
     else:
-        dataset = weka(STORE)
+        dataset = atmosphere_store(hybrid)
         times = starts(year)
     return {
         "experiment_dir": "/results",
@@ -133,6 +141,8 @@ if __name__ == "__main__":
                 "coupled": coupled(year, seed),
                 "ufsfrac": uncoupled(year, seed, native=False),
                 "native": uncoupled(year, seed, native=True),
+                "hybfrac": uncoupled(year, seed, native=False, hybrid=True),
+                "coupledhyb": coupled(year, seed, hybrid=True),
             }
             for arm, config in arms.items():
                 path = out / f"snow-hindcast-{arm}-{year}-seed{seed}.yaml"
