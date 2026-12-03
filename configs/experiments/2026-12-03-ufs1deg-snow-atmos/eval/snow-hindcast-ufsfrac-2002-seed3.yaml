@@ -1,0 +1,43 @@
+experiment_dir: /results
+n_forward_steps: 185
+forward_steps_in_memory: 10
+checkpoint_path: /atmos_ckpt.tar
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  log_to_file: true
+  project: ace-samudra-coupled-cm4
+  entity: ai2cm
+loader:
+  start_indices:
+    times:
+    - '2002-01-03T18:00:00'
+    - '2002-02-02T18:00:00'
+    - '2002-03-04T18:00:00'
+    - '2002-04-03T18:00:00'
+    - '2002-05-03T18:00:00'
+    - '2002-06-02T18:00:00'
+    - '2002-07-02T18:00:00'
+    - '2002-08-01T18:00:00'
+    - '2002-09-05T18:00:00'
+    - '2002-10-05T18:00:00'
+    - '2002-11-04T18:00:00'
+    - '2002-12-04T18:00:00'
+  dataset:
+    data_path: /climate-default
+    file_pattern: 2026-12-03-era5-1deg-daily-land-snow-ufs-coupled-1993-2011.zarr
+    engine: zarr
+  num_data_workers: 2
+aggregator:
+  log_zonal_mean_images: false
+  log_histograms: false
+data_writer:
+  save_prediction_files: true
+  save_monthly_files: false
+  names:
+  - surface_snow_amount_masked
+  - surface_snow_area_fraction_masked
+  - TMP2m
+  time_coarsen:
+    coarsen_factor: 5
+seed: 3

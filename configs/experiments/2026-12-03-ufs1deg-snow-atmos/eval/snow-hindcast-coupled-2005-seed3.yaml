@@ -1,0 +1,70 @@
+experiment_dir: /results
+checkpoint_path:
+  ocean:
+    timedelta: 5D
+    path: /ocean_ckpt.tar
+  atmosphere:
+    timedelta: 1D
+    path: /atmos_ckpt.tar
+  sst_name: sst
+  ocean_fraction_prediction:
+    land_fraction_name: land_fraction
+    sea_ice_fraction_name: ocean_sea_ice_fraction
+    sea_ice_fraction_name_in_atmosphere: sea_ice_fraction
+  atmosphere_output_rename:
+    eastward_surface_wind_stress: eastward_surface_stress
+    northward_surface_wind_stress: northward_surface_stress
+  atmosphere_output_scale:
+    eastward_surface_wind_stress: -1.0
+    northward_surface_wind_stress: -1.0
+n_coupled_steps: 37
+coupled_steps_in_memory: 2
+loader:
+  num_data_workers: 2
+  dataset:
+    ocean:
+      data_path: /climate-default
+      file_pattern: 2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr
+      engine: zarr
+    atmosphere:
+      data_path: /climate-default
+      file_pattern: 2026-12-03-era5-1deg-daily-land-snow-ufs-coupled-1993-2011.zarr
+      engine: zarr
+  start_indices:
+    times:
+    - '2005-01-02T18:00:00'
+    - '2005-02-01T18:00:00'
+    - '2005-03-03T18:00:00'
+    - '2005-04-02T18:00:00'
+    - '2005-05-02T18:00:00'
+    - '2005-06-01T18:00:00'
+    - '2005-07-01T18:00:00'
+    - '2005-08-05T18:00:00'
+    - '2005-09-04T18:00:00'
+    - '2005-10-04T18:00:00'
+    - '2005-11-03T18:00:00'
+    - '2005-12-03T18:00:00'
+aggregator:
+  log_zonal_mean_images: false
+  log_histograms: false
+data_writer:
+  ocean:
+    save_prediction_files: true
+    names:
+    - sst
+  atmosphere:
+    save_prediction_files: true
+    save_monthly_files: false
+    names:
+    - surface_snow_amount_masked
+    - surface_snow_area_fraction_masked
+    - TMP2m
+    time_coarsen:
+      coarsen_factor: 5
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  log_to_file: true
+  project: ace-samudra-coupled-cm4
+  entity: ai2cm
+seed: 3
