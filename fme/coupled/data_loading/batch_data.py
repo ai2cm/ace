@@ -2,10 +2,9 @@ import dataclasses
 from collections.abc import Callable, Sequence
 from typing import TypeVar
 
-import numpy as np
-
 from fme.ace.data_loading.batch_data import BatchData, PairedData, PrognosticState
 from fme.core.labels import LabelEncoding
+from fme.core.step.step_diagnostics import StepDiagnostics
 from fme.core.typing_ import TensorDict, TensorMapping
 from fme.coupled.data_loading.data_typing import CoupledDatasetItem
 from fme.coupled.requirements import CoupledPrognosticStateDataRequirements
@@ -27,6 +26,26 @@ class CoupledPrognosticState:
     def to_device(self) -> "CoupledPrognosticState":
         return CoupledPrognosticState(
             self.ocean_data.to_device(), self.atmosphere_data.to_device()
+        )
+
+    def apply_config_seed(self, seed: int | None) -> "CoupledPrognosticState":
+        """Return a state whose components are seeded from ``config.seed``.
+
+        The atmosphere, the only realm that draws noise today, takes the seed
+        unchanged, so a coupled run matches an ``fme.ace`` run of the same
+        checkpoint at the same seed. The ocean is offset by 1 (as in
+        ``fme.core.rand.set_seed``) so that a future stochastic ocean stepper
+        would not draw the same noise as the atmosphere.
+
+        Precedence is per component (see ``PrognosticState.apply_config_seed``),
+        so a partially restored state deliberately continues one realm and seeds
+        the other.
+        """
+        if seed is None:
+            return self
+        return CoupledPrognosticState(
+            self.ocean_data.apply_config_seed(seed + 1, label="ocean"),
+            self.atmosphere_data.apply_config_seed(seed, label="atmosphere"),
         )
 
     def as_batch_data(self) -> "CoupledBatchData":
@@ -154,6 +173,32 @@ class CoupledBatchData:
         self.atmosphere_data = self.atmosphere_data.pin_memory()
         return self
 
+    def with_step_diagnostics(
+        self,
+        ocean: StepDiagnostics | None,
+        atmosphere: StepDiagnostics | None,
+    ) -> "CoupledBatchData":
+        """Return a copy with each realm's BatchData carrying that realm's
+        step-diagnostics series. Each series must be aligned with its realm's
+        time axis, so attach only after any time-changing operations
+        (``BatchData`` raises on them once diagnostics are attached).
+        """
+        return CoupledBatchData(
+            ocean_data=dataclasses.replace(self.ocean_data, step_diagnostics=ocean),
+            atmosphere_data=dataclasses.replace(
+                self.atmosphere_data, step_diagnostics=atmosphere
+            ),
+        )
+
+
+def _paired_realm_data(
+    realm: str, prediction: BatchData, reference: BatchData
+) -> PairedData:
+    try:
+        return PairedData.from_batch_data(prediction=prediction, reference=reference)
+    except ValueError as err:
+        raise ValueError(f"{realm}: {err}") from err
+
 
 @dataclasses.dataclass
 class CoupledPairedData:
@@ -171,30 +216,11 @@ class CoupledPairedData:
         prediction: CoupledBatchData,
         reference: CoupledBatchData,
     ) -> "CoupledPairedData":
-        if not np.all(
-            prediction.ocean_data.time.values == reference.ocean_data.time.values
-        ):
-            raise ValueError(
-                "Prediction and target ocean time coordinate must be the same."
-            )
-        if not np.all(
-            prediction.atmosphere_data.time.values
-            == reference.atmosphere_data.time.values
-        ):
-            raise ValueError(
-                "Prediction and target atmosphere time coordinate must be the same."
-            )
         return CoupledPairedData(
-            ocean_data=PairedData(
-                prediction=prediction.ocean_data.data,
-                reference=reference.ocean_data.data,
-                time=prediction.ocean_data.time,
-                labels=prediction.ocean_data.labels,
+            ocean_data=_paired_realm_data(
+                "ocean", prediction.ocean_data, reference.ocean_data
             ),
-            atmosphere_data=PairedData(
-                prediction=prediction.atmosphere_data.data,
-                reference=reference.atmosphere_data.data,
-                time=prediction.atmosphere_data.time,
-                labels=prediction.atmosphere_data.labels,
+            atmosphere_data=_paired_realm_data(
+                "atmosphere", prediction.atmosphere_data, reference.atmosphere_data
             ),
         )

@@ -29,8 +29,15 @@ from fme.downscaling.data import (
     load_coords_from_path,
     roll_lon_coords,
 )
-from fme.downscaling.metrics_and_maths import filter_tensor_mapping, interpolate
-from fme.downscaling.modules.diffusion_registry import DiffusionModuleRegistrySelector
+from fme.downscaling.metrics_and_maths import (
+    ALIGN_CORNERS_MODES,
+    filter_tensor_mapping,
+    interpolate,
+)
+from fme.downscaling.modules.diffusion_registry import (
+    DiffusionModuleRegistrySelector,
+    FineShapeValidator,
+)
 from fme.downscaling.noise import (
     LogNormalNoiseDistribution,
     LogUniformNoiseDistribution,
@@ -102,6 +109,78 @@ class LossWeightsConfig:
 
 
 @dataclasses.dataclass
+class UpsamplingConfig:
+    """
+    Configuration for upsampling coarse inputs to the fine grid, used for
+    the model input and for the base prediction when predicting residuals.
+    For now, this only uses torch.nn.functional.interpolate but could be
+    expanded in the future to allow for other upsampling options.
+
+    Parameters:
+        mode: Interpolation mode passed to torch.nn.functional.interpolate.
+            Defaults to 'bicubic'.
+        align_corners: Whether to align corner pixels of the coarse and fine
+            grids. Only supported for bilinear and bicubic modes.
+            Defaults to 'False'. When used in bicubic interpolation, `True`
+            produces larger offset errors in the upsampled domain that are
+            amplified further when generated domain size does not match
+            training patch size.
+    """
+
+    mode: Literal["bicubic", "bilinear", "nearest", "nearest-exact", "area"] = "bicubic"
+    align_corners: bool = False
+
+    def __post_init__(self):
+        if self.align_corners and self.mode not in ALIGN_CORNERS_MODES:
+            raise ValueError(
+                f"align_corners=True is only supported for {ALIGN_CORNERS_MODES} "
+                f"modes, got mode={self.mode!r}."
+            )
+
+    def interpolate(self, tensor: torch.Tensor, scale_factor: int) -> torch.Tensor:
+        return interpolate(
+            tensor, scale_factor, mode=self.mode, align_corners=self.align_corners
+        )
+
+    @property
+    def requires_training_patch_shape(self) -> bool:
+        """
+        Bicubic or bilinear interpolation with align_corners=True has offset
+        errors in the upsampled domain that grow when the generated domain size
+        differs from the training patch size, so domains larger than the
+        training patch must be generated in training-sized patches.
+        """
+        return self.align_corners
+
+    @classmethod
+    def legacy(cls) -> "UpsamplingConfig":
+        """Settings used by checkpoints saved before UpsamplingConfig existed."""
+        return cls(mode="bicubic", align_corners=True)
+
+    @classmethod
+    def from_state(cls, state: Mapping[str, Any] | None) -> "UpsamplingConfig":
+        """
+        Args:
+            state: The saved upsampling state, or None for checkpoints saved
+                before UpsamplingConfig existed, which used bicubic
+                interpolation with align_corners=True.
+        """
+        if state is None:
+            return cls.legacy()
+        return dacite.from_dict(
+            data_class=cls, data=state, config=dacite.Config(strict=True)
+        )
+
+
+def _with_legacy_upsampling(state: Mapping[str, Any]) -> dict[str, Any]:
+    state = dict(state)
+    state["upsampling"] = dataclasses.asdict(
+        UpsamplingConfig.from_state(state.get("upsampling"))
+    )
+    return state
+
+
+@dataclasses.dataclass
 class PairedNormalizationConfig:
     fine: NormalizationConfig
     coarse: NormalizationConfig
@@ -141,6 +220,7 @@ class DiffusionModelMetadata:
     use_fine_topography: bool
     full_fine_coords: LatLonCoordinates
     num_static_inputs: int
+    upsampling: UpsamplingConfig
     # Avoid runtime failures for frozen class with unhashable field
     __hash__ = None  # type: ignore[assignment]
 
@@ -180,6 +260,9 @@ class DiffusionModelConfig:
         p_std: The std of the noise distribution used during training.
             Deprecated. Use training_noise_distribution field instead.
             This is kept for backwards compatibility.
+        upsampling: How coarse inputs are upsampled to the fine grid.
+            Checkpoints saved without this field load with the legacy
+            behavior (bicubic interpolation with align_corners=True).
     """
 
     module: DiffusionModuleRegistrySelector
@@ -203,6 +286,7 @@ class DiffusionModelConfig:
     ) = None
     p_mean: float | None = None
     p_std: float | None = None
+    upsampling: UpsamplingConfig = dataclasses.field(default_factory=UpsamplingConfig)
 
     def __post_init__(self):
         self._interpolate_input = self.module.expects_interpolated_input
@@ -308,6 +392,10 @@ class DiffusionModelConfig:
             full_fine_coords=full_fine_coords,
             in_names=in_names,
             out_names=out_names,
+            validate_fine_shape=self.module.get_fine_shape_validator(),
+            requires_training_patch_shape=(
+                self.upsampling.requires_training_patch_shape
+            ),
             static_inputs=static_inputs,
         )
 
@@ -318,7 +406,7 @@ class DiffusionModelConfig:
 
     @classmethod
     def from_state(cls, state: Mapping[str, Any]) -> "DiffusionModelConfig":
-        return dacite.from_dict(data_class=cls, data=state)
+        return dacite.from_dict(data_class=cls, data=_with_legacy_upsampling(state))
 
     @property
     def data_requirements(self) -> DataRequirements:
@@ -381,6 +469,8 @@ class DiffusionModel:
         full_fine_coords: LatLonCoordinates,
         in_names: list[str],
         out_names: list[str],
+        validate_fine_shape: FineShapeValidator,
+        requires_training_patch_shape: bool,
         static_inputs: StaticInputs | None = None,
     ) -> None:
         """
@@ -408,6 +498,11 @@ class DiffusionModel:
                 applied to ``config.in_names``).
             out_names: Runtime output variable names (i.e. ``rename`` already
                 applied to ``config.out_names``).
+            validate_fine_shape: Raises if the module cannot operate on inputs
+                of a given fine shape.
+            requires_training_patch_shape: Whether inputs larger than
+                coarse_shape must be generated in patches of coarse_shape, as
+                determined by the upsampling configuration.
             static_inputs: Static inputs to the model. May be None when
                 no static data is needed. If present, coordinates
                 must match full_fine_coords.
@@ -422,6 +517,8 @@ class DiffusionModel:
         self.config = config
         self.in_names = in_names
         self.out_names = out_names
+        self._validate_fine_shape = validate_fine_shape
+        self.requires_training_patch_shape = requires_training_patch_shape
         self.in_packer = Packer(self.in_names)
         self.out_packer = Packer(self.out_names)
         self._channel_axis = -3
@@ -477,6 +574,23 @@ class DiffusionModel:
     def fine_shape(self) -> tuple[int, int]:
         return self._get_fine_shape(self.coarse_shape)
 
+    def validate_input_shape(self, input_shape: tuple[int, int]) -> None:
+        """
+        Raise if the module cannot generate on coarse inputs of ``input_shape``,
+        e.g. when the fine extent cannot be halved once per U-Net level.
+
+        Inputs of the training ``coarse_shape`` are always compatible, but
+        other extents may not be.
+        """
+        fine_shape = self._get_fine_shape(input_shape)
+        try:
+            self._validate_fine_shape(fine_shape)
+        except ValueError as err:
+            raise ValueError(
+                f"Input shape {input_shape} (fine shape {fine_shape}) is not "
+                f"compatible with the model architecture: {err}"
+            ) from err
+
     def _get_fine_shape(self, coarse_shape: tuple[int, int]) -> tuple[int, int]:
         """
         Calculate the fine shape based on the coarse shape of data used to train
@@ -487,6 +601,9 @@ class DiffusionModel:
             coarse_shape[1] * self.downscale_factor,
         )
 
+    def _interpolate(self, tensor: torch.Tensor) -> torch.Tensor:
+        return self.config.upsampling.interpolate(tensor, self.downscale_factor)
+
     def _get_input_from_coarse(
         self, coarse: TensorMapping, static_inputs: StaticInputs | None
     ) -> torch.Tensor:
@@ -494,7 +611,7 @@ class DiffusionModel:
             coarse=coarse,
             packer=self.in_packer,
             coarse_normalizer=self.normalizer.coarse,
-            downscale_factor=self.downscale_factor,
+            upsample=self._interpolate,
             use_fine_topography=self.config.use_fine_topography,
             interpolate_input=bool(self.config._interpolate_input),
             static_inputs=static_inputs,
@@ -521,14 +638,13 @@ class DiffusionModel:
         )
 
         if self.config.predict_residual:
-            base_prediction = interpolate(
+            base_prediction = self._interpolate(
                 self.out_packer.pack(
                     self.normalizer.coarse.normalize(
                         {k: coarse[k] for k in self.out_packer.names}
                     ),
                     axis=self._channel_axis,
                 ),
-                self.downscale_factor,
             )
             targets_norm = targets_norm - base_prediction
 
@@ -610,14 +726,13 @@ class DiffusionModel:
     ) -> tuple[TensorDict, torch.Tensor]:
         """Add residual, separate samples, and denormalize sampler output."""
         if self.config.predict_residual:
-            base_prediction = interpolate(
+            base_prediction = self._interpolate(
                 self.out_packer.pack(
                     self.normalizer.coarse.normalize(
                         {k: coarse_data[k] for k in self.out_packer.names}
                     ),
                     axis=self._channel_axis,
                 ),
-                self.downscale_factor,
             )
             generated_norm = generated_norm + _repeat_batch_by_samples(
                 base_prediction, n_samples
@@ -715,6 +830,21 @@ class DiffusionModel:
             "static_inputs": static_inputs_state,
         }
 
+    def validate_upsampling_matches_state(self, state: Mapping[str, Any]) -> None:
+        """
+        Raise if ``state`` (from ``get_state``) was saved with different
+        upsampling settings than this model, e.g. when resuming a training run
+        started before upsampling was configurable with a config that does
+        not set it explicitly.
+        """
+        saved = UpsamplingConfig.from_state(state["config"].get("upsampling"))
+        if saved != self.config.upsampling:
+            raise ValueError(
+                f"Saved model state uses upsampling {saved}, but this model uses "
+                f"{self.config.upsampling}. Set model.upsampling in the "
+                "config to match the saved state."
+            )
+
     @classmethod
     def from_state(
         cls,
@@ -776,6 +906,7 @@ class DiffusionModel:
             num_static_inputs=len(self.static_inputs.fields)
             if self.static_inputs
             else 0,
+            upsampling=self.config.upsampling,
         )
 
     def _lon_roll_amount(self, coarse_lon: torch.Tensor) -> tuple[int, float]:
@@ -831,6 +962,8 @@ class DiffusionModel:
             ),
             in_names=self.in_names,
             out_names=self.out_names,
+            validate_fine_shape=self._validate_fine_shape,
+            requires_training_patch_shape=self.requires_training_patch_shape,
             static_inputs=(
                 self.static_inputs.roll(roll_amount, lon_start)
                 if self.static_inputs is not None
@@ -848,7 +981,9 @@ class _CheckpointModelConfigSelector:
     @classmethod
     def from_state(cls, state: Mapping[str, Any]) -> DiffusionModelConfig:
         return dacite.from_dict(
-            data={"wrapper": state}, data_class=cls, config=dacite.Config(strict=True)
+            data={"wrapper": _with_legacy_upsampling(state)},
+            data_class=cls,
+            config=dacite.Config(strict=True),
         ).wrapper
 
 
@@ -871,7 +1006,8 @@ class CheckpointModelConfig:
         model_updates: Optional mapping of {key: new_value} model config updates to
             apply when loading the model. This is useful for running evaluation with
             updated parameters than at training time. Use with caution; not all
-            parameters can or should be updated at evaluation time.
+            parameters can or should be updated at evaluation time. 'module' and
+            'upsampling' are explicitly prohibited as keys.
     """
 
     checkpoint_path: str
@@ -885,8 +1021,9 @@ class CheckpointModelConfig:
         # For config validation testing, we don't want to load immediately
         # so we defer until build or properties are accessed.
         self._checkpoint_is_loaded = False
-        if "module" in (self.model_updates or {}):
-            raise ValueError("'module' cannot be updated in model_updates.")
+        for key in ("module", "upsampling"):
+            if key in (self.model_updates or {}):
+                raise ValueError(f"'{key}' cannot be updated in model_updates.")
         if self.fine_topography_path is not None:
             raise ValueError(
                 "fine_topography_path is deprecated and will be removed in "

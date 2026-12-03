@@ -144,10 +144,13 @@ def create_config():
     config.trainer.callbacks.update(EMA_CONST_CALLBACKS)
 
     # Student sampling
-    config.model.student_sample_steps = STUDENT_STEPS
+    config.model.student_grid_cfg.steps = STUDENT_STEPS
 
     # ----------------------------------------------------------------- trainer
     config.trainer.ddp = True
+    # TF32 matmuls, as with FastGen v0.1.0's tf32_enabled=True (v0.2.0
+    # defaults tf32_matmul to False).
+    config.trainer.tf32_matmul = True
     config.trainer.batch_size_global = 16
     config.trainer.max_iter = 100_000
     config.trainer.save_ckpt_iter = 130

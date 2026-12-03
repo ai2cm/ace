@@ -1,5 +1,6 @@
 """Secondary decoder for computing additional diagnostic variables."""
 
+import copy
 import dataclasses
 from collections.abc import Callable
 
@@ -24,10 +25,14 @@ class SecondaryDecoderConfig:
             diagnosed directly from outputs without access to latent variables (i.e.,
             column-locally).
         network: Configuration for the decoder network.
+        include_input_step: If True, the channels provided as inputs to the
+            primary network are concatenated with its outputs before being
+            passed to this decoder.
     """
 
     secondary_diagnostic_names: list[str]
     network: ModuleSelector
+    include_input_step: bool = False
 
     def build(
         self,
@@ -84,8 +89,16 @@ class SecondaryDecoder:
     def wrap_module(
         self, wrapper: Callable[[nn.Module], nn.Module]
     ) -> "SecondaryDecoder":
-        self._module = self._module.wrap_module(wrapper)
-        return self
+        """Return a decoder whose module is wrapped by ``wrapper``.
+
+        This decoder is left unchanged: steps call this on every forward pass
+        with per-call wrappers (e.g. activation checkpointing, which returns a
+        plain function rather than an nn.Module), so wrapping in place would
+        replace the module after a single call.
+        """
+        wrapped = copy.copy(self)
+        wrapped._module = self._module.wrap_module(wrapper)
+        return wrapped
 
     def to(self, device) -> "SecondaryDecoder":
         """Move the module to the specified device."""

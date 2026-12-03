@@ -3,8 +3,10 @@ import inspect
 import os
 import pathlib
 import shutil
+from collections.abc import Callable
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 import torch
 import xarray as xr
@@ -12,10 +14,19 @@ import yaml
 
 from fme.ace.inference.data_writer.main import DataWriterConfig
 from fme.ace.stepper import StepperOverrideConfig
+from fme.ace.stepper import load_stepper as load_single_stepper
 from fme.ace.stepper.derived_forcings import DerivedForcingsConfig
+from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.logging_utils import LoggingConfig
+from fme.core.registry.corrector import CorrectorSelector
+from fme.core.registry.module import ModuleSelector
 from fme.core.testing import mock_wandb
+from fme.core.testing.ema import (
+    ScaledIdentity,
+    assert_parameters_equal,
+    save_checkpoint_with_ema,
+)
 from fme.coupled.data_loading.config import CoupledDatasetWithOptionalOceanConfig
 from fme.coupled.data_loading.inference import (
     InferenceDataLoaderConfig,
@@ -32,11 +43,20 @@ from fme.coupled.inference.evaluator import (
     StandaloneComponentCheckpointsConfig,
     StandaloneComponentConfig,
     apply_coupled_stepper_config_inference_overrides,
+    load_stepper,
     load_stepper_config,
     main,
 )
-from fme.coupled.stepper import CoupledStepperConfig
-from fme.coupled.test_stepper import CoupledDatasetInfoBuilder, get_stepper_config
+from fme.coupled.stepper import (
+    CoupledStepper,
+    CoupledStepperConfig,
+    load_coupled_stepper,
+)
+from fme.coupled.test_stepper import (
+    AddOneWithNoise,
+    CoupledDatasetInfoBuilder,
+    get_stepper_config,
+)
 
 DIR = pathlib.Path(__file__).parent
 
@@ -103,6 +123,18 @@ def test_load_stepper_config_ocean_prescribed_override_updates_forcing_window(
     assert "thetao_18" in ocean_reqs.names
 
 
+def seed_negative_values(data_path: str, name: str) -> None:
+    """Overwrite a variable on disk with the negation of its values (the mock
+    data is uniform in [0, 1), so the result is negative on-mask; NaN-masked
+    points stay NaN). A ``force_positive`` clamp only bites where the value is
+    already negative, so this makes such a corrector produce a nonzero delta.
+    """
+    with xr.open_dataset(data_path, decode_times=False, decode_timedelta=False) as ds:
+        ds = ds.load()
+    ds[name] = -ds[name]
+    ds.to_netcdf(data_path)
+
+
 def save_coupled_stepper(
     base_dir: pathlib.Path,
     ocean_in_names: list[str],
@@ -116,6 +148,10 @@ def save_coupled_stepper(
     save_standalone_component_checkpoints: bool = False,
     ocean_timedelta: str = "2D",
     atmosphere_timedelta: str = "1D",
+    ocean_builder: ModuleSelector | None = None,
+    atmosphere_builder: ModuleSelector | None = None,
+    ocean_corrector: CorrectorSelector | None = None,
+    atmosphere_corrector: CorrectorSelector | None = None,
 ) -> str | StandaloneComponentCheckpointsConfig:
     config = get_stepper_config(
         ocean_in_names=ocean_in_names,
@@ -127,6 +163,10 @@ def save_coupled_stepper(
         ocean_fraction_name=ocean_fraction_name,
         ocean_timedelta=ocean_timedelta,
         atmosphere_timedelta=atmosphere_timedelta,
+        ocean_builder=ocean_builder,
+        atmosphere_builder=atmosphere_builder,
+        ocean_corrector=ocean_corrector,
+        atmosphere_corrector=atmosphere_corrector,
     )
     if save_standalone_component_checkpoints:
         ocean_stepper = config.ocean.stepper.get_stepper(dataset_info.ocean)
@@ -248,7 +288,7 @@ def inference_helper(
         yaml.dump(dataclasses.asdict(config), f)
 
     with mock_wandb() as wandb:
-        wandb.configure(log_to_wandb=True)
+        wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
         main(yaml_config=str(config_filename))
         wandb_logs = wandb.get_logs()
 
@@ -298,6 +338,7 @@ def inference_helper(
             rmse_key = f"inference/mean/weighted_rmse/{var}"
             logs_with_rmse = [log for log in wandb_logs if rmse_key in log]
             assert len(logs_with_rmse) > 0, f"No RMSE logged for {var}"
+    return wandb_logs
 
 
 def _create_dataset_info_for_stepper(
@@ -383,6 +424,39 @@ def test_apply_coupled_overrides_rejects_non_prescribed_override(override):
         apply_coupled_stepper_config_inference_overrides(
             config, ocean_override=override, atmosphere_override=None
         )
+
+
+def test_apply_coupled_overrides_accepts_corrector():
+    config = get_stepper_config(
+        ocean_in_names=["o_exog", "exog", "sst", "a_diag", "sfc_temp"],
+        ocean_out_names=["sst"],
+        atmosphere_in_names=["exog", "ocean_frac", "sfc_temp"],
+        atmosphere_out_names=["a_diag", "sfc_temp"],
+        sst_name_in_ocean_data="sst",
+        sfc_temp_name_in_atmosphere_data="sfc_temp",
+        ocean_fraction_name="ocean_frac",
+        atmosphere_corrector=AtmosphereCorrectorConfig(
+            force_positive_names=["sfc_temp"]
+        ),
+    )
+    atmosphere_corrector = config.atmosphere.stepper.step.config["corrector"]
+    assert atmosphere_corrector["force_positive_names"] == ["sfc_temp"]
+    ocean_forcing_names_before = set(config.ocean_forcing_window_names)
+
+    apply_coupled_stepper_config_inference_overrides(
+        config,
+        ocean_override=None,
+        atmosphere_override=StepperOverrideConfig(
+            corrector=CorrectorSelector(type="atmosphere_corrector", config={})
+        ),
+    )
+    atmosphere_corrector = config.atmosphere.stepper.step.config["corrector"]
+    assert atmosphere_corrector == {
+        "type": "atmosphere_corrector",
+        "config": {},
+        "corrector_disabled_epochs": 0,
+    }
+    assert set(config.ocean_forcing_window_names) == ocean_forcing_names_before
 
 
 def test_apply_coupled_overrides_rejects_ocean_supplied_prescribed_collision():
@@ -544,3 +618,316 @@ def test_inference_backwards_compatibility(tmp_path: pathlib.Path):
         checkpoint_path=str(stepper_path),
         mock_data=mock_data,
     )
+
+
+# names shared by the seeded-reproducibility helpers below
+_SEED_OCEAN_IN_NAMES = ["o_prog", "sst", "mask_0", "a_diag"]
+_SEED_OCEAN_OUT_NAMES = ["o_prog", "sst", "o_diag"]
+_SEED_ATMOS_IN_NAMES = ["a_prog", "surface_temperature", "ocean_fraction"]
+_SEED_ATMOS_OUT_NAMES = ["a_prog", "surface_temperature", "a_diag"]
+_SEED_N_COUPLED_STEPS = 2
+
+
+def _save_stochastic_coupled_stepper(
+    tmp_path: pathlib.Path,
+) -> tuple[str, MockCoupledData]:
+    """A coupled checkpoint whose atmosphere draws noise, and its mock data.
+
+    The noise is what makes the seed observable in the output. The ocean stays
+    deterministic, as in the coupled configurations run today.
+    """
+    dataset_info, mock_data = _create_dataset_info_for_stepper(
+        ocean_in_names=_SEED_OCEAN_IN_NAMES,
+        ocean_out_names=_SEED_OCEAN_OUT_NAMES,
+        atmos_in_names=_SEED_ATMOS_IN_NAMES,
+        atmos_out_names=_SEED_ATMOS_OUT_NAMES,
+        n_coupled_steps=_SEED_N_COUPLED_STEPS,
+        n_initial_conditions=1,
+        data_dir=tmp_path / "data",
+    )
+    checkpoint_path = save_coupled_stepper(
+        tmp_path,
+        ocean_in_names=_SEED_OCEAN_IN_NAMES,
+        ocean_out_names=_SEED_OCEAN_OUT_NAMES,
+        atmos_in_names=_SEED_ATMOS_IN_NAMES,
+        atmos_out_names=_SEED_ATMOS_OUT_NAMES,
+        dataset_info=dataset_info,
+        ocean_timedelta=mock_data.ocean.timedelta,
+        atmosphere_timedelta=mock_data.atmosphere.timedelta,
+        atmosphere_builder=ModuleSelector(
+            type="prebuilt", config={"module": AddOneWithNoise()}
+        ),
+    )
+    assert isinstance(checkpoint_path, str)
+    return checkpoint_path, mock_data
+
+
+def _run_seeded_evaluator(
+    run_dir: pathlib.Path,
+    checkpoint_path: str,
+    mock_data: MockCoupledData,
+    seed: int | None,
+    coupled_steps_in_memory: int = 1,
+) -> np.ndarray:
+    """Run the coupled evaluator entrypoint, returning the atmosphere prognostic."""
+    run_dir.mkdir()
+    config = InferenceEvaluatorConfig(
+        experiment_dir=str(run_dir),
+        n_coupled_steps=_SEED_N_COUPLED_STEPS,
+        coupled_steps_in_memory=coupled_steps_in_memory,
+        checkpoint_path=checkpoint_path,
+        logging=LoggingConfig(
+            log_to_screen=False, log_to_file=False, log_to_wandb=True
+        ),
+        loader=InferenceDataLoaderConfig(
+            dataset=CoupledDatasetWithOptionalOceanConfig(
+                ocean=XarrayDataConfig(data_path=mock_data.ocean.data_dir),
+                atmosphere=XarrayDataConfig(data_path=mock_data.atmosphere.data_dir),
+            ),
+            start_indices=InferenceInitialConditionIndices(
+                first=0, n_initial_conditions=1, interval=1
+            ),
+        ),
+        data_writer=CoupledDataWriterConfig(
+            ocean=DataWriterConfig(
+                save_prediction_files=False, save_monthly_files=False
+            ),
+            atmosphere=DataWriterConfig(
+                save_prediction_files=True, save_monthly_files=False
+            ),
+        ),
+        seed=seed,
+    )
+    config_filename = run_dir / "config.yaml"
+    with open(config_filename, "w") as f:
+        yaml.dump(dataclasses.asdict(config), f)
+    with mock_wandb() as wandb:
+        wandb.configure(log_to_wandb=True, metrics_log_dir=str(run_dir / "metrics"))
+        main(yaml_config=str(config_filename))
+    ds = xr.open_dataset(
+        run_dir / "atmosphere" / "autoregressive_predictions.nc",
+        decode_timedelta=False,
+    )
+    return ds["a_prog"].values
+
+
+@pytest.mark.slow
+def test_evaluator_seed_reproducible(tmp_path: pathlib.Path):
+    """A seeded run is reproducible end-to-end and independent of
+    ``coupled_steps_in_memory``, and a different seed gives a different answer
+    (confirming the noise is active, so the reproducibility is not vacuous).
+    """
+    checkpoint_path, mock_data = _save_stochastic_coupled_stepper(tmp_path)
+    seed0 = _run_seeded_evaluator(tmp_path / "s0", checkpoint_path, mock_data, 0)
+    seed0_again = _run_seeded_evaluator(
+        tmp_path / "s0_again", checkpoint_path, mock_data, 0
+    )
+    seed0_chunked = _run_seeded_evaluator(
+        tmp_path / "s0_chunked",
+        checkpoint_path,
+        mock_data,
+        0,
+        coupled_steps_in_memory=_SEED_N_COUPLED_STEPS,
+    )
+    seed1 = _run_seeded_evaluator(tmp_path / "s1", checkpoint_path, mock_data, 1)
+
+    np.testing.assert_array_equal(seed0, seed0_again)
+    np.testing.assert_array_equal(seed0, seed0_chunked)
+    assert not np.allclose(seed0, seed1)
+
+
+def _run_evaluator_with_ocean_corrector(
+    tmp_path: pathlib.Path,
+    ocean_corrector: CorrectorSelector | None,
+):
+    ocean_in_names = ["o_prog", "sst", "mask_0", "a_diag"]
+    ocean_out_names = ["o_prog", "sst", "o_diag"]
+    atmos_in_names = ["a_prog", "surface_temperature", "ocean_fraction"]
+    atmos_out_names = ["a_prog", "surface_temperature", "a_diag"]
+    n_coupled_steps = 2
+    n_initial_conditions = 1
+    dataset_info, mock_data = _create_dataset_info_for_stepper(
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        n_coupled_steps=n_coupled_steps,
+        n_initial_conditions=n_initial_conditions,
+        data_dir=tmp_path / "stepper_data",
+    )
+    if ocean_corrector is not None:
+        seed_negative_values(
+            os.path.join(mock_data.ocean.data_dir, "data.nc"), "o_prog"
+        )
+    checkpoint_path = save_coupled_stepper(
+        tmp_path,
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        dataset_info=dataset_info,
+        ocean_timedelta=mock_data.ocean.timedelta,
+        atmosphere_timedelta=mock_data.atmosphere.timedelta,
+        ocean_corrector=ocean_corrector,
+    )
+    return inference_helper(
+        tmp_path=tmp_path,
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        n_coupled_steps=n_coupled_steps,
+        coupled_steps_in_memory=1,
+        n_initial_conditions=n_initial_conditions,
+        checkpoint_path=checkpoint_path,
+        mock_data=mock_data,
+    )
+
+
+@pytest.mark.medium_duration
+def test_evaluator_logs_correction_metrics_per_realm(tmp_path: pathlib.Path):
+    wandb_logs = _run_evaluator_with_ocean_corrector(
+        tmp_path,
+        ocean_corrector=CorrectorSelector(
+            "ocean_corrector", {"force_positive_names": ["o_prog"]}
+        ),
+    )
+    magnitude_key = "inference/time_mean_norm/correction_magnitude/o_prog"
+    logs_with_magnitude = [log for log in wandb_logs if magnitude_key in log]
+    assert len(logs_with_magnitude) > 0
+    # the negative-seeded data makes the force_positive clamp fire, so the
+    # logged correction magnitude is nonzero
+    for log in logs_with_magnitude:
+        assert log[magnitude_key] > 0.0
+    # the corrector-less atmosphere logs no correction metrics
+    all_keys = {key for log in wandb_logs for key in log}
+    correction_keys = {key for key in all_keys if "correction" in key}
+    assert correction_keys
+    assert all("o_prog" in key for key in correction_keys)
+
+
+@pytest.mark.medium_duration
+def test_evaluator_logs_no_correction_metrics_without_corrector(
+    tmp_path: pathlib.Path,
+):
+    wandb_logs = _run_evaluator_with_ocean_corrector(tmp_path, ocean_corrector=None)
+    all_keys = {key for log in wandb_logs for key in log}
+    assert not any("correction" in key for key in all_keys)
+
+
+def save_coupled_stepper_with_ema(
+    tmp_path: pathlib.Path, standalone: bool
+) -> tuple[
+    str | StandaloneComponentCheckpointsConfig, Callable[[CoupledStepper, bool], None]
+]:
+    """Save coupled checkpoint(s) with EMA weights, as in a training ckpt.tar.
+
+    Args:
+        tmp_path: Directory to save to.
+        standalone: Whether to save two standalone component checkpoints
+            instead of one coupled checkpoint.
+
+    Returns:
+        The checkpoint path config, and a function asserting that a loaded
+        stepper holds the EMA weights (if its second argument is True) or the
+        stepper weights.
+    """
+    ocean_in_names = ["o_exog", "sst", "a_diag"]
+    ocean_out_names = ["sst"]
+    atmos_in_names = ["exog", "ocean_fraction", "surface_temperature"]
+    atmos_out_names = ["a_diag", "surface_temperature"]
+    dataset_info, _ = _create_dataset_info_for_stepper(
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        n_coupled_steps=1,
+        n_initial_conditions=1,
+        data_dir=tmp_path / "stepper_data",
+    )
+    checkpoint_path = save_coupled_stepper(
+        tmp_path,
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        dataset_info=dataset_info,
+        save_standalone_component_checkpoints=standalone,
+        ocean_builder=ModuleSelector(
+            type="prebuilt", config={"module": ScaledIdentity()}
+        ),
+        atmosphere_builder=ModuleSelector(
+            type="prebuilt", config={"module": ScaledIdentity()}
+        ),
+    )
+    if isinstance(checkpoint_path, StandaloneComponentCheckpointsConfig):
+        ocean_weights = save_checkpoint_with_ema(
+            load_single_stepper(checkpoint_path.ocean.path),
+            checkpoint_path.ocean.path,
+        )
+        atmosphere_weights = save_checkpoint_with_ema(
+            load_single_stepper(checkpoint_path.atmosphere.path),
+            checkpoint_path.atmosphere.path,
+        )
+
+        def check(stepper: CoupledStepper, expect_ema: bool):
+            assert_parameters_equal(
+                stepper.ocean.modules, ocean_weights[int(expect_ema)]
+            )
+            assert_parameters_equal(
+                stepper.atmosphere.modules, atmosphere_weights[int(expect_ema)]
+            )
+
+    else:
+        weights = save_checkpoint_with_ema(
+            load_stepper(checkpoint_path), checkpoint_path
+        )
+
+        def check(stepper: CoupledStepper, expect_ema: bool):
+            assert_parameters_equal(stepper.modules, weights[int(expect_ema)])
+
+    return checkpoint_path, check
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize(
+    "use_ema_if_available, expect_ema",
+    [(None, True), (True, True), (False, False)],
+    ids=["default", "enabled", "disabled"],
+)
+def test_inference_evaluator_config_load_stepper_uses_ema_weights(
+    tmp_path: pathlib.Path,
+    standalone: bool,
+    use_ema_if_available: bool | None,
+    expect_ema: bool,
+):
+    checkpoint_path, check = save_coupled_stepper_with_ema(tmp_path, standalone)
+    config = InferenceEvaluatorConfig(
+        experiment_dir=str(tmp_path),
+        n_coupled_steps=1,
+        checkpoint_path=checkpoint_path,
+        logging=LoggingConfig(),
+        loader=InferenceDataLoaderConfig(
+            dataset=CoupledDatasetWithOptionalOceanConfig(
+                atmosphere=XarrayDataConfig(data_path="unused")
+            ),
+            start_indices=InferenceInitialConditionIndices(
+                n_initial_conditions=1, first=0, interval=1
+            ),
+        ),
+    )
+    if use_ema_if_available is not None:
+        config = dataclasses.replace(config, use_ema_if_available=use_ema_if_available)
+
+    check(config.load_stepper(), expect_ema)
+
+
+def test_load_coupled_stepper_uses_stepper_weights_by_default(tmp_path: pathlib.Path):
+    """Coupled warm starts (CoupledParameterInitConfig) load weights through
+    load_coupled_stepper, and must keep getting the stepper weights of a
+    checkpoint that has EMA weights.
+    """
+    checkpoint_path, check = save_coupled_stepper_with_ema(tmp_path, standalone=False)
+    assert isinstance(checkpoint_path, str)
+
+    check(load_coupled_stepper(checkpoint_path), False)
