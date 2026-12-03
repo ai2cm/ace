@@ -52,6 +52,10 @@ from fme.downscaling.data.datasets import GriddedData
 from fme.downscaling.distillation.best_student_callback import (
     BestStudentCheckpointCallback,
 )
+from fme.downscaling.distillation.discriminator_taps import (
+    discriminator_edm_kwargs,
+    parse_feature_resolutions,
+)
 from fme.downscaling.distillation.fastgen_loader import AceConditionBuilder
 from fme.downscaling.distillation.fastgen_teacher import AceDiffusionTeacher
 from fme.downscaling.models import CheckpointModelConfig
@@ -378,7 +382,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--disc-feature-depth",
         type=int,
-        default=int(os.environ.get("ACE_DISC_FEATURE_DEPTH", "0")),
+        default=(
+            int(os.environ["ACE_DISC_FEATURE_DEPTH"])
+            if os.environ.get("ACE_DISC_FEATURE_DEPTH", "") != ""
+            else None
+        ),
         dest="disc_feature_depth",
         metavar="K",
         help=(
@@ -388,7 +396,24 @@ def _parse_args() -> argparse.Namespace:
             "critic); 1 = one level up, etc. Shifts which spectral band the "
             "adversarial gradient polices (deep=coarse, shallow=fine). The "
             "tapped level's channel count sets the discriminator in_channels "
-            "automatically. Defaults to $ACE_DISC_FEATURE_DEPTH."
+            "automatically. Mutually exclusive with --disc-feature-res. "
+            "Defaults to $ACE_DISC_FEATURE_DEPTH."
+        ),
+    )
+    parser.add_argument(
+        "--disc-feature-res",
+        type=parse_feature_resolutions,
+        default=os.environ.get("ACE_DISC_FEATURE_RES", ""),
+        dest="disc_feature_res",
+        metavar="RES[,RES...]",
+        help=(
+            "Comma-separated UNet encoder resolutions the GAN discriminator "
+            "taps, one head per level (e.g. '32,64'). Each level's channel "
+            "count sets its head's width automatically, so levels may differ "
+            "in channels. Single-model teacher only (refused with "
+            "--teacher-moe-checkpoint). Mutually exclusive with "
+            "--disc-feature-depth; when neither is set the discriminator taps "
+            "the bottleneck. Defaults to $ACE_DISC_FEATURE_RES."
         ),
     )
     parser.add_argument(
@@ -550,7 +575,22 @@ def _parse_args() -> argparse.Namespace:
         nargs=argparse.REMAINDER,
         help="FastGen config overrides in '- path.key=value' form.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.disc_feature_res is not None and args.disc_feature_depth is not None:
+        parser.error(
+            "--disc-feature-res ($ACE_DISC_FEATURE_RES) and --disc-feature-depth "
+            "($ACE_DISC_FEATURE_DEPTH) are mutually exclusive; set only one."
+        )
+    if args.disc_feature_res is not None and args.teacher_moe_checkpoint:
+        # The MoE checkpoint takes precedence over --teacher-checkpoint, so a
+        # set --teacher-moe-checkpoint always means an MoE teacher.
+        parser.error(
+            "--disc-feature-res ($ACE_DISC_FEATURE_RES) supports a single-model "
+            "teacher only (--teacher-checkpoint), not an MoE teacher "
+            "(--teacher-moe-checkpoint / $ACE_TEACHER_MOE_CKPT). Use "
+            "--disc-feature-depth instead."
+        )
+    return args
 
 
 def main() -> None:
@@ -753,29 +793,48 @@ def main() -> None:
     #     introspect the loaded UNet's encoder blocks and replace the
     #     discriminator with one that matches the deepest encoder level
     #     (bottleneck features — most semantically rich, single channel count).
+    #     --disc-feature-depth moves that single tap toward finer levels;
+    #     --disc-feature-res taps one or more levels by resolution, each head
+    #     sized to its level's channel count (single-model teacher only).
     # ------------------------------------------------------------------
     if hasattr(config.model, "discriminator"):
         from fastgen.networks.discriminators import Discriminator_EDM as _DiscEDM
 
         enc_info = teacher.encoder_feature_info()
-        # enc_info: [(block_key, out_channels, resolution), ...] finest→coarsest,
-        # so the last entry is the deepest/bottleneck (coarsest) level.
-        deepest_idx = len(enc_info) - 1
-        # Tap level = deepest minus the requested offset (toward finer res).
-        # Clamp into range so an over-large offset just lands on the finest level.
-        feature_idx = max(0, deepest_idx - args.disc_feature_depth)
-        _, disc_channels, disc_res = enc_info[feature_idx]
-        all_res = [res for _, _, res in enc_info]
-        config.model.discriminator = L(_DiscEDM)(
-            feature_indices={feature_idx},
-            all_res=all_res,
-            in_channels=disc_channels,
-        )
-        logger.info(
-            f"DMD2 discriminator: feature_index={feature_idx} "
-            f"(depth offset {args.disc_feature_depth} from deepest {deepest_idx}), "
-            f"resolution={disc_res}, all_res={all_res}, in_channels={disc_channels}"
-        )
+        if args.disc_feature_res is not None:
+            disc_kwargs = discriminator_edm_kwargs(enc_info, args.disc_feature_res)
+            config.model.discriminator = L(_DiscEDM)(**disc_kwargs)
+            tapped = sorted(disc_kwargs["feature_indices"])
+            logger.info(
+                f"DMD2 discriminator: feature_indices={tapped} "
+                "(finest to coarsest, from --disc-feature-res), "
+                f"resolutions={[enc_info[i][2] for i in tapped]}, "
+                f"in_channels={[enc_info[i][1] for i in tapped]}, "
+                f"all_res={disc_kwargs['all_res']}"
+            )
+        else:
+            disc_feature_depth = args.disc_feature_depth or 0
+            # enc_info: [(block_key, out_channels, resolution), ...]
+            # finest→coarsest, so the last entry is the deepest/bottleneck
+            # (coarsest) level.
+            deepest_idx = len(enc_info) - 1
+            # Tap level = deepest minus the requested offset (toward finer
+            # res). Clamp into range so an over-large offset just lands on the
+            # finest level.
+            feature_idx = max(0, deepest_idx - disc_feature_depth)
+            _, disc_channels, disc_res = enc_info[feature_idx]
+            all_res = [res for _, _, res in enc_info]
+            config.model.discriminator = L(_DiscEDM)(
+                feature_indices={feature_idx},
+                all_res=all_res,
+                in_channels=disc_channels,
+            )
+            logger.info(
+                f"DMD2 discriminator: feature_index={feature_idx} "
+                f"(depth offset {disc_feature_depth} from deepest {deepest_idx}), "
+                f"resolution={disc_res}, all_res={all_res}, "
+                f"in_channels={disc_channels}"
+            )
 
     # ------------------------------------------------------------------
     # 4. Inject teacher into FastGen config as a deepcopy factory.
