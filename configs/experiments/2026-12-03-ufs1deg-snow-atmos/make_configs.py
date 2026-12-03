@@ -71,7 +71,7 @@ def coupled(year: int, seed: int) -> dict:
             },
             "atmosphere_output_scale": {n: -1.0 for n in stress},
         },
-        "n_coupled_steps": N_DAYS // 5,
+        "n_coupled_steps": 36,  # 180 days; must divide by the steps in memory
         "coupled_steps_in_memory": 2,
         "loader": {
             "num_data_workers": 2,
