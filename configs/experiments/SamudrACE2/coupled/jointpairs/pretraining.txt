@@ -5,12 +5,12 @@ group|tag|ocean_project|ocean_wandb_id|ocean_ckpt_type|atmos_project|atmos_wandb
 # - ocean codes: ohybridsstdiag = ocean/hybridsstdiag (SamudrACE2-ocean_hybridsstdiag-rs<n>-train)
 # - atmos codes: a2p5 = atmos/ace2p5 multistep fine-tune (cm4_randco2v2_ic1and2_1pct_46to125_piC_156to235-atmos_ace2p5_ft_multistep-rs<n>-train)
 # - tags: o0a0rs0 = ocean rs0 + atmos rs0 + coupled rs0 (seed info only)
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|ace-samudra-cm4|ry7ds8mz|best_inference_ckpt|ace2-cm4-atmos-noLSM|uve43o1h|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0|8h||
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|ace-samudra-cm4|kty6m54c|best_inference_ckpt|ace2-cm4-atmos-noLSM|s2wwymg9|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|ace-samudra-cm4|ry7ds8mz|best_inference_ckpt|ace2-cm4-atmos-noLSM|uve43o1h|best_inference_ckpt|training|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|ace-samudra-cm4|kty6m54c|best_inference_ckpt|ace2-cm4-atmos-noLSM|s2wwymg9|best_inference_ckpt|training|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a0rs0|ace-samudra-cm4|mggtrs8w|best_inference_ckpt|ace2-cm4-atmos-noLSM|s2wwymg9|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a0rs0|ace-samudra-cm4|ry7ds8mz|best_inference_ckpt|ace2-cm4-atmos-noLSM|s2wwymg9|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a1rs0|ace-samudra-cm4|kty6m54c|best_inference_ckpt|ace2-cm4-atmos-noLSM|ljppfb2j|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|ace-samudra-cm4|mggtrs8w|best_inference_ckpt|ace2-cm4-atmos-noLSM|ljppfb2j|best_inference_ckpt|train|urgent|titan|8||3|ai2/ace|seed=0|8h||
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|ace-samudra-cm4|mggtrs8w|best_inference_ckpt|ace2-cm4-atmos-noLSM|ljppfb2j|best_inference_ckpt|training|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a1rs0|ace-samudra-cm4|ry7ds8mz|best_inference_ckpt|ace2-cm4-atmos-noLSM|ljppfb2j|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a2rs0|ace-samudra-cm4|kty6m54c|best_inference_ckpt|ace2-cm4-atmos-noLSM|uve43o1h|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a2rs0|ace-samudra-cm4|mggtrs8w|best_inference_ckpt|ace2-cm4-atmos-noLSM|uve43o1h|best_inference_ckpt|skip|urgent|titan|8||3|ai2/ace|seed=0|8h||
