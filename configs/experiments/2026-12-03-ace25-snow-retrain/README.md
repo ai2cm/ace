@@ -42,9 +42,12 @@ The rs0 run is the length check: its epoch-15 checkpoint is that seed's stage-1 
 epoch-45 fine-tunes are compared with its epoch-15 ones against the fine-tune seed spread.
 
 **Checkpoint choice.** Each fine-tune is screened at epochs 10, 15 and 20 (and 5 for the rs0
-fine-tunes) on the trained ramp, 0001-01-02 to 0090-11-13, without field writes (`screen`). Among
-the screened epochs where snow stays stable, the one with the lowest inline 5-year error is
-selected; if none is stable, epoch 20 is taken and the run counts as unstable. The test period
+fine-tunes) on the trained ramp, 0001-01-02 to 0090-11-13, with 8 ensemble members and without
+field writes (`screen`). A member drifts if, in any calendar decade (0001-0010 to 0081-0090), its
+mean masked snow amount over the `north_of_40S` box of the `snow_season` diagnostics differs from
+CM4's by more than 2 kg/m² of either sign; an epoch is stable only if no member drifts. Among the
+stable screened epochs, the one with the lowest inline 5-year error is selected; if none is
+stable, epoch 20 is taken and the run counts as unstable. The test period
 never enters the choice. The selected checkpoint then runs `1pctco2` (to 0130-11-13),
 `test-restart` (0091-01-01 to 0130-11-12), `picontrol` and `randco2-{1x,2x,4x}co2`.
 
