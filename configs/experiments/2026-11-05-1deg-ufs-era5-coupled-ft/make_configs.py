@@ -122,6 +122,15 @@ OCEAN_DESC = {
 # experiments "potentially fix this problem"): same checkpoints as "ohc", only the corrector constant differs
 OCEAN_FILES["ohc-uhm1p7"] = OCEAN_FILES["ohc"]
 OCEAN_UH = {"ohc-uhm1p7": -1.7}
+# the ocean fine-tuned on ERA5 5-day-mean surface forcing (Troy 2026-12-04; wandb ace-samudra-cm4/2og49mhn, results
+# 01M8ZNWN8VH730NTCR3D51C4D2): its config already carries the corrector constant derived from the training data
+# (../2026-11-02-1deg-ufs-ftcm4/derive_unaccounted_heating.py, -5.88 W/m2), kept unchanged through the coupled stages
+OCEAN_FILES["ohc-era5flux"] = "resid-ohc-ppad-sstdiag-fmean-ufsft-era5flux.yaml"
+OCEAN_DESC["ohc-era5flux"] = (
+    "corrector-kept 1deg UFS Samudra fine-tuned on ERA5 5-day-mean surface forcing, constant_unaccounted_heating "
+    "-5.88 W/m2 derived from the training data (resid-ohc-ppad-sstdiag-fmean-ufsft-era5flux; /ocean_ckpt.tar)"
+)
+ERA5FLUX_STAGES = ("fto-mse", "fto-mse-then-alt")  # the candidate chain only
 
 
 def load_ocean(name):
@@ -132,6 +141,8 @@ def load_ocean(name):
     corr = ocean["step"]["config"]["corrector"]["config"]
     assert corr["corrector_disabled_epochs"] == 0
     assert ("ocean_heat_content_correction" in corr) == name.startswith("ohc")
+    if name == "ohc-era5flux":
+        assert corr["ocean_heat_content_correction"]["constant_unaccounted_heating"] < 0
     if name in OCEAN_UH:
         corr["ocean_heat_content_correction"]["constant_unaccounted_heating"] = (
             OCEAN_UH[name]
@@ -432,6 +443,10 @@ for (oc, odesc), (arm, desc) in itertools.product(OCEAN_DESC.items(), ATMOS.item
         if stage not in ARM_STAGES.get(arm, stages):
             continue
         if stage == "fto-mse-then-alt-long120" and arm != "ace2p5cm4":
+            continue
+        if oc == "ohc-era5flux" and (
+            arm != "ace2p5cm4" or stage not in ERA5FLUX_STAGES
+        ):
             continue
         hdr = "".join(f"# {line}\n" for line in header)
         out = HERE / "coupled" / f"ufs1deg-{oc}-{arm}-{stage}.yaml"
