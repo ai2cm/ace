@@ -343,6 +343,11 @@ header.
 never from `--config-dir`. Training scripts create it with its header if it is
 missing. In `resuming.txt`, the optional `config` column names a repo config in
 the config subdirectory, used in place of the resumed run's dumped config.
+In `pretraining.txt`, `ocean_ckpt_type` or `atmos_ckpt_type` set to `none`
+(`RANDOM_INIT_CKPT_TYPE`) trains that component from random weights: its
+pretraining run still supplies the stepper config, but no checkpoint is mounted
+and `stepper_training.<component>.parameter_init` is removed from the generated
+config.
 
 ### `min_runtime` Field (Optional, Training Inputs)
 

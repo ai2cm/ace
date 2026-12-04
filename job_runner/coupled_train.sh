@@ -31,6 +31,9 @@ if [[ "$#" -lt 2 ]]; then
   echo "      ($(node_caps_clusters | paste -sd' ')). Default blank (h100)."
   echo "Reads <experiment_dir>/<config_subdirectory>/pretraining.txt, header:"
   echo "  $(input_header PRETRAINING_COLUMNS)"
+  echo "  {ocean,atmos}_ckpt_type '$RANDOM_INIT_CKPT_TYPE': that component starts from random weights. Its pretraining"
+  echo "  run still supplies the stepper config; no checkpoint is mounted and"
+  echo "  stepper_training.<component>.parameter_init is removed from the generated config."
   exit 1
 fi
 
@@ -137,11 +140,18 @@ while read PRETRAINING; do
         "$TEMPLATE_CONFIG_PATH" \
         "$CONFIG_PATH"
 
-    # Build checkpoint dataset args for this job
-    CHECKPOINT_DATASET_ARGS=(
-        --dataset "$EXISTING_RESULTS_ATMOS_DATASET:training_checkpoints/$ATMOS_CKPT.tar:/atmos_ckpt.tar"
-        --dataset "$EXISTING_RESULTS_OCEAN_DATASET:training_checkpoints/$OCEAN_CKPT.tar:/ocean_ckpt.tar"
-    )
+    # Checkpoint mounts; a random-init component gets none and no parameter_init
+    CHECKPOINT_DATASET_ARGS=()
+    if [[ "$ATMOS_CKPT" == "$RANDOM_INIT_CKPT_TYPE" ]]; then
+        remove_component_parameter_init "$CONFIG_PATH" atmosphere
+    else
+        CHECKPOINT_DATASET_ARGS+=(--dataset "$EXISTING_RESULTS_ATMOS_DATASET:training_checkpoints/$ATMOS_CKPT.tar:/atmos_ckpt.tar")
+    fi
+    if [[ "$OCEAN_CKPT" == "$RANDOM_INIT_CKPT_TYPE" ]]; then
+        remove_component_parameter_init "$CONFIG_PATH" ocean
+    else
+        CHECKPOINT_DATASET_ARGS+=(--dataset "$EXISTING_RESULTS_OCEAN_DATASET:training_checkpoints/$OCEAN_CKPT.tar:/ocean_ckpt.tar")
+    fi
 
     # Print job info based on dry-run mode
     if [[ "$DRY_RUN" == "true" ]]; then

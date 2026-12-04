@@ -391,6 +391,13 @@ is_coupled_experiment_dir() {
     [[ "$1" =~ $COUPLED_COMPONENT ]]
 }
 
+# Delete stepper_training.<COMPONENT>.parameter_init from a coupled train
+# config, so that component starts from random weights.
+# Args: CONFIG_PATH, COMPONENT (ocean | atmosphere)
+remove_component_parameter_init() {
+    COMPONENT="$2" yq -i 'del(.stepper_training[env(COMPONENT)].parameter_init)' "$1"
+}
+
 # Append experiment result to experiments.txt and commit
 # Args:
 #   $1 - EXPERIMENT_DIR (e.g., "experiments/2025-08-08-jamesd/coupled")
@@ -821,6 +828,9 @@ EVAL_PRIORITIES=(low normal high urgent)
 EVAL_CLUSTER_ALIASES=(h100 a100 b200 a100+h100 jupiter+titan)
 EVAL_WAIT_MIN_RUNTIME="--min-runtime $DEFAULT_MIN_RUNTIME"
 EVAL_WAIT_N_GPUS=1
+
+# pretraining.txt {ocean,atmos}_ckpt_type value for a component trained from random weights
+RANDOM_INIT_CKPT_TYPE=none
 
 # Input-file columns, in file order, as <header name>:<variable parse_row sets>.
 # The single source for each file's header and for how its rows are parsed.
