@@ -129,9 +129,58 @@ arms["resid-noohc-ppad-sstdiag-fmean-ufsft"] = (
     noohc,
     "NO ocean_heat_content_correction (the corrector-free paper-2 line; weights from the corrector-trained pretrain)",
 )
+# ERA5-flux arm (Troy 2026-12-04): the ten surface forcing inputs come from ERA5 5-day means (the flux family every coupled
+# stage feeds the ocean) instead of the UFS store's FV3 fluxes, and the OHC corrector's constant is the one that closes its
+# budget on the training targets, computed before training by derive_unaccounted_heating.py (no model output, no tuning).
+FORCING = "2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1980-2023.zarr"
+DERIVED = HERE / "derived_unaccounted_heating.json"
+RECORD = "1994 record (1994-2001 + 2012-2021)"
+
+
+def era5flux(d):
+    """A dataset config with the ERA5 forcing store merged in front of the UFS store (first source wins)."""
+    if "concat" in d:
+        members = d["concat"]
+    else:
+        members = [d]
+    first = []
+    for m in members:
+        sub = dict(m.get("subset", {}))
+        sub.setdefault("start_time", "1994-01-05T18:00:00")
+        sub.setdefault("stop_time", "2023-10-10T18:00:00")
+        first.append({**DATA, "file_pattern": FORCING, "subset": sub})
+    second = [{**m, "subset": dict(f["subset"])} for m, f in zip(members, first)]
+    if "concat" in d:
+        return {
+            "merge": [
+                {"concat": first, "strict": True},
+                {"concat": second, "strict": True},
+            ]
+        }
+    return {"merge": [first[0], second[0]]}
+
+
+if DERIVED.exists():
+    uh = round(yaml.safe_load(DERIVED.read_text())["constants"][RECORD]["era5"], 2)
+    e5 = copy.deepcopy(stepper)
+    e5["step"]["config"]["corrector"]["config"]["ocean_heat_content_correction"][
+        "constant_unaccounted_heating"
+    ] = uh
+    arms["resid-ohc-ppad-sstdiag-fmean-ufsft-era5flux"] = (
+        e5,
+        f"ERA5 5-day-mean surface forcing merged over the UFS store's FV3 fluxes; OHC corrector kept with constant_unaccounted_heating {uh} W/m2 derived from the training data (derive_unaccounted_heating.py)",
+    )
 for arm, (st, what) in arms.items():
-    c: dict = dict(base)
+    c: dict = copy.deepcopy(base)
     c["stepper"] = st
+    if arm.endswith("-era5flux"):
+        c["inference"][0]["loader"]["dataset"] = era5flux(
+            c["inference"][0]["loader"]["dataset"]
+        )
+        c["train_loader"]["dataset"] = era5flux(c["train_loader"]["dataset"])
+        c["validation"][0]["loader"]["dataset"] = era5flux(
+            c["validation"][0]["loader"]["dataset"]
+        )
     hdr = (
         f"# {arm}: UFS 1deg fine-tune (2026-10-06 5-day store + CM4 placeholders, UFS stats + placeholder entries, 60 ep, lr 5e-5)\n"
         f"# of the 1deg CM4 hybrid-residual + diagnosed-SST ppad pretrain samudra-ppad1deg-resid-ohc-ppad-sstdiag-fmean (wandb jrgclj2f,\n"
