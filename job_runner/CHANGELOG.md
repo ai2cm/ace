@@ -60,6 +60,12 @@ https://github.com/ai2cm/full-model/compare/job_runner
   `low|normal|high|urgent`, cluster a `build_cluster_args` alias or a
   `node_caps.txt` cluster (`<name>` or `ai2/<name>`), checked before any
   submission; absent, rows keep `EVAL_WAIT_PRIORITY` and a blank cluster
+- [FEAT] `pretraining.txt` `ocean_ckpt_type` / `atmos_ckpt_type` `none`
+  (`RANDOM_INIT_CKPT_TYPE`): `coupled_train.sh` trains that component from
+  random weights; its pretraining run still supplies the stepper config, but
+  its checkpoint is not mounted and `stepper_training.<component>.parameter_init`
+  is removed from the generated config;
+  `tests/test_coupled_train_random_init.sh`
 
 ### Changed
 
