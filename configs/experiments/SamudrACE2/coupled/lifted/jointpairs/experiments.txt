@@ -1,0 +1,4 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
+
+# Random-CO2 evals (prescribed SST + sea ice) of the lifted atmosphere of SamudrACE2-ohybridsstdiag_a2p5-jointpairs (configs/experiments/SamudrACE2/coupled/jointpairs):
+# one row per (config in configs/experiments/SamudrACE2/eval/atmos-randco2, EMA checkpoint ema_ckpt_0001..ema_ckpt_0004), added after each training launches.
