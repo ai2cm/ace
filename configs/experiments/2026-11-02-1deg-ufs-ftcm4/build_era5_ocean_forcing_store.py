@@ -24,6 +24,8 @@ build_ace2p5_era5_extra.py).
 
 Resumable; with <part> <n_parts> several processes share the windows, and a final
 call without them consolidates and checks.
+
+    python build_era5_ocean_forcing_store.py --cut <src.zarr> <out.zarr> <first time>
 """
 
 import sys
@@ -100,8 +102,9 @@ def main(out: str, part: int = 0, n_parts: int = 1):
                 fill_value=np.nan,
             )
             a.attrs.update(skel[v].attrs | {"_ARRAY_DIMENSIONS": list(dims)})
-        root.attrs.update(skel.attrs)
-        coords = xr.Dataset(coords={"time": times, "lat": skel.lat, "lon": skel.lon})
+        coords = xr.Dataset(
+            coords={"time": times, "lat": skel.lat, "lon": skel.lon}, attrs=skel.attrs
+        )
         coords.to_zarr(out, mode="a", zarr_format=2, consolidated=False)
     done = root.require_array("_done", shape=(n + 1,), chunks=(1,), dtype="int8")
     done_now = done[:]
@@ -147,5 +150,26 @@ def main(out: str, part: int = 0, n_parts: int = 1):
     print("done", len(chk.data_vars), "variables", n, "times", flush=True)
 
 
+def cut(src: str, out: str, first: str):
+    """Copy of the store from ``first`` on: inline inference data may not be
+    subset in the config, so a store used there needs the ocean store's exact
+    time axis (the 1994-2023 UFS store starts at 1994-01-05T18).
+    """
+    ds = xr.open_zarr(src, chunks=None).sel(time=slice(first, None))
+    for v in ds.variables:
+        ds[v].encoding = {}
+    enc = {
+        v: {"chunks": (1, ds.sizes["lat"], ds.sizes["lon"])}
+        for v in ds.data_vars
+        if "time" in ds[v].dims
+    }
+    ds.attrs["source"] = f"{src} from {first} on; see that store's builder"
+    ds.to_zarr(out, mode="w", zarr_format=2, encoding=enc)
+    print("cut", ds.sizes["time"], "times from", ds.time.values[0], flush=True)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], *(int(x) for x in sys.argv[2:4]))
+    if sys.argv[1] == "--cut":
+        cut(*sys.argv[2:5])
+    else:
+        main(sys.argv[1], *(int(x) for x in sys.argv[2:4]))

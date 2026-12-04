@@ -132,32 +132,26 @@ arms["resid-noohc-ppad-sstdiag-fmean-ufsft"] = (
 # ERA5-flux arm (Troy 2026-12-04): the ten surface forcing inputs come from ERA5 5-day means (the flux family every coupled
 # stage feeds the ocean) instead of the UFS store's FV3 fluxes, and the OHC corrector's constant is the one that closes its
 # budget on the training targets, computed before training by derive_unaccounted_heating.py (no model output, no tuning).
-FORCING = "2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1980-2023.zarr"
+FORCING = "2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1994-2023.zarr"
 DERIVED = HERE / "derived_unaccounted_heating.json"
 RECORD = "1994 record (1994-2001 + 2012-2021)"
 
 
 def era5flux(d):
-    """A dataset config with the ERA5 forcing store merged in front of the UFS store (first source wins)."""
-    if "concat" in d:
-        members = d["concat"]
-    else:
-        members = [d]
-    first = []
-    for m in members:
-        sub = dict(m.get("subset", {}))
-        sub.setdefault("start_time", "1994-01-05T18:00:00")
-        sub.setdefault("stop_time", "2023-10-10T18:00:00")
-        first.append({**DATA, "file_pattern": FORCING, "subset": sub})
-    second = [{**m, "subset": dict(f["subset"])} for m, f in zip(members, first)]
+    """A dataset config with the ERA5 forcing store merged in front of the UFS store (first source wins). The forcing
+    store has the UFS store's time axis, so each member keeps its own subset (inference data may not be subset).
+    """
     if "concat" in d:
         return {
             "merge": [
-                {"concat": first, "strict": True},
-                {"concat": second, "strict": True},
+                {
+                    "concat": [{**m, "file_pattern": FORCING} for m in d["concat"]],
+                    "strict": True,
+                },
+                {"concat": [dict(m) for m in d["concat"]], "strict": True},
             ]
         }
-    return {"merge": [first[0], second[0]]}
+    return {"merge": [{**d, "file_pattern": FORCING}, dict(d)]}
 
 
 if DERIVED.exists():

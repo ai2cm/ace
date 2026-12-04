@@ -23,17 +23,11 @@ inference:
     dataset:
       merge:
       - data_path: /climate-default
-        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1980-2023.zarr
+        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1994-2023.zarr
         engine: zarr
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2023-10-10T18:00:00'
       - data_path: /climate-default
         file_pattern: 2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr
         engine: zarr
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2023-10-10T18:00:00'
     num_data_workers: 4
   aggregator:
     log_histograms: false
@@ -51,15 +45,15 @@ train_loader:
     merge:
     - concat:
       - data_path: /climate-default
-        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1980-2023.zarr
+        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1994-2023.zarr
         engine: zarr
-        subset:
+        subset: &id001
           start_time: '1994-01-05T18:00:00'
           stop_time: '2002-01-01T00:00:00'
       - data_path: /climate-default
-        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1980-2023.zarr
+        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1994-2023.zarr
         engine: zarr
-        subset:
+        subset: &id002
           start_time: '2012-01-01T00:00:00'
           stop_time: '2022-01-01T00:00:00'
       strict: true
@@ -67,15 +61,11 @@ train_loader:
       - data_path: /climate-default
         file_pattern: 2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr
         engine: zarr
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2002-01-01T00:00:00'
+        subset: *id001
       - data_path: /climate-default
         file_pattern: 2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr
         engine: zarr
-        subset:
-          start_time: '2012-01-01T00:00:00'
-          stop_time: '2022-01-01T00:00:00'
+        subset: *id002
       strict: true
 validation:
 - name: val_2022_2023
@@ -87,17 +77,14 @@ validation:
     dataset:
       merge:
       - data_path: /climate-default
-        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1980-2023.zarr
+        file_pattern: 2026-12-04-era5-1deg-5day-ocean-forcing-ufs-axis-1994-2023.zarr
         engine: zarr
-        subset:
+        subset: &id003
           start_time: '2022-01-03T18:00:00'
-          stop_time: '2023-10-10T18:00:00'
       - data_path: /climate-default
         file_pattern: 2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr
         engine: zarr
-        subset:
-          start_time: '2022-01-03T18:00:00'
-          stop_time: '2023-10-10T18:00:00'
+        subset: *id003
 optimization:
   use_gradient_accumulation: true
   max_grad_norm: 1.0
