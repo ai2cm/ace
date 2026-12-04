@@ -13,7 +13,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT_PATH=${SCRIPT_DIR#$REPO_ROOT/}
 BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
 cd "$REPO_ROOT"
-JOB="samudra-ufs1deg-${NAME}-oceanonly-30yr-1994"
+JOB="samudra-ufs1deg-${NAME}-oceanonly-${RUN_LABEL:-30yr-1994}"
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --description "UFS 1deg ocean-only full-record rollout (replay fluxes) of ${NAME} (${CKPT_DS}:${CKPT_FILE})" \
   --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
