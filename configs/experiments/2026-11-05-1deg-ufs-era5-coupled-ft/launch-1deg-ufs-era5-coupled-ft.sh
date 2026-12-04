@@ -34,7 +34,7 @@ OCEAN_STATS_DS="${OCEAN_STATS_DS:-01M6F9VRGMY0NYX19R37PRTW92}"     # 1deg UFS 20
 ATMOS_STATS_DS="${ATMOS_STATS_DS:-01KPC6VHH4H3D800KV4VX83KK9}"     # andrep/2026-03-19-era5-1deg-8layer-stats-1990-2019 (both atmospheres' own stats)
 FRAC_DS="${FRAC_DS:?surface-fraction store dataset (era5-1deg-6h-ufs-coupled-fractions-1994-2023)}"
 FRAC_ZARR=2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
-REC="${REC:-}"   # REC=1980: the 1980-record twins (configs *-1980.yaml from make_configs_1980.py; ocean + fraction stores on weka)
+REC="${REC:-}"   # REC=seed<k>: training-seed twins (make_configs_seeds.py); REC=1980: the 1980-record twins (configs *-1980.yaml from make_configs_1980.py; ocean + fraction stores on weka)
 N_GPUS="${N_GPUS:-8}"
 PRIORITY="${PRIORITY:-high}"
 MIN_RUNTIME="${MIN_RUNTIME:-6h}"   # guaranteed time before Beaker may preempt (gantry --min-runtime; 1deg template)
