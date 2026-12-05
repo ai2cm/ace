@@ -26,3 +26,11 @@ SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p5|01M8X712A542795D4V3A9QM2AS
 SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p5|01M8X712A542795D4V3A9QM2AS|running_piC-ic0151-200yr-nofiles|ema_ckpt_0006|urgent|--min-runtime 8h||||titan||||1|
 SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p5|01M8X712A542795D4V3A9QM2AS|running_piC-ic0151-200yr-nofiles|ema_ckpt_0008|urgent|--min-runtime 8h||||titan||||1|
 SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p5|01M8X712A542795D4V3A9QM2AS|running_piC-ic0151-200yr-nofiles|ema_ckpt_0009|urgent|--min-runtime 8h||||titan||||1|
+
+# Paper evals of ema_ckpt_0006, launched by hand (not by the Beaker watcher). From the repo root:
+#   bash ./job_runner/evaluate.sh configs/experiments/SamudrACEv2/coupled jptrap-omuonnull-aadamw --config-dir configs/experiments/SamudrACEv2/eval/coupled/paper
+# Unlaunched run_<tag> rows make the watcher refuse every launch in this file; mark them after launch with queue_evals.py mark.
+SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p35|01M8X70E1JYE8AZ0SZMSMG6ZBE|run_1pct-ic0001-140yr-paper|ema_ckpt_0006|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudracev2-jptrap-paper-eval/coupled/tqwszpis/1pct-ic0001-140yr-paper|||titan||||1
+SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p35|01M8X70E1JYE8AZ0SZMSMG6ZBE|run_1pct-ic0001-40yr-paper|ema_ckpt_0006|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudracev2-jptrap-paper-eval/coupled/tqwszpis/1pct-ic0001-40yr-paper|||titan||||1
+SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p35|01M8X70E1JYE8AZ0SZMSMG6ZBE|run_piC-ic0151-200yr-paper|ema_ckpt_0006|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudracev2-jptrap-paper-eval/coupled/tqwszpis/piC-ic0151-200yr-paper|||titan||||1
+SamudrACEv2-onorcnull_a2p5adamw-jptrap|o0a1rs0-olr0p35|01M8X70E1JYE8AZ0SZMSMG6ZBE|run_piC-ic0244-40yr-paper|ema_ckpt_0006|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudracev2-jptrap-paper-eval/coupled/tqwszpis/piC-ic0244-40yr-paper|||titan||||1
