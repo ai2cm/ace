@@ -74,3 +74,9 @@ SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wai
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_randco2-4xCO2-ic3|ema_ckpt_0002|urgent|--min-runtime 8h||||||||1|
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_randco2-4xCO2-ic3|ema_ckpt_0003|urgent|--min-runtime 8h||||||||1|
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_randco2-4xCO2-ic3|ema_ckpt_0004|urgent|--min-runtime 8h||||||||1|
+
+# Paper MJO eval (prescribed SST + sea ice, -coupled-atmosphere store as in training) of the lifted atmosphere of best_inference_ckpt,
+# launched by hand (not by the Beaker watcher). From the repo root:
+#   job_runner/evaluate.sh configs/experiments/SamudrACE2/coupled/lifted jointpairs --config-dir configs/experiments/SamudrACE2/eval/paper/atmos --lift-coupled-atmosphere
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_piC-ic0330-21yr-mjo-sstblend|best_inference_ckpt|urgent|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/atmos-lifted/p40e5561/piC-ic0330-21yr-mjo-sstblend|||||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|run_piC-ic0330-21yr-mjo-sstblend|best_inference_ckpt|urgent|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/atmos-lifted/b2hrig3c/piC-ic0330-21yr-mjo-sstblend|||||||1|
