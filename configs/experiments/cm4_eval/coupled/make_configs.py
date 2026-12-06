@@ -27,6 +27,20 @@ STATIC_FORCING = (
     "/climate-default/2026-11-05-cm4-abrupt-4xCO2-ensemble-1deg-static-ocean-forcing"
 )
 CO2_4X = 1137.048
+ABRUPT = dict(
+    scenario="abrupt-4xCO2",
+    co2_clause=f"with CO2 held at 4x ({CO2_4X} ppm)",
+    co2_overwrite=(
+        "\n          overwrite:"
+        "\n            constant:"
+        f"\n              carbon_dioxide: {CO2_4X}"
+    ),
+)
+PICONTROL = dict(
+    scenario="piControl",
+    co2_clause="with CO2 from the piControl forcing",
+    co2_overwrite="",
+)
 YEARS = (301, 306, 311)
 PICONTROL_OCEAN_IC = "/climate-default/2026-09-02-cm4-piControl-1deg-ocean-1daily.zarr"
 PICONTROL_ATMOS_IC = (
@@ -48,11 +62,33 @@ ABRUPT_RUN_IC_COMMENT = """\
 # CM4's CMIP6 abrupt-4xCO2 simulation, so the run starts from a 4xCO2 state
 # rather than branching from piControl."""
 
+# Initial conditions from the coupled datasets, made with
+# scripts/data_process/create_coupled_ic.py, so the prognostic
+# surface_temperature (interpolate_sst) and sea-ice-masked ocean fields match
+# the coupled training data rather than the uncoupled stores.
+PICONTROL_COUPLED_IC_DIR = (
+    "/climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic"
+)
+PICONTROL_COUPLED_IC_PREFIX = "piControl-0301-0306-0311"
+PICONTROL_COUPLED_IC_COMMENT = """\
+# daily piControl coupled ocean store and the 6-hourly coupled atmosphere store
+# (scripts/data_process/configs/CM4-abrupt-4xCO2-ensemble-piControl-1deg-coupled-ic.yaml),
+# since most first-of-month start dates are not on the 5-daily training data's
+# time axis. All 36 members' start times are in one file; start_indices
+# selects this member's."""
+ABRUPT_RUN_COUPLED_IC_DIR = "/climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic"
+ABRUPT_RUN_COUPLED_IC_PREFIX = "0251-01-02"
+ABRUPT_RUN_COUPLED_IC_COMMENT = """\
+# daily ocean and 6-hourly atmosphere coupled initial-condition stores
+# extracted from CM4's CMIP6 abrupt-4xCO2 simulation
+# (scripts/data_process/configs/CM4-CMIP6-abrupt-4xCO2-initial-condition-1deg-coupled-ic.yaml),
+# so the run starts from a 4xCO2 state rather than branching from piControl."""
+
 TEMPLATE = """\
 # job_runner/inference.sh configs/experiments/<exper> . \\
 #   --config-dir configs/experiments/cm4_eval/coupled
-# Coupled 1deg abrupt-4xCO2 {description}: {duration} inference from {origin}
-# at {time}, with CO2 held at 4x ({co2} ppm). Initial conditions come from the
+# Coupled 1deg {scenario} {description}: {duration} inference from {origin}
+# at {time}, {co2_clause}. Initial conditions come from the
 {ic_comment}
 # The ocean's exogenous forcings (land_fraction, sea_surface_fraction, deptho,
 # hfgeou) are time-constant, so they come from a small file that repeats them on
@@ -72,10 +108,10 @@ logging:
 initial_condition:
   ocean:
     path: {ocean_ic}
-    engine: zarr
+    engine: {ic_engine}
   atmosphere:
     path: {atmos_ic}
-    engine: zarr
+    engine: {ic_engine}
   start_indices:
     times:
       - "{time}"
@@ -93,21 +129,18 @@ forcing_loader:
           engine: zarr{atmos_repeats}
         - data_path: /climate-default
           file_pattern: 2026-06-19-CM4-piControl-atmosphere-land-1deg-8layer-200yr.zarr
-          engine: zarr{atmos_repeats}
-          overwrite:
-            constant:
-              carbon_dioxide: {co2}
+          engine: zarr{atmos_repeats}{co2_overwrite}
 data_writer:
   ocean:
     save_prediction_files: false
-    save_monthly_files: false
+    save_monthly_files: false{ocean_files}
   atmosphere:
     save_prediction_files: false
-    save_monthly_files: false
+    save_monthly_files: false{atmos_files}
 """
 
 EXTENSION_COMMENT = """
-# Initial conditions and forcing are as in inference-config-cm4-abrupt4xCO2-ic1.yaml,
+# Initial conditions and forcing are as in {member_1_config},
 # except that both forcing datasets are repeated in time to cover 0301-0401:
 # - the piControl atmosphere stores end in 0350, so they are repeated once; the
 #   remaining atmosphere forcings are periodic in the noleap calendar and CO2 is
@@ -133,11 +166,108 @@ HUNDRED_YEAR = dict(
     ocean_repeats="\n      n_repeats: 500",
     atmos_repeats="\n          n_repeats: 2",
 )
+# 150-year run from the CMIP6-like coupled IC with monthly-mean outputs, as
+# inference-config-cm4-cmip6-like-ic-abrupt4xCO2-0251-150yr-monthly.yaml in
+# configs/experiments/cm4-like-am4-1deg-randco2v2-eval/coupled.
+ABRUPT_RUN_150YR_COMMENT = """
+# Both forcing datasets are repeated in time to cover 0251-0401:
+# - the piControl atmosphere stores end in 0350, so they are repeated once; the
+#   remaining atmosphere forcings are periodic in the noleap calendar and CO2 is
+#   {co2_repeat}, so the repeat introduces no discontinuity.
+# - the ocean's time-constant forcings file only spans 150 days on a 5-day
+#   axis, so it is tiled well past the 10951 times needed.
+# experiment_dir is set per run with an override in experiments.txt."""
+PICONTROL_150YR_COMMENT = """
+# Control for inference-config-cm4-cmip6-like-coupled-ic-abrupt4xCO2-0251-150yr-monthly.yaml:
+# the same initial condition, forcing and monthly outputs, except that CO2 is not
+# overwritten."""
+MONTHLY_COMMENT = """
+# Writes monthly means of a subset of the atmosphere and ocean predictions to
+# <experiment_dir>/{atmosphere,ocean}/monthly_mean_predictions.zarr. The results
+# go straight to GCS, so the zarr writer is used: the netCDF monthly writer
+# (save_monthly_files) and log_to_file only support local paths, and the log file
+# is skipped with a warning."""
+MONTHLY_ATMOS_NAMES = [
+    "air_temperature_0",
+    "air_temperature_7",
+    "LHTFLsfc",
+    "SHTFLsfc",
+    "DSWRFsfc",
+    "USWRFsfc",
+    "DLWRFsfc",
+    "ULWRFsfc",
+    "ULWRFtoa",
+    "USWRFtoa",
+    "surface_temperature",
+    "total_frozen_precipitation_rate",
+    "PRATEsfc",
+    "net_energy_flux_toa_into_atmosphere",  # derived
+    "TMP2m",
+]
+MONTHLY_OCEAN_NAMES = [
+    "hfds_total_area",
+    "thetao_0",
+    "thetao_18",
+    "ocean_sea_ice_fraction",
+    "ocean_heat_content",  # derived
+    "ocean_heat_content_tendency",  # derived
+]
+
+
+def _monthly_files_yaml(names: list[str]) -> str:
+    return (
+        "\n    files:"
+        "\n      - label: monthly_mean_predictions"
+        "\n        save_reference: false"
+        "\n        time_coarsen:"
+        "\n          method: monthly_mean"
+        "\n        format:"
+        "\n          name: zarr"
+        "\n        names:" + "".join(f"\n          - {n}" for n in names)
+    )
+
+
+NO_MONTHLY_FILES = dict(ocean_files="", atmos_files="")
+MONTHLY_FILES = dict(
+    ocean_files=_monthly_files_yaml(MONTHLY_OCEAN_NAMES),
+    atmos_files=_monthly_files_yaml(MONTHLY_ATMOS_NAMES),
+)
+# 10950 5-day steps is exactly 150 noleap years; it is not divisible by 4, so
+# 6 steps are kept in memory, as for the 90-day members.
+HUNDRED_FIFTY_YEAR = dict(
+    n_coupled_steps=10950,
+    duration="150-year",
+    steps_comment="150 years of 5-day ocean steps",
+    min_runtime="8h",
+    in_memory=6,
+    ocean_repeats="\n      n_repeats: 500",
+    atmos_repeats="\n          n_repeats: 2",
+)
 PICONTROL_IC = dict(
     origin="piControl",
     ic_comment=PICONTROL_IC_COMMENT,
     ocean_ic=PICONTROL_OCEAN_IC,
     atmos_ic=PICONTROL_ATMOS_IC,
+    ic_engine="zarr",
+)
+PICONTROL_COUPLED_IC = dict(
+    origin="piControl",
+    ic_comment=PICONTROL_COUPLED_IC_COMMENT,
+    ocean_ic=f"{PICONTROL_COUPLED_IC_DIR}/{PICONTROL_COUPLED_IC_PREFIX}_ocean_ic.nc",
+    atmos_ic=f"{PICONTROL_COUPLED_IC_DIR}/{PICONTROL_COUPLED_IC_PREFIX}_atmosphere_ic.nc",
+    ic_engine="netcdf4",
+)
+ABRUPT_RUN_IC = dict(
+    ic_comment=ABRUPT_RUN_IC_COMMENT,
+    ocean_ic=ABRUPT_RUN_OCEAN_IC,
+    atmos_ic=ABRUPT_RUN_ATMOS_IC,
+    ic_engine="zarr",
+)
+ABRUPT_RUN_COUPLED_IC = dict(
+    ic_comment=ABRUPT_RUN_COUPLED_IC_COMMENT,
+    ocean_ic=f"{ABRUPT_RUN_COUPLED_IC_DIR}/{ABRUPT_RUN_COUPLED_IC_PREFIX}_ocean_ic.nc",
+    atmos_ic=f"{ABRUPT_RUN_COUPLED_IC_DIR}/{ABRUPT_RUN_COUPLED_IC_PREFIX}_atmosphere_ic.nc",
+    ic_engine="netcdf4",
 )
 
 
@@ -160,13 +290,22 @@ def abrupt_run_forcing_file() -> str:
     return f"ic_{t.year:04d}-{t.month:02d}-{t.day:02d}.nc"
 
 
-def main():
+def write_configs(
+    picontrol_ic: dict, abrupt_run_ic: dict, member_tag: str, abrupt_run_tag: str
+):
+    """Write the 36 members, the 100-year extension of member 1 and the
+    100-year abrupt run, with the given initial-condition settings.
+
+    Configs are named inference-config-cm4-abrupt4xCO2-{member_tag}{member}.yaml,
+    inference-config-cm4-abrupt4xCO2-{member_tag}1-100yr.yaml and
+    inference-config-cm4-cmip6-like-{abrupt_run_tag}-abrupt4xCO2-0251-100yr.yaml.
+    """
     times = start_times()
     for member, time in enumerate(times, start=1):
         text = TEMPLATE.format(
             description=f"ensemble member {member} of {len(times)}",
             time=format_time(time),
-            co2=CO2_4X,
+            **ABRUPT,
             extra_comment="",
             n_coupled_steps=18,
             duration="90-day",
@@ -177,36 +316,80 @@ def main():
             forcing_file=f"ic_{member:04d}.nc",
             ocean_repeats="",
             atmos_repeats="",
-            **PICONTROL_IC,
+            **picontrol_ic,
+            **NO_MONTHLY_FILES,
         )
-        (HERE / f"inference-config-cm4-abrupt4xCO2-ic{member}.yaml").write_text(text)
+        (
+            HERE / f"inference-config-cm4-abrupt4xCO2-{member_tag}{member}.yaml"
+        ).write_text(text)
     text = TEMPLATE.format(
         description=f"extension of ensemble member 1 of {len(times)}",
         time=format_time(times[0]),
-        co2=CO2_4X,
-        extra_comment=EXTENSION_COMMENT,
+        **ABRUPT,
+        extra_comment=EXTENSION_COMMENT.format(
+            member_1_config=f"inference-config-cm4-abrupt4xCO2-{member_tag}1.yaml"
+        ),
         static_forcing=STATIC_FORCING,
         forcing_file="ic_0001.nc",
         **HUNDRED_YEAR,
-        **PICONTROL_IC,
+        **picontrol_ic,
+        **NO_MONTHLY_FILES,
     )
-    (HERE / "inference-config-cm4-abrupt4xCO2-ic1-100yr.yaml").write_text(text)
+    (HERE / f"inference-config-cm4-abrupt4xCO2-{member_tag}1-100yr.yaml").write_text(
+        text
+    )
     text = TEMPLATE.format(
         description="run",
         origin="CM4's own abrupt-4xCO2 simulation",
         time=format_time(ABRUPT_RUN_START),
-        co2=CO2_4X,
-        ic_comment=ABRUPT_RUN_IC_COMMENT,
+        **ABRUPT,
         extra_comment=ABRUPT_RUN_COMMENT,
         static_forcing=ABRUPT_RUN_STATIC_FORCING,
         forcing_file=abrupt_run_forcing_file(),
-        ocean_ic=ABRUPT_RUN_OCEAN_IC,
-        atmos_ic=ABRUPT_RUN_ATMOS_IC,
         **HUNDRED_YEAR,
+        **abrupt_run_ic,
+        **NO_MONTHLY_FILES,
     )
     (
-        HERE / "inference-config-cm4-cmip6-like-ic-abrupt4xCO2-0251-100yr.yaml"
+        HERE
+        / f"inference-config-cm4-cmip6-like-{abrupt_run_tag}-abrupt4xCO2-0251-100yr.yaml"
     ).write_text(text)
+
+
+def main():
+    # Initialized from the uncoupled stores.
+    write_configs(PICONTROL_IC, ABRUPT_RUN_IC, member_tag="ic", abrupt_run_tag="ic")
+    # Initialized from the coupled datasets (create_coupled_ic.py).
+    write_configs(
+        PICONTROL_COUPLED_IC,
+        ABRUPT_RUN_COUPLED_IC,
+        member_tag="coupled-ic",
+        abrupt_run_tag="coupled-ic",
+    )
+    # 150-year monthly runs from the CMIP6-like coupled IC: abrupt-4xCO2 and
+    # its piControl control.
+    for scenario, tag, co2_repeat, control_comment in [
+        (ABRUPT, "abrupt4xCO2", "overwritten with a constant", ""),
+        (PICONTROL, "piControl", "constant in piControl", PICONTROL_150YR_COMMENT),
+    ]:
+        text = TEMPLATE.format(
+            description="run",
+            origin="CM4's own CMIP6 abrupt-4xCO2 simulation",
+            time=format_time(ABRUPT_RUN_START),
+            **scenario,
+            extra_comment=(
+                ABRUPT_RUN_150YR_COMMENT.format(co2_repeat=co2_repeat)
+                + control_comment
+                + MONTHLY_COMMENT
+            ),
+            static_forcing=ABRUPT_RUN_STATIC_FORCING,
+            forcing_file=abrupt_run_forcing_file(),
+            **HUNDRED_FIFTY_YEAR,
+            **ABRUPT_RUN_COUPLED_IC,
+            **MONTHLY_FILES,
+        )
+        name = f"inference-config-cm4-cmip6-like-coupled-ic-{tag}-0251-150yr-monthly"
+        (HERE / f"{name}.yaml").write_text(text)
 
 
 if __name__ == "__main__":
