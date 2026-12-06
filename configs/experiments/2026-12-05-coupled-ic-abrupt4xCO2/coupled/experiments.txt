@@ -18,19 +18,19 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # 1deg hybrid-residual diagnosed-SST coupled fine-tune with replay (1deg-randco2rs1-fmean-hybridsstdiag-alt-replay; Beaker
 # 01M6F7YWA2VZ6YY4THWQRAGH84): epoch 7 EMA, as in cm4-like-am4-1deg-randco2v2-eval/coupled. results_dataset is pinned to
 # the result of job 01M6KP6V11XZ0ZQZ9QRVA6H29D, which wrote ema_ckpt_0007.
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|ran_inf_cm4-abrupt4xCO2-coupled-ic1|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic2|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic3|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic4|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic5|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic6|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic7|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic8|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic9|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic10|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic11|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic12|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
-hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|inf_submitted_cm4-abrupt4xCO2-coupled-ic13|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic1|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic2|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic3|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic4|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic5|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic6|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic7|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic8|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic9|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic10|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic11|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic12|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
+hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic13|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
 hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic14|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
 hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic15|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
 hybrid1deg-cft-rs1-replay||01M6F7YWA2VZ6YY4THWQRAGH84|run_inf_cm4-abrupt4xCO2-coupled-ic16|ema_ckpt_0007|urgent|--min-runtime 2h||01M6KP6TVCYK4G3F1QX5NVZQS9|ai2/ace|jupiter
