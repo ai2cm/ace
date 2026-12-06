@@ -19,14 +19,14 @@ SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
 
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_1pct-ic0001-130yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|wait_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_1pct-ic0001-130yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0151-200yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0151-200yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
 
 # Paper evals of best_inference_ckpt, launched by hand (not by the Beaker watcher). From the repo root:
 #   job_runner/evaluate.sh configs/experiments/SamudrACE2/coupled jointpairs --config-dir configs/experiments/SamudrACE2/eval/paper/coupled
