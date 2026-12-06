@@ -6,6 +6,7 @@
 # extracted from CM4's CMIP6 abrupt-4xCO2 simulation
 # (scripts/data_process/configs/CM4-CMIP6-abrupt-4xCO2-initial-condition-1deg-coupled-ic.yaml),
 # so the run starts from a 4xCO2 state rather than branching from piControl.
+# Sea-ice masks are the 5-daily training data's.
 # The ocean's exogenous forcings (land_fraction, sea_surface_fraction, deptho,
 # hfgeou) are time-constant, so they come from a small file that repeats them on
 # a 5-day axis starting at the initial time, matching the 5-day ocean step
@@ -35,10 +36,10 @@ logging:
   entity: ai2cm
 initial_condition:
   ocean:
-    path: /climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic/0251-01-02_ocean_ic.nc
+    path: /climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic-5dmask/0251-01-02_ocean_ic.nc
     engine: netcdf4
   atmosphere:
-    path: /climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic/0251-01-02_atmosphere_ic.nc
+    path: /climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic-5dmask/0251-01-02_atmosphere_ic.nc
     engine: netcdf4
   start_indices:
     times:

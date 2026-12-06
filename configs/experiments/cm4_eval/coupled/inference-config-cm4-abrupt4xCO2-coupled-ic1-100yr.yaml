@@ -6,7 +6,7 @@
 # (scripts/data_process/configs/CM4-abrupt-4xCO2-ensemble-piControl-1deg-coupled-ic.yaml),
 # since most first-of-month start dates are not on the 5-daily training data's
 # time axis. All 36 members' start times are in one file; start_indices
-# selects this member's.
+# selects this member's. Sea-ice masks are the 5-daily training data's.
 # The ocean's exogenous forcings (land_fraction, sea_surface_fraction, deptho,
 # hfgeou) are time-constant, so they come from a small file that repeats them on
 # a 5-day axis starting at the initial time, matching the 5-day ocean step
@@ -31,10 +31,10 @@ logging:
   entity: ai2cm
 initial_condition:
   ocean:
-    path: /climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic/piControl-0301-0306-0311_ocean_ic.nc
+    path: /climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic-5dmask/piControl-0301-0306-0311_ocean_ic.nc
     engine: netcdf4
   atmosphere:
-    path: /climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic/piControl-0301-0306-0311_atmosphere_ic.nc
+    path: /climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic-5dmask/piControl-0301-0306-0311_atmosphere_ic.nc
     engine: netcdf4
   start_indices:
     times:

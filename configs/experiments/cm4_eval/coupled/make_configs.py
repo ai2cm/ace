@@ -65,9 +65,12 @@ ABRUPT_RUN_IC_COMMENT = """\
 # Initial conditions from the coupled datasets, made with
 # scripts/data_process/create_coupled_ic.py, so the prognostic
 # surface_temperature (interpolate_sst) and sea-ice-masked ocean fields match
-# the coupled training data rather than the uncoupled stores.
+# the coupled training data rather than the uncoupled stores. The "-5dmask"
+# versions carry the sea-ice masks of the 5-daily training stores (which the
+# checkpoints use) instead of the daily stores' masks, which leave two valid
+# ocean cells NaN in the sea-ice fields.
 PICONTROL_COUPLED_IC_DIR = (
-    "/climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic"
+    "/climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic-5dmask"
 )
 PICONTROL_COUPLED_IC_PREFIX = "piControl-0301-0306-0311"
 PICONTROL_COUPLED_IC_COMMENT = """\
@@ -75,14 +78,15 @@ PICONTROL_COUPLED_IC_COMMENT = """\
 # (scripts/data_process/configs/CM4-abrupt-4xCO2-ensemble-piControl-1deg-coupled-ic.yaml),
 # since most first-of-month start dates are not on the 5-daily training data's
 # time axis. All 36 members' start times are in one file; start_indices
-# selects this member's."""
-ABRUPT_RUN_COUPLED_IC_DIR = "/climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic"
+# selects this member's. Sea-ice masks are the 5-daily training data's."""
+ABRUPT_RUN_COUPLED_IC_DIR = "/climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic-5dmask"
 ABRUPT_RUN_COUPLED_IC_PREFIX = "0251-01-02"
 ABRUPT_RUN_COUPLED_IC_COMMENT = """\
 # daily ocean and 6-hourly atmosphere coupled initial-condition stores
 # extracted from CM4's CMIP6 abrupt-4xCO2 simulation
 # (scripts/data_process/configs/CM4-CMIP6-abrupt-4xCO2-initial-condition-1deg-coupled-ic.yaml),
-# so the run starts from a 4xCO2 state rather than branching from piControl."""
+# so the run starts from a 4xCO2 state rather than branching from piControl.
+# Sea-ice masks are the 5-daily training data's."""
 
 TEMPLATE = """\
 # job_runner/inference.sh configs/experiments/<exper> . \\

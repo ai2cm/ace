@@ -9,8 +9,11 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # (inference-config-cm4-abrupt4xCO2-coupled-ic{1..36}.yaml), and 150-year abrupt-4xCO2
 # and piControl runs from the CMIP6-like coupled IC at 0251-01-02 with monthly-mean
 # outputs, each in its own GCS experiment_dir. Needs the coupled IC files on
-# /climate-default (2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic and
-# 2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic).
+# /climate-default (2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic-5dmask and
+# 2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic-5dmask). Runs
+# from the earlier IC files (without -5dmask) went NaN in the ocean: their sea-ice
+# masks came from the daily coupled stores and left two cells the checkpoints treat
+# as valid NaN in the sea-ice fields.
 
 # 1deg hybrid-residual diagnosed-SST coupled fine-tune with replay (1deg-randco2rs1-fmean-hybridsstdiag-alt-replay; Beaker
 # 01M6F7YWA2VZ6YY4THWQRAGH84): epoch 7 EMA, as in cm4-like-am4-1deg-randco2v2-eval/coupled. results_dataset is pinned to
