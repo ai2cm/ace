@@ -339,6 +339,21 @@ for tag, (ocean_lr, atmos_lr) in FTJOINT_LRS.items():
     )
     write(f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}", fheader, fcfg)
     if tag == "o3e5-a3e6":
+        # Atmosphere-only-budget constant (Troy 2026-12-06): the corrector constant that closes the replay's heat
+        # content change against the flux ACE2.5-CM4-ERA5-6HR delivers over the observed ocean (AMIP run wandb
+        # vspg07v0, training years): -2.76 W/m2. Starts from the FTO stage trained with the same constant.
+        ucfg = copy.deepcopy(fcfg)
+        uohc = ucfg["stepper"]["ocean"]["stepper"]["step"]["config"]["corrector"][
+            "config"
+        ]["ocean_heat_content_correction"]
+        assert uohc["constant_unaccounted_heating"] == -1.7
+        uohc["constant_unaccounted_heating"] = -2.76
+        uheader = fheader.replace(
+            f"# Launch: VARIANT=ftjoint-{tag} OCEAN_DS=<lifted FTO ocean> ./launch.sh",
+            "# Corrector constant -2.76 W/m2 (atmosphere-only budget).\n"
+            f"# Launch: VARIANT=ftjoint-{tag}-uhm2p76 OTAG=ohc-uhm2p76 OCEAN_DS=<lifted FTO ocean> ./launch.sh",
+        )
+        write(f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}-uhm2p76", uheader, ucfg)
         # Training-seed twins (Troy 2026-12-06): seeds 1-3 of the best arm, each from its own seeded chain's FTO ocean
         # (ocean fine-tune and FTO of 2026-11-05-1deg-ufs-era5-coupled-ft/make_configs_seeds.py); the sweep arm is seed 0.
         for k in (1, 2, 3):
