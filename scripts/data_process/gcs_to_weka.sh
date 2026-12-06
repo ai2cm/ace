@@ -86,7 +86,7 @@ cd "$REPO_ROOT" && gantry run \
     --workspace ai2/ace \
     --priority urgent \
     --min-runtime 8h \
-    --cluster ai2/phobos \
+    --cluster ai2/jupiter \
     --dataset-secret google-credentials:/tmp/google_application_credentials.json \
     --gpus 0 \
     --shared-memory 40GiB \
