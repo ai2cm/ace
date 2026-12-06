@@ -409,3 +409,38 @@ for y in (2006, 2007, 2008, 2009):
         HERE
         / f"eval/coupled-evaluator-config-ufs1deg-era5-hindcast-{y}-singleckpt-ace2p5-ice.yaml"
     ).write_text(ih + yaml.safe_dump(icfg, sort_keys=False, width=120))
+
+# 1994-start rollout with the corrector constant from the atmosphere-only budget (Troy 2026-12-06): the constant that
+# closes the replay's heat content change against the flux ACE2.5-CM4-ERA5-6HR delivers over the observed ocean
+# (AMIP run wandb vspg07v0, monthly means, the corrector's own flux formula and open-ocean mask; training years
+# 1994-2001 + 2012-2021): 1.16 - 3.93 = -2.76 W/m2 (ERA5 fluxes -5.88, FV3 -3.32). Inference-only override here.
+UH1994_VALUES = [-2.76]
+src94 = (
+    HERE
+    / "eval/coupled-evaluator-config-ufs1deg-era5-fullrecord-1994-singleckpt-ace2p5.yaml"
+)
+corr94 = yaml.safe_load(
+    (HERE / "coupled/ufs1deg-ohc-uhm1p7-ace2p5cm4-fto-mse-then-alt.yaml").read_text()
+)["stepper"]["ocean"]["stepper"]["step"]["config"]["corrector"]
+assert (
+    corr94["config"]["ocean_heat_content_correction"]["constant_unaccounted_heating"]
+    == -1.7
+)
+head94 = "".join(
+    line for line in src94.read_text().splitlines(keepends=True) if line.startswith("#")
+)
+for uh in UH1994_VALUES:
+    c = copy.deepcopy(corr94)
+    c["config"]["ocean_heat_content_correction"]["constant_unaccounted_heating"] = uh
+    cfg = yaml.safe_load(src94.read_text())
+    cfg["ocean_stepper_override"] = {"corrector": c}
+    tag = "m" + f"{abs(uh):.2f}".rstrip("0").rstrip(".").replace(".", "p")
+    (
+        HERE
+        / f"eval/coupled-evaluator-config-ufs1deg-era5-fullrecord-1994-singleckpt-ace2p5-uh{tag}.yaml"
+    ).write_text(
+        head94
+        + f"# The ocean corrector is overridden at inference with constant_unaccounted_heating {uh:+.2f} W/m2.\n"
+        + yaml.safe_dump(cfg, sort_keys=False, width=120)
+    )
+    print("wrote 1994 uh", tag)
