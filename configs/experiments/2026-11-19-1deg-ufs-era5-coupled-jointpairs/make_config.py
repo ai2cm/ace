@@ -339,6 +339,22 @@ for tag, (ocean_lr, atmos_lr) in FTJOINT_LRS.items():
     )
     write(f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}", fheader, fcfg)
     if tag == "o3e5-a3e6":
+        # Training-seed twins (Troy 2026-12-06): seeds 1-3 of the best arm, each from its own seeded chain's FTO ocean
+        # (ocean fine-tune and FTO of 2026-11-05-1deg-ufs-era5-coupled-ft/make_configs_seeds.py); the sweep arm is seed 0.
+        for k in (1, 2, 3):
+            scfg = copy.deepcopy(fcfg)
+            assert scfg["seed"] == 0
+            scfg["seed"] = k
+            sheader = fheader.replace(
+                f"# Launch: VARIANT=ftjoint-{tag} OCEAN_DS=<lifted FTO ocean> ./launch.sh",
+                f"# Training seed {k}.\n"
+                f"# Launch: VARIANT=ftjoint-{tag}-seed{k} OCEAN_DS=<lifted seed-{k} FTO ocean> ./launch.sh",
+            )
+            write(
+                f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}-seed{k}",
+                sheader,
+                scfg,
+            )
         # ERA5-flux ocean (Troy 2026-12-04): the sweep's best arm for the ocean fine-tuned on ERA5 fluxes. The only
         # config difference is that ocean's corrector constant (-5.88 W/m2, as in its ocean-only and FTO stages).
         ecfg = copy.deepcopy(fcfg)
