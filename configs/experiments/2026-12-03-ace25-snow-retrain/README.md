@@ -41,14 +41,18 @@ Stage 1 saves an EMA checkpoint every 5 epochs and fine-tunes save one every epo
 The rs0 run is the length check: its epoch-15 checkpoint is that seed's stage-1 model, and its
 epoch-45 fine-tunes are compared with its epoch-15 ones against the fine-tune seed spread.
 
-**Checkpoint choice.** Each fine-tune is screened at epochs 10, 15 and 20 (and 5 for the rs0
-fine-tunes) on the trained ramp, 0001-01-02 to 0090-11-13, with 8 ensemble members and without
-field writes (`screen`). A member drifts if, in any calendar decade (0001-0010 to 0081-0090), its
-mean masked snow amount over the `north_of_40S` box of the `snow_season` diagnostics differs from
-CM4's by more than 2 kg/m² of either sign; an epoch is stable only if no member drifts. Among the
-stable screened epochs, the one with the lowest inline 5-year error is selected; if none is
-stable, epoch 20 is taken and the run counts as unstable. The test period
-never enters the choice. The selected checkpoint then runs `1pctco2` (to 0130-11-13),
+**Checkpoint choice.** Each fine-tune is screened at epochs 5, 10, 15 and 20 on the trained ramp,
+0001-01-02 to 0090-11-13, with 8 ensemble members and without field writes (`screen`). A member
+drifts if, in any calendar decade (0001-0010 to 0081-0090), its global-mean `TMP2m` of the `annual`
+diagnostics differs from CM4's by more than 0.2 K or, in the masked-naive arm, its mean masked
+snow amount over the `north_of_40S` box of the `snow_season` diagnostics differs from CM4's by more
+than 2 kg/m² (either sign); an epoch is stable only if no member drifts. The 0.2 K
+threshold separates the 2026-11-23 round's drifting runs from the rest; global means do not show
+that round's snow excursions, so the `TMP2m` check covers climate drift and the snow check snow
+drift. Among the stable screened epochs, the one with the lowest screen
+`time_mean_norm/rmse/channel_mean` is selected (the 5-year inline errors barely vary across
+fine-tune epochs); if none is stable, epoch 20 is taken and the run counts as unstable. The test
+period never enters the choice. The selected checkpoint then runs `1pctco2` (to 0130-11-13),
 `test-restart` (0091-01-01 to 0130-11-12), `picontrol` and `randco2-{1x,2x,4x}co2`.
 
 ## ERA5
