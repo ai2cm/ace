@@ -338,4 +338,21 @@ for tag, (ocean_lr, atmos_lr) in FTJOINT_LRS.items():
         f"# Launch: VARIANT=ftjoint-{tag} OCEAN_DS=<lifted FTO ocean> ./launch.sh\n"
     )
     write(f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}", fheader, fcfg)
+    if tag == "o3e5-a3e6":
+        # ERA5-flux ocean (Troy 2026-12-04): the sweep's best arm for the ocean fine-tuned on ERA5 fluxes. The only
+        # config difference is that ocean's corrector constant (-5.88 W/m2, as in its ocean-only and FTO stages).
+        ecfg = copy.deepcopy(fcfg)
+        ohc = ecfg["stepper"]["ocean"]["stepper"]["step"]["config"]["corrector"][
+            "config"
+        ]["ocean_heat_content_correction"]
+        assert ohc["constant_unaccounted_heating"] == -1.7
+        ohc["constant_unaccounted_heating"] = -5.88
+        eheader = fheader.replace(
+            f"# Launch: VARIANT=ftjoint-{tag} OCEAN_DS=<lifted FTO ocean> ./launch.sh",
+            "# ERA5-flux ocean: corrector constant -5.88 W/m2.\n"
+            f"# Launch: VARIANT=ftjoint-{tag}-era5flux OTAG=ohc-era5flux OCEAN_DS=<lifted FTO ocean> ./launch.sh",
+        )
+        write(
+            f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}-era5flux", eheader, ecfg
+        )
 print("wrote configs")

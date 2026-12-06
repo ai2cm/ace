@@ -23,7 +23,8 @@ SCRIPT_PATH=${SCRIPT_DIR#$REPO_ROOT/}
 BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
 cd "$REPO_ROOT"
 VARIANT="${VARIANT:-}"   # randco2: uncoupled atmosphere batches from the CM4 random-CO2 runs
-JOB="samudra-ufs1deg-era5-ohc-uhm1p7-ace2p5cm4-jointpairs${VARIANT:+-$VARIANT}${TAG:+-$TAG}"
+OTAG="${OTAG:-ohc-uhm1p7}"   # ocean label in the job name (ohc-era5flux: the ERA5-flux ocean)
+JOB="samudra-ufs1deg-era5-${OTAG}-ace2p5cm4-jointpairs${VARIANT:+-$VARIANT}${TAG:+-$TAG}"
 CFG="${SCRIPT_PATH}/ufs1deg-era5-ace2p5cm4-jointpairs${VARIANT:+-$VARIANT}${EXISTING_RESULTS_DS:+-resume}.yaml"
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --description "1deg UFS + ERA5 coupled FT, one-stage joint recipe (ocean / joint pairs / uncoupled ${VARIANT:-ERA5} atmosphere), atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
