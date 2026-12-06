@@ -1,0 +1,52 @@
+# Build config for scripts/data_process/create_coupled_ic.py: the merged ICs of
+# the 36 abrupt-4xCO2 ensemble members (inference-config-cm4-abrupt4xCO2-ic*.yaml
+# start times), all times in one ocean and one atmosphere file. Equal to
+# scripts/data_process/configs/CM4-abrupt-4xCO2-ensemble-piControl-1deg-coupled-ic.yaml
+# at ai2cm/ace 5556d72ba (the build of
+# gs://vcm-ml-intermediate/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic/),
+# except output_directory, which make-coupled-ic-cm4-abrupt4xCO2.sh overrides.
+# That script then sets the masks and NaN pattern to X6's 5-daily training stores.
+# Paths are relative to scripts/data_process.
+coupled_config_path: configs/CM4-piControl-coupled-1deg-1daily-200yr.yaml
+coupled_ocean_zarr: gs://vcm-ml-intermediate/2026-09-02-cm4-piControl-1deg-coupled-1daily-ocean.zarr
+coupled_atmosphere_zarr: gs://vcm-ml-intermediate/2026-09-02-cm4-piControl-1deg-coupled-1daily-atmosphere.zarr
+time:
+  timestamp:
+    - "0301-01-01T00:00:00"
+    - "0301-02-01T00:00:00"
+    - "0301-03-01T00:00:00"
+    - "0301-04-01T00:00:00"
+    - "0301-05-01T00:00:00"
+    - "0301-06-01T00:00:00"
+    - "0301-07-01T00:00:00"
+    - "0301-08-01T00:00:00"
+    - "0301-09-01T00:00:00"
+    - "0301-10-01T00:00:00"
+    - "0301-11-01T00:00:00"
+    - "0301-12-01T00:00:00"
+    - "0306-01-01T00:00:00"
+    - "0306-02-01T00:00:00"
+    - "0306-03-01T00:00:00"
+    - "0306-04-01T00:00:00"
+    - "0306-05-01T00:00:00"
+    - "0306-06-01T00:00:00"
+    - "0306-07-01T00:00:00"
+    - "0306-08-01T00:00:00"
+    - "0306-09-01T00:00:00"
+    - "0306-10-01T00:00:00"
+    - "0306-11-01T00:00:00"
+    - "0306-12-01T00:00:00"
+    - "0311-01-01T00:00:00"
+    - "0311-02-01T00:00:00"
+    - "0311-03-01T00:00:00"
+    - "0311-04-01T00:00:00"
+    - "0311-05-01T00:00:00"
+    - "0311-06-01T00:00:00"
+    - "0311-07-01T00:00:00"
+    - "0311-08-01T00:00:00"
+    - "0311-09-01T00:00:00"
+    - "0311-10-01T00:00:00"
+    - "0311-11-01T00:00:00"
+    - "0311-12-01T00:00:00"
+output_directory: .
+output_prefix: piControl-0301-0306-0311
