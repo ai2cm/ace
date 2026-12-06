@@ -1,0 +1,28 @@
+# python create_coupled_ic.py --config configs/CM4-CMIP6-abrupt-4xCO2-initial-condition-1deg-coupled-ic.yaml
+# (run from scripts/data_process)
+#
+# Initial condition for the 100-year 1deg coupled abrupt-4xCO2 run initialized
+# from CM4's own CMIP6 abrupt-4xCO2 simulation at 0251-01-02
+# (inference-config-cm4-cmip6-like-ic-abrupt4xCO2-0251-100yr.yaml in
+# configs/experiments/cm4_eval/coupled; make_configs.ABRUPT_RUN_START).
+#
+# Taken from the coupled stores of the two-day piControl "bridge" run, so the
+# prognostic surface_temperature (interpolate_sst) and the sea-ice-masked ocean
+# fields match what the coupled model was trained on, merged with the original
+# bridge-run stores for every variable the coupled stores lack.
+#
+# The coupled atmosphere store is named without a "how" suffix, and
+# create_coupled_ic.py only checks for the suffixed name with os.path.exists
+# (which is always False for gs:// paths), so both coupled paths are explicit.
+coupled_config_path: configs/CM4-CMIP6-abrupt-4xCO2-initial-condition-coupled-1deg-1daily.yaml
+coupled_ocean_zarr: gs://vcm-ml-intermediate/2026-11-17-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-1daily-ocean.zarr
+coupled_atmosphere_zarr: gs://vcm-ml-intermediate/2026-11-17-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-1daily-atmosphere.zarr
+time:
+  timestamp:
+    - "0251-01-02T00:00:00"
+# Relative to the working directory: to_netcdf cannot write to gs://. Upload the
+# two files to
+# gs://vcm-ml-intermediate/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic/
+# and copy them to /climate-default with gcs_to_weka.sh.
+output_directory: 2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic
+output_prefix: "0251-01-02"
