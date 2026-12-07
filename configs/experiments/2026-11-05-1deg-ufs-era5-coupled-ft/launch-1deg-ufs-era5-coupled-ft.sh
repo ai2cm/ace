@@ -26,6 +26,7 @@ case "$OCEAN" in
   ohc)   OCEAN_DS_DEFAULT=01M6HWDXRVCZC1W5HFD5WPM19Z; OTAG="ohc-" ;;  # samudra-ufs1deg-resid-ohc-ppad-sstdiag-fmean-ufsft results (wandb 75s8184h)
   ohc-uhm1p7) OCEAN_DS_DEFAULT=01M6HWDXRVCZC1W5HFD5WPM19Z; OTAG="ohc-uhm1p7-" ;;  # same ocean, corrector constant -1.7 W/m2 during coupled training
   ohc-uhm2p76) OCEAN_DS_DEFAULT=01M6HWDXRVCZC1W5HFD5WPM19Z; OTAG="ohc-uhm2p76-" ;;  # same ocean, corrector constant -2.76 W/m2 from the atmosphere-only budget (make_configs_amipuh.py)
+  ohc-stageuh) OCEAN_DS_DEFAULT=""; OTAG="ohc-stageuh-"; : "${OCEAN_DS:?ohc-stageuh needs OCEAN_DS=<-3.32 ocean fine-tune results>}" ;;  # stage-matched constants: ocean FT -3.32 (FV3 budget), coupled -2.76 (atmosphere-only budget)
   ohc-era5flux) OCEAN_DS_DEFAULT=01M8ZNWN8VH730NTCR3D51C4D2; OTAG="ohc-era5flux-" ;;  # ocean fine-tuned on ERA5 5-day-mean forcing, derived corrector constant -5.88 W/m2 (wandb 2og49mhn)
   *) echo "unknown OCEAN $OCEAN"; exit 1 ;;
 esac
