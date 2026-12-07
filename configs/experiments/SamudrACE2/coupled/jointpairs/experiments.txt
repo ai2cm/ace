@@ -19,14 +19,14 @@ SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
 
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_1pct-ic0001-130yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_1pct-ic0001-130yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_1pct-ic0001-130yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_1pct-ic0001-130yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0151-200yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0151-200yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_1pct-ic0001-130yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_1pct-ic0001-130yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_1pct-ic0001-130yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_1pct-ic0001-130yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0001|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0002|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0003|urgent|--min-runtime 8h||||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|ran_piC-ic0151-200yr-nofiles|ema_ckpt_0004|urgent|--min-runtime 8h||||titan||||1|
 
 # Paper evals of best_inference_ckpt, launched by hand (not by the Beaker watcher). From the repo root:
 #   job_runner/evaluate.sh configs/experiments/SamudrACE2/coupled jointpairs --config-dir configs/experiments/SamudrACE2/eval/paper/coupled
@@ -43,9 +43,9 @@ SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0244-40yr-paper|best_inference_ckpt|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/b2hrig3c/piC-ic0244-40yr-paper|||titan||||1
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0276-74yr-tc|best_inference_ckpt|urgent|--min-runtime 7h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/b2hrig3c/piC-ic0276-74yr-tc|||titan||||1
 SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o0a0rs0|01M8Z85AG47YAAE353710JPYEF|ran_piC-ic0330-21yr-mjo|best_inference_ckpt|urgent|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/b2hrig3c/piC-ic0330-21yr-mjo|||titan||||1
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_1pct-ic0001-140yr-paper|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/1pct-ic0001-140yr-paper|||titan||||1
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_1pct-ic0001-40yr-paper|best_inference_ckpt|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/1pct-ic0001-40yr-paper|||titan||||1
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0151-200yr-paper|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0151-200yr-paper|||titan||||1
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0244-40yr-paper|best_inference_ckpt|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0244-40yr-paper|||titan||||1
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0276-74yr-tc|best_inference_ckpt|urgent|--min-runtime 7h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0276-74yr-tc|||titan||||1
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|run_piC-ic0330-21yr-mjo|best_inference_ckpt|urgent|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0330-21yr-mjo|||titan||||1
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_1pct-ic0001-140yr-paper|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/1pct-ic0001-140yr-paper|||titan||||1
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_1pct-ic0001-40yr-paper|best_inference_ckpt|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/1pct-ic0001-40yr-paper|||titan||||1
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0151-200yr-paper|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0151-200yr-paper|||titan||||1
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0244-40yr-paper|best_inference_ckpt|urgent|--min-runtime 5h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0244-40yr-paper|||titan||||1
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0276-74yr-tc|best_inference_ckpt|urgent|--min-runtime 7h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0276-74yr-tc|||titan||||1
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o1a1rs0|01M8Z85X19PRARBPHG4182G9JZ|running_piC-ic0330-21yr-mjo|best_inference_ckpt|urgent|--min-runtime 2h|experiment_dir=gs://vcm-ml-experiments/jamesd/2026-12-05-samudrace2-jointpairs-paper-eval/coupled/6c3lvj39/piC-ic0330-21yr-mjo|||titan||||1
