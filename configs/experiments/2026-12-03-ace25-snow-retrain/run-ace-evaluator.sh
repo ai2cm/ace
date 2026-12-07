@@ -114,7 +114,7 @@ evaluate_selected() {
   local run="$1"
   local ckpt_dataset="$2"
   local epoch="$3"
-  run_evaluator "$run" "$ckpt_dataset" "$epoch" 1pctco2 8h urgent
+  run_evaluator "$run" "$ckpt_dataset" "$epoch" 1pctco2 8h high
   run_evaluator "$run" "$ckpt_dataset" "$epoch" test-restart 8h normal
   run_evaluator "$run" "$ckpt_dataset" "$epoch" picontrol 8h normal
   for level in 1x 2x 4x; do
