@@ -38,18 +38,30 @@ forcing_loader:
     - data_path: /climate-default
       engine: zarr
       file_pattern: 2026-12-07-ufs-replay-sst-on-era5-1deg-6h-1994-2023.zarr
+      subset:
+        start_time: '1994-01-05T18:00:00'
+        stop_time: '2023-10-15T12:00:00'
     - data_path: /climate-default
       engine: zarr
       file_pattern: 2026-11-29-era5-1deg-6h-ufs-coupled-fractions-1980-2025.zarr
+      subset:
+        start_time: '1994-01-05T18:00:00'
+        stop_time: '2023-10-15T12:00:00'
     - data_path: /climate-default
       engine: zarr
       file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
       overwrite:
         multiply_scalar:
           PRMSL: 0.01
+      subset:
+        start_time: '1994-01-05T18:00:00'
+        stop_time: '2023-10-15T12:00:00'
     - data_path: /climate-default
       engine: zarr
       file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
+      subset:
+        start_time: '1994-01-05T18:00:00'
+        stop_time: '2023-10-15T12:00:00'
   num_data_workers: 2
 forward_steps_in_memory: 40
 initial_condition:
