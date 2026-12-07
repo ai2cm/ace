@@ -1,6 +1,7 @@
 # Atmosphere-only run of a CM4-line ACE2.5 atmosphere over the ocean the coupled model sees: surface_temperature = UFS
 # replay sst (5-day stamp held 5 days) in ocean cells, ocean / sea-ice fractions from the UFS coupled-fractions store,
-# historical carbon_dioxide; 1994-01-05 .. 2023-09. For the corrector constant from the atmosphere-only budget
+# historical carbon_dioxide, all in one self-contained forcing store (the inference loader cannot merge stores with
+# different time axes); 1994-01-05 .. 2023-09. For the corrector constant from the atmosphere-only budget
 # (Troy 2026-12-07; the ERA5-SST run is ace2p5-amip-1979-2025-co2-actual). Launch with launch-1deg-era5-ace2p5-amip-ufs-sst.sh.
 aggregator:
   log_global_mean_time_series: true
@@ -34,34 +35,9 @@ data_writer:
 experiment_dir: /results
 forcing_loader:
   dataset:
-    merge:
-    - data_path: /climate-default
-      engine: zarr
-      file_pattern: 2026-12-07-ufs-replay-sst-on-era5-1deg-6h-1994-2023.zarr
-      subset:
-        start_time: '1994-01-05T18:00:00'
-        stop_time: '2023-10-15T12:00:00'
-    - data_path: /climate-default
-      engine: zarr
-      file_pattern: 2026-11-29-era5-1deg-6h-ufs-coupled-fractions-1980-2025.zarr
-      subset:
-        start_time: '1994-01-05T18:00:00'
-        stop_time: '2023-10-15T12:00:00'
-    - data_path: /climate-default
-      engine: zarr
-      file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
-      overwrite:
-        multiply_scalar:
-          PRMSL: 0.01
-      subset:
-        start_time: '1994-01-05T18:00:00'
-        stop_time: '2023-10-15T12:00:00'
-    - data_path: /climate-default
-      engine: zarr
-      file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
-      subset:
-        start_time: '1994-01-05T18:00:00'
-        stop_time: '2023-10-15T12:00:00'
+    data_path: /climate-default
+    engine: zarr
+    file_pattern: 2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr
   num_data_workers: 2
 forward_steps_in_memory: 40
 initial_condition:
