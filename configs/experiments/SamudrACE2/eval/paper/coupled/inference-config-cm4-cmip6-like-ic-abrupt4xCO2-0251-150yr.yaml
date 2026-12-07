@@ -2,9 +2,12 @@
 #   --config-dir configs/experiments/SamudrACE2/eval/paper/coupled
 # Coupled 1deg abrupt-4xCO2 run: 150-year inference from CM4's own abrupt-4xCO2 simulation
 # at 0251-01-02T00:00:00, with CO2 held at 4x (1137.048 ppm). Initial conditions come from the
-# daily ocean and 6-hourly atmosphere initial-condition stores extracted from
-# CM4's CMIP6 abrupt-4xCO2 simulation, so the run starts from a 4xCO2 state
-# rather than branching from piControl.
+# daily ocean and 6-hourly atmosphere coupled initial-condition stores
+# extracted from CM4's CMIP6 abrupt-4xCO2 simulation
+# (scripts/data_process/configs/CM4-CMIP6-abrupt-4xCO2-initial-condition-1deg-coupled-ic.yaml
+# on branch exper/2026-10-29-coupled-replay-abrupt4xCO2, commit 9d03023a8),
+# so the run starts from a 4xCO2 state rather than branching from piControl.
+# Sea-ice masks are the 5-daily training data's.
 # The ocean's exogenous forcings (land_fraction, sea_surface_fraction, deptho,
 # hfgeou) are time-constant, so they come from a small file that repeats them on
 # a 5-day axis starting at the initial time, matching the 5-day ocean step
@@ -23,7 +26,7 @@
 # directory in its override column (space-separated key=value, passed to
 # --override), e.g.
 #   experiment_dir=gs://vcm-ml-experiments/jamesd/<YYYY-MM-DD>-<slug>-paper-eval/coupled/<training wandb run id>/cm4-cmip6-like-ic-abrupt4xCO2-0251-150yr
-n_coupled_steps: 10950  # 150 years of 5-day ocean steps
+n_coupled_steps: 10950  # 150 years of 5-day ocean steps; --min-runtime 8h
 coupled_steps_in_memory: 6
 checkpoint_path: /ckpt.tar
 logging:
@@ -34,11 +37,11 @@ logging:
   entity: ai2cm
 initial_condition:
   ocean:
-    path: /climate-default/2026-11-17-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-ocean-1daily.zarr
-    engine: zarr
+    path: /climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic-5dmask/0251-01-02_ocean_ic.nc
+    engine: netcdf4
   atmosphere:
-    path: /climate-default/2026-11-17-CM4-CMIP6-abrupt-4xCO2-initial-condition-atmosphere-land-1deg-8layer-2day.zarr
-    engine: zarr
+    path: /climate-default/2026-12-05-cm4-cmip6-abrupt-4xCO2-initial-condition-1deg-coupled-ic-5dmask/0251-01-02_atmosphere_ic.nc
+    engine: netcdf4
   start_indices:
     times:
       - "0251-01-02T00:00:00"

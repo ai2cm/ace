@@ -1,9 +1,14 @@
 # job_runner/inference.sh configs/experiments/<exper> . \
 #   --config-dir configs/experiments/SamudrACE2/eval/paper/coupled
 # Coupled 1deg abrupt-4xCO2 ensemble member 8 of 36: 90-day inference from piControl
-# at 0301-08-01T00:00:00, with CO2 held at 4x (1137.048 ppm). Initial conditions come from the
-# daily piControl ocean store and the 6-hourly atmosphere store, since most
-# first-of-month start dates are not on the 5-daily training data's time axis.
+# at 0301-08-01T00:00:00, with CO2 held at 4x (1137.048 ppm). Initial conditions are the
+# merged coupled ICs (daily piControl coupled ocean store and 6-hourly coupled
+# atmosphere store) with the 5-daily training-store sea-ice masks, built by
+# configs/experiments/cm4_eval/coupled/paper/make-coupled-ic-cm4-abrupt4xCO2.sh on branch
+# exper/2026-11-15-coupled-ft-enso-randco2-training (commit 444fa9f91).
+# The merge is needed since most first-of-month start dates are not on the 5-daily training data's
+# time axis. All 36 members' start times are in one file; start_indices
+# selects this member's.
 # The ocean's exogenous forcings (land_fraction, sea_surface_fraction, deptho,
 # hfgeou) are time-constant, so they come from a small file that repeats them on
 # a 5-day axis starting at the initial time, matching the 5-day ocean step
@@ -21,11 +26,11 @@ logging:
   entity: ai2cm
 initial_condition:
   ocean:
-    path: /climate-default/2026-09-02-cm4-piControl-1deg-ocean-1daily.zarr
-    engine: zarr
+    path: /climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic-5dmask/piControl-0301-0306-0311_ocean_ic.nc
+    engine: netcdf4
   atmosphere:
-    path: /climate-default/2026-06-19-CM4-piControl-atmosphere-land-1deg-8layer-200yr.zarr
-    engine: zarr
+    path: /climate-default/2026-12-05-cm4-abrupt-4xCO2-ensemble-1deg-coupled-ic-5dmask/piControl-0301-0306-0311_atmosphere_ic.nc
+    engine: netcdf4
   start_indices:
     times:
       - "0301-08-01T00:00:00"
