@@ -4,9 +4,10 @@
 # configs/experiments/cm4_eval/coupled/evaluator-config-piC-ic0151-200yr-{maps,amoc}.yaml
 # in one rollout, regional ocean writers replaced by global maps: zarr writers, global
 # monthly ocean maps (sst, hfds_total_area, sea ice), tropical Pacific monthly surface
-# fluxes and wind stress, 5-day vo_0..18 on the 26.5N Atlantic row (AMOC). Prediction
-# only: CM4 targets are read from their GCS stores. Single-job wall clock is close to the
-# 8 h Beaker cap.
+# fluxes and wind stress, 5-day vo_0..18 on the 26.5N Atlantic row (AMOC), monthly
+# thetao_k (fig 10 piControl noise floor, Ross Sea section), 5-day mld_wright97 south
+# of 50S, 160-300E. Prediction only: CM4 targets are read from their GCS stores.
+# Single-job wall clock is close to the 8 h Beaker cap.
 # experiment_dir is not set here: each experiments.txt row must set a unique GCS
 # directory in its override column (space-separated key=value, passed to
 # --override), e.g.
@@ -51,7 +52,7 @@ data_writer:
     save_monthly_files: false
     files:
       - label: ocean_maps_monthly
-        names: [sst, hfds_total_area, sea_ice_volume, ocean_sea_ice_fraction]
+        names: [sst, hfds_total_area, sea_ice_volume, ocean_sea_ice_fraction, thetao_0, thetao_1, thetao_2, thetao_3, thetao_4, thetao_5, thetao_6, thetao_7, thetao_8, thetao_9, thetao_10, thetao_11, thetao_12, thetao_13, thetao_14, thetao_15, thetao_16, thetao_17, thetao_18]
         time_coarsen:
           method: monthly_mean
         save_reference: false
@@ -62,6 +63,13 @@ data_writer:
                 vo_10, vo_11, vo_12, vo_13, vo_14, vo_15, vo_16, vo_17, vo_18]
         lat_extent: [26.0, 27.0]  # one 1-degree row, centre nearest RAPID 26.5N
         lon_extent: [255.0, 355.0]  # Gulf of Mexico to Africa; land at both ends, no lon-0 wrap
+        save_reference: false
+        format:
+          name: zarr
+      - label: mld_southern_5daily
+        names: [mld_wright97]
+        lat_extent: [-90.0, -50.0]  # Southern Ocean south of 50S
+        lon_extent: [160.0, 300.0]  # Ross Sea and Amundsen-Bellingshausen sector
         save_reference: false
         format:
           name: zarr
