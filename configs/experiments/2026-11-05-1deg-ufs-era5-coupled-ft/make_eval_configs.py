@@ -444,3 +444,27 @@ for uh in UH1994_VALUES:
         + yaml.safe_dump(cfg, sort_keys=False, width=120)
     )
     print("wrote 1994 uh", tag)
+
+# The same -2.76 override for the 1980-start rollout and the 2002-2011 hindcasts (Troy 2026-12-07: run the -2.76
+# model through all the evals).
+for name in ["fullrecord-1980"] + [f"hindcast-{y}" for y in range(2002, 2012)]:
+    s = (
+        HERE
+        / f"eval/coupled-evaluator-config-ufs1deg-era5-{name}-singleckpt-ace2p5.yaml"
+    )
+    c = copy.deepcopy(corr94)
+    c["config"]["ocean_heat_content_correction"]["constant_unaccounted_heating"] = -2.76
+    cfg = yaml.safe_load(s.read_text())
+    cfg["ocean_stepper_override"] = {"corrector": c}
+    head = "".join(
+        line for line in s.read_text().splitlines(keepends=True) if line.startswith("#")
+    )
+    (
+        HERE
+        / f"eval/coupled-evaluator-config-ufs1deg-era5-{name}-singleckpt-ace2p5-uhm2p76.yaml"
+    ).write_text(
+        head
+        + "# The ocean corrector is overridden at inference with constant_unaccounted_heating -2.76 W/m2.\n"
+        + yaml.safe_dump(cfg, sort_keys=False, width=120)
+    )
+print("wrote -2.76 1980 + hindcast configs")
