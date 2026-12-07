@@ -116,6 +116,59 @@ def test_time_mean_aggregator_constant_offset():
     np.testing.assert_allclose(ds["correction_map-a"].values, -3.0)
 
 
+def _signed_and_magnitude_logs(delta: torch.Tensor, ops: LatLonOperations):
+    n_time = delta.size(1)
+    time_mean = CorrectionDeltaTimeMeanAggregator(ops)
+    time_mean.record_batch({"a": delta})
+    series = CorrectionDeltaMeanAggregator(ops, n_timesteps=n_time)
+    series.record_batch({"a": delta}, i_time_start=0)
+    return time_mean.get_logs(label=""), series.get_dataset()
+
+
+def test_signed_correction_mean_carries_sign_and_value():
+    # opposite constant deltas: the signed mean flips sign, the magnitude does
+    # not, in both the time-mean scalar and the per-step series
+    ops = get_ops()
+    pos_logs, pos_ds = _signed_and_magnitude_logs(constant_tensor(0.25), ops)
+    neg_logs, neg_ds = _signed_and_magnitude_logs(constant_tensor(-0.25), ops)
+
+    assert pos_logs["correction_mean/a"] == pytest.approx(0.25)
+    assert neg_logs["correction_mean/a"] == pytest.approx(-0.25)
+    assert pos_logs["correction_magnitude/a"] == pytest.approx(0.25)
+    assert neg_logs["correction_magnitude/a"] == pytest.approx(0.25)
+
+    np.testing.assert_allclose(pos_ds["weighted_correction_mean-a"].values, 0.25)
+    np.testing.assert_allclose(neg_ds["weighted_correction_mean-a"].values, -0.25)
+    for ds in (pos_ds, neg_ds):
+        np.testing.assert_allclose(ds["weighted_correction_magnitude-a"].values, 0.25)
+
+
+def test_signed_correction_mean_masked_cells_dropped():
+    # an off-mask NaN cell drops out of the signed scalar and the signed series
+    mask = torch.ones(NY, NX)
+    mask[1, 1] = 0
+    ops = get_ops(masks={"mask_a": mask})
+    delta = constant_tensor(-0.5)
+    delta[:, :, 1, 1] = float("nan")
+    logs, ds = _signed_and_magnitude_logs(delta, ops)
+    assert logs["correction_mean/a"] == pytest.approx(-0.5)
+    assert logs["correction_magnitude/a"] == pytest.approx(0.5)
+    np.testing.assert_allclose(ds["weighted_correction_mean-a"].values, -0.5)
+    np.testing.assert_allclose(ds["weighted_correction_magnitude-a"].values, 0.5)
+
+
+def test_signed_correction_mean_cancels_where_magnitude_does_not():
+    # a delta of alternating sign across cells has zero signed mean but a
+    # non-zero magnitude under uniform area weights
+    delta = constant_tensor(1.0)
+    delta[..., ::2] = -1.0
+    agg = CorrectionDeltaTimeMeanAggregator(get_ops())
+    agg.record_batch({"a": delta})
+    logs = agg.get_logs(label="")
+    assert logs["correction_mean/a"] == pytest.approx(0.0)
+    assert logs["correction_magnitude/a"] == pytest.approx(1.0)
+
+
 def test_time_mean_aggregator_masked_cells_do_not_poison_scalars():
     mask = torch.ones(NY, NX)
     mask[1, 1] = 0
@@ -172,6 +225,14 @@ def test_time_mean_aggregator_maps_off_by_default():
     assert "correction_magnitude/a" in logs
     assert not any(key.startswith("correction_map") for key in logs)
     assert len(agg.get_dataset()) == 0
+
+
+def test_time_mean_aggregator_maps_only_logs_no_scalars():
+    agg = CorrectionDeltaTimeMeanAggregator(
+        get_ops(), record_scalars=False, record_maps=True
+    )
+    agg.record_batch({"a": constant_tensor(1.0)})
+    assert set(agg.get_logs(label="")) == {"correction_map/a"}
 
 
 def test_mean_aggregator_constant_offset_series():
@@ -300,12 +361,14 @@ def test_evaluator_aggregator_logs_correction_metrics(tmp_path):
 
     summary = agg.get_summary_logs()
     assert summary["time_mean_norm/correction_magnitude/a"] == pytest.approx(0.5)
+    assert summary["time_mean_norm/correction_mean/a"] == pytest.approx(0.5)
     assert "time_mean_norm/correction_magnitude/b" not in summary
     # existing metrics are unaffected
     assert "time_mean_norm/rmse/a" in summary
 
     series_keys = {key for log in inference_logs for key in log}
     assert "mean_norm/weighted_correction_magnitude/a" in series_keys
+    assert "mean_norm/weighted_correction_mean/a" in series_keys
     assert "mean_norm/weighted_correction_std/a" in series_keys
     assert "mean_norm/weighted_correction_magnitude/b" not in series_keys
     # the existing mean_norm series is still reported
