@@ -190,11 +190,13 @@ class TrainConfig:
         validate_using_ema: Whether to validate and perform inference using
             the EMA model.
         checkpoint_save_epochs: How often to save epoch-based checkpoints,
-            if save_checkpoint is True. If None, checkpoints are only saved
+            if save_checkpoint is True: a Slice of epochs, or a list of epoch
+            numbers (e.g. [1, 5, 10, 20]). If None, checkpoints are only saved
             for the most recent epoch
             (and the best epochs if validate_using_ema == False).
         ema_checkpoint_save_epochs: How often to save epoch-based EMA checkpoints,
-            if save_checkpoint is True. If None, EMA checkpoints are only saved
+            if save_checkpoint is True: a Slice of epochs, or a list of epoch
+            numbers (e.g. [1, 5, 10, 20]). If None, EMA checkpoints are only saved
             for the most recent epoch
             (and the best epochs if validate_using_ema == True).
         log_train_every_n_batches: How often to log batch_loss during training.
@@ -244,8 +246,8 @@ class TrainConfig:
     )
     ema: EMAConfig = dataclasses.field(default_factory=lambda: EMAConfig())
     validate_using_ema: bool = False
-    checkpoint_save_epochs: Slice | None = None
-    ema_checkpoint_save_epochs: Slice | None = None
+    checkpoint_save_epochs: Slice | list[int] | None = None
+    ema_checkpoint_save_epochs: Slice | list[int] | None = None
     log_train_every_n_batches: int = 100
     train_evaluation_samples: int = 1000
     checkpoint_every_n_batches: int = 1000

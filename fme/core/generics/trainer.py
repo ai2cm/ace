@@ -160,10 +160,10 @@ class TrainConfigProtocol(Protocol):
     def segment_epochs(self) -> int | None: ...
 
     @property
-    def checkpoint_save_epochs(self) -> Slice | None: ...
+    def checkpoint_save_epochs(self) -> Slice | list[int] | None: ...
 
     @property
-    def ema_checkpoint_save_epochs(self) -> Slice | None: ...
+    def ema_checkpoint_save_epochs(self) -> Slice | list[int] | None: ...
 
     @property
     def evaluate_before_training(self) -> bool: ...
@@ -962,8 +962,10 @@ def count_parameters(modules: torch.nn.ModuleList) -> int:
 
 
 def epoch_checkpoint_enabled(
-    epoch: int, max_epochs: int, save_epochs: Slice | None
+    epoch: int, max_epochs: int, save_epochs: Slice | list[int] | None
 ) -> bool:
     if save_epochs is None:
         return False
+    if isinstance(save_epochs, list):
+        return epoch in save_epochs and epoch <= max_epochs
     return epoch in range(max_epochs + 1)[save_epochs.slice]
