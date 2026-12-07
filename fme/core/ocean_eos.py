@@ -99,13 +99,15 @@ def mixed_layer_depth(
     """Density-threshold mixed layer depth [m], positive down.
 
     ``rho = wright97_anomaly(S=so, theta=thetao, p=0)``; the MLD is where
-    ``rho_k - rho_ref`` first exceeds ``delta_rho_threshold`` below
-    ``ref_layer``, linearly interpolated between the centres of the levels'
-    wet parts, ``(idepth_k + min(idepth_{k+1}, deptho)) / 2``, as MOM6 MLD_003
-    takes layer centres from layer thicknesses. So
-    ``center_depth[ref_layer] < MLD <= deptho``, also in a partial bottom cell.
-    ``deptho`` where it never does; NaN where an input is non-finite at a level
-    with ``mask_k > 0``.
+    ``rho_k - rho_ref`` first exceeds ``delta_rho_threshold`` on a wet level
+    (``mask_k > 0`` and ``idepth_k < deptho``) below ``ref_layer``, linearly
+    interpolated between the centres of the levels' wet parts,
+    ``(idepth_k + min(idepth_{k+1}, deptho)) / 2``, as MOM6 MLD_003 takes layer
+    centres from layer thicknesses. So ``center_depth[ref_layer] < MLD <=
+    deptho``, also in a partial bottom cell, and a level with ``mask_k > 0``
+    whose top is at or below ``deptho`` never sets the MLD. ``deptho`` where no
+    wet level crosses; NaN where an input is non-finite at a level with
+    ``mask_k > 0``.
 
     Args:
         thetao: Potential temperature [degC], ``(..., nz)``.
@@ -124,13 +126,12 @@ def mixed_layer_depth(
     wet_center_depth = 0.5 * (idepth[:-1] + wet_bottom)
     density_diff = rho - rho[..., ref_layer : ref_layer + 1]
     mask = mask.expand(density_diff.shape)
+    wet = (mask > 0) & (idepth[:-1] < deptho.unsqueeze(-1))
     mld = torch.full_like(density_diff[..., 0], float("nan"))
     not_yet_crossed = torch.ones_like(mld, dtype=torch.bool)
     for k in range(ref_layer + 1, n_levels):
         crossed_here = (
-            (density_diff[..., k] > delta_rho_threshold)
-            & not_yet_crossed
-            & (mask[..., k] > 0)
+            (density_diff[..., k] > delta_rho_threshold) & not_yet_crossed & wet[..., k]
         )
         dprev = density_diff[..., k - 1]
         frac = (delta_rho_threshold - dprev) / (density_diff[..., k] - dprev)
