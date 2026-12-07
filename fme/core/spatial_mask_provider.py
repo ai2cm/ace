@@ -1,6 +1,5 @@
 import abc
 import logging
-import re
 from typing import Any, TypeVar
 
 import torch
@@ -13,8 +12,7 @@ from fme.core.spatial_masking import (
     StaticSpatialMasking,
 )
 from fme.core.typing_ import TensorMapping
-
-LEVEL_PATTERN = re.compile(r"_(\d+)$")
+from fme.core.vertical_names import parse_vertical_varname
 
 
 class SpatialMaskProviderABC(abc.ABC):
@@ -127,10 +125,9 @@ class SpatialMaskProvider(SpatialMaskProviderABC):
         if mask_name in self.masks:
             return self.masks[mask_name]
         # level specific for 3D vars
-        match = LEVEL_PATTERN.search(name)
-        if match:
-            level = int(match.group(1))
-            mask_name = f"mask_{level}"
+        parsed = parse_vertical_varname(name)
+        if parsed is not None:
+            mask_name = f"mask_{parsed.level}"
             return self.masks.get(mask_name, None)
         # 2D mask or None
         return self.masks.get("mask_2d", None)

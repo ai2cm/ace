@@ -1,18 +1,15 @@
-import re
-
 import dacite
 import pytest
 import torch
 
 import fme
 from fme.core.spatial_masking import StaticSpatialMasking, StaticSpatialMaskingConfig
+from fme.core.vertical_names import parse_vertical_varname
 
 DEVICE = fme.get_device()
 
 
 class _Mask:
-    LEVEL_PATTERN = re.compile(r"_(\d+)$")
-
     def __init__(
         self,
         mask_2d: torch.Tensor | None = None,
@@ -24,13 +21,12 @@ class _Mask:
     def get_mask_tensor_for(self, name: str) -> torch.Tensor | None:
         if name == "mask_ignored":
             return None
-        match = self.LEVEL_PATTERN.search(name)
-        if match:
+        parsed = parse_vertical_varname(name)
+        if parsed is not None:
             # 3D variable
             if self.mask_3d is None:
                 return None
-            level = int(match.group(1))
-            return self.mask_3d.select(dim=-1, index=level)
+            return self.mask_3d.select(dim=-1, index=parsed.level)
         else:
             # 2D variable
             return self.mask_2d
