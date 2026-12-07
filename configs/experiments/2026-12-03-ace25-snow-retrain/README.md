@@ -73,11 +73,62 @@ All scripts run from this directory; W&B group `ace25-snow-retrain`, outputs und
    `./run-dry-run.sh screen <dataset>` from the dry-run results.
 2. `./run-ace-train.sh [run ...]`: the nine stage-1 runs, named `<arm>-rs<seed>`.
 3. `./run-ace-finetune.sh <arm>-rs<seed>-ep<epoch>-ft<seed> <stage-1 dataset> ...`.
-4. `./run-ace-evaluator.sh [filter]`, after adding the fine-tunes' result datasets at its bottom.
+4. `bash -c 'source ./run-ace-evaluator.sh; <function> <run> <dataset> ...'`, with
+   `screen_checkpoints`, `evaluate_selected` or `evaluate_era5` (see the script's header).
 
 ## Runs
 
-Result datasets are recorded here as the jobs finish.
+Result datasets are each experiment's last job's; preempted jobs resumed from their own checkpoints
+as new jobs in the same experiment. Each fine-tune starts from its stage-1 run's result dataset,
+except the `cm4-masked-naive-rs0-ep15` ones, which start from `01M9029B9HZQ6NYZF56WXGWDCC`, a copy
+of that run's `ema_ckpt_0015.tar` made while it continued to epoch 45.
 
 | run | Beaker experiment | result dataset |
 |---|---|---|
+| `cm4-masked-naive-rs0` (45 epochs) | `01M8YH2K35MKE5P9GZ0WGGC668` | `01M92GHNH4DHX7T5SFNSWWZQJC` |
+| `cm4-masked-naive-rs1` | `01M8YH2S66Y0KQCPH50H0NBTMX` | `01M8YH2S6AA4MSEEMMDQ8SEW3G` |
+| `cm4-masked-naive-rs2` | `01M8YH30027QQKPX5N1HWXJTQ0` | `01M8YH300BZKWWJC513CA8A8K7` |
+| `cm4-masked-naive-rs3` | `01M8YH36VKV8T51KYAK5PEE5AX` | `01M8YH36VXXKQ55YP6WP45KKR6` |
+| `cm4-control-rs0` | `01M8YH3D7NZ9P85CJZ9GZ3S623` | `01M8YH3D7Z1M7H14Z67GZANJVD` |
+| `cm4-control-rs1` | `01M8YH3KG6XE70V6KEBCBY9573` | `01M8YH3KGCP2F9AB9FAE3GVN4N` |
+| `era5-masked-naive-rs0` | `01M8YH3SQTQ33D8EMPNQ4DX10D` | `01M8YH3SR6C3GFGVE663QBBNDA` |
+| `era5-masked-naive-rs1` | `01M8YH408NQ9Y9BGGT000FMTYS` | `01M8YH408WVA4T4G764YB10M0N` |
+| `era5-control-rs0` | `01M8YH46WA80PBV9G95DHNWFW5` | `01M8YH46WJPS1W7QFVRMGG6ZDK` |
+| `cm4-masked-naive-rs0-ep15-ft0` | `01M902AAFQFV3C04ZVHE2Y15J1` | `01M92GRCB21S7PTGGHW8QS73WN` |
+| `cm4-masked-naive-rs0-ep15-ft1` | `01M91J4B7GR44T8JRMQ52P41ZF` | `01M94KW1ZSYX8SXSX2Q2BS35G5` |
+| `cm4-masked-naive-rs0-ep45-ft0` | `01M93KBP5EY40XA9PPFQSHMXTR` | `01M95FJ2QT00FMZWRNQ61R1CWJ` |
+| `cm4-masked-naive-rs0-ep45-ft1` | `01M93KBXWR5H9Q85QF2W2QB7BJ` | `01M95FKXDXTYQ99T7MZEH5PFZN` |
+| `cm4-masked-naive-rs1-ep15-ft0` | `01M90066D1VP36FDGQNJ7HXTQM` | `01M91RKCW1ENJ24RJYS504X8HD` |
+| `cm4-masked-naive-rs1-ep15-ft1` | `01M91J4G6NFZQCQB6SJ5EMBMNZ` | `01M9567K5E5ET32DGEVE5MGCE5` |
+| `cm4-masked-naive-rs2-ep15-ft0` | `01M901Z9FG4PX5SP8WKKVSB206` | `01M91E47BPW0ST1RRVRF0WYCJW` |
+| `cm4-masked-naive-rs2-ep15-ft1` | `01M91J4N6E9D52XSHSZG0JV41V` | `01M9567WT3SS0S3DC7SN1Y7GXY` |
+| `cm4-masked-naive-rs3-ep15-ft0` | `01M900SFSD21KHB8D0MGWGEF9F` | `01M900SFSPJMFPM7QNZ88VPS11` |
+| `cm4-masked-naive-rs3-ep15-ft1` | `01M91J4T79763PN83134VZ1D01` | `01M94PVKCXAFRNXJJNFGRTC8KX` |
+| `cm4-control-rs0-ep15-ft0` | `01M8ZZVSHYDZ1SP8WGK5SPCJE2` | `01M91ZF29AVZTPJG5APAMFVP8W` |
+| `cm4-control-rs1-ep15-ft0` | `01M900SPKTXHV2DDNGTJT89EJG` | `01M900SPM6CDTPDFYKQQANJB36` |
+| `era5-masked-naive-rs0-ep40-ft0` | `01M905GHKAG4DZHAQY84RMKAFF` | `01M905GHKHD9M6KX2SN7M6ARJM` |
+| `era5-masked-naive-rs1-ep40-ft0` | `01M9056T2982GDAJ6CRPJJ4PSY` | `01M9056T2EPJGJBEDFRC24RCKA` |
+| `era5-control-rs0-ep40-ft0` | `01M91J4ZG6WP1Z5DJTQJ8PPPQA` | `01M91J4ZGCBHTF4ZMQ09T9NZ50` |
+
+## Selected checkpoints
+
+Each CM4 fine-tune's evaluated checkpoint is `training_checkpoints/ema_ckpt_<epoch>.tar` in its
+result dataset, chosen by the rule under **Checkpoint choice** from the 48 screens. Screen error is
+`time_mean_norm/rmse/channel_mean` over 0001-0090. Every fine-tune had at least one stable epoch;
+the three unstable screens were all from stage-1 seed rs2 (ft0 epoch 20, ft1 epochs 15 and 20). The
+ERA5 fine-tunes are evaluated at epoch 10, fixed in advance.
+
+| fine-tune | stable epochs | selected epoch | screen error |
+|---|---|---|---|
+| `cm4-masked-naive-rs0-ep15-ft0` | 5, 10, 15, 20 | 15 | 0.0202 |
+| `cm4-masked-naive-rs0-ep15-ft1` | 5, 10, 15, 20 | 15 | 0.0178 |
+| `cm4-masked-naive-rs0-ep45-ft0` | 5, 10, 15, 20 | 20 | 0.0146 |
+| `cm4-masked-naive-rs0-ep45-ft1` | 5, 10, 15, 20 | 10 | 0.0210 |
+| `cm4-masked-naive-rs1-ep15-ft0` | 5, 10, 15, 20 | 5 | 0.0153 |
+| `cm4-masked-naive-rs1-ep15-ft1` | 5, 10, 15, 20 | 5 | 0.0141 |
+| `cm4-masked-naive-rs2-ep15-ft0` | 5, 10, 15 | 5 | 0.0162 |
+| `cm4-masked-naive-rs2-ep15-ft1` | 5, 10 | 5 | 0.0167 |
+| `cm4-masked-naive-rs3-ep15-ft0` | 5, 10, 15, 20 | 10 | 0.0157 |
+| `cm4-masked-naive-rs3-ep15-ft1` | 5, 10, 15, 20 | 5 | 0.0207 |
+| `cm4-control-rs0-ep15-ft0` | 5, 10, 15, 20 | 20 | 0.0136 |
+| `cm4-control-rs1-ep15-ft0` | 5, 10, 15, 20 | 10 | 0.0183 |

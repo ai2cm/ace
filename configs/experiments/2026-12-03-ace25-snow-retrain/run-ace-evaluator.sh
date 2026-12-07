@@ -4,8 +4,8 @@
 #
 # CM4 scenarios (configs cm4-<arm>-<scenario>-evaluator.yaml):
 #   screen           the trained ramp 0001-01-02 to 0090-11-13, no field writes;
-#                    fine-tune epochs 10, 15 and 20 of every run (plus 5 on the
-#                    length-check seed); picks each run's checkpoint
+#                    fine-tune epochs 5, 10, 15 and 20 of every run; picks each
+#                    run's checkpoint
 #   1pctco2          the ramp 0001-01-02 to 0130-11-13 (test period 0091-0130)
 #   test-restart     the test period from CM4's 0091-01-01 state to 0130-11-12
 #   picontrol        the 40-year tail 0311-0351
@@ -133,6 +133,6 @@ evaluate_era5() {
 
 # Stage-2 result datasets (README), added as the fine-tunes finish; launch each
 # with a filter so earlier lines are not resubmitted.
-#   screen_checkpoints <run> <dataset> 10 15 20
+#   screen_checkpoints <run> <dataset> 5 10 15 20
 #   evaluate_selected <run> <dataset> <selected epoch>
 #   evaluate_era5 <run> <dataset>
