@@ -354,6 +354,47 @@ for tag, (ocean_lr, atmos_lr) in FTJOINT_LRS.items():
             f"# Launch: VARIANT=ftjoint-{tag}-uhm2p76 OTAG=ohc-uhm2p76 OCEAN_DS=<lifted FTO ocean> ./launch.sh",
         )
         write(f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}-uhm2p76", uheader, ucfg)
+        # UFS SST in the uncoupled atmosphere batches (Troy 2026-12-08). The ERA5 uncoupled batches put the atmosphere
+        # over the ERA5 SST and ERA5 surface fractions, while the coupled batches put it over the replay ocean, whose
+        # SST is 0.16 K warmer. Here the uncoupled batches see what the coupled ones see: surface_temperature is the
+        # replay SST in ocean cells (2026-12-07-ufs-replay-sst-on-era5 store, ERA5 elsewhere) and the fractions are the
+        # coupled ones. Merge takes a variable from the first source that has it. The replay SST limits these batches
+        # to the coupled training periods (1994-2001, 2012-2021) instead of ERA5 from 1940. Otherwise the -2.76 config.
+        tcfg = copy.deepcopy(ucfg)
+        coupled = [
+            c["atmosphere"]["merge"] for c in tcfg["train_loader"]["dataset"]["concat"]
+        ]
+        n_sources = len(coupled[0])
+        assert all(len(m) == n_sources for m in coupled)
+        ufs_sst = {
+            "data_path": "/climate-default",
+            "file_pattern": "2026-12-07-ufs-replay-sst-on-era5-1deg-6h-1994-2023.zarr",
+            "engine": "zarr",
+        }
+        tcfg["train_loader_uncoupled_atmosphere"]["dataset"] = {
+            "merge": [
+                {
+                    "concat": [
+                        {**ufs_sst, "subset": copy.deepcopy(m[0]["subset"])}
+                        for m in coupled
+                    ]
+                }
+            ]
+            + [
+                {"concat": [copy.deepcopy(m[i]) for m in coupled]}
+                for i in range(n_sources)
+            ]
+        }
+        theader = uheader.replace(
+            "uncoupled ERA5 batches", "uncoupled batches over the replay SST"
+        ).replace(
+            f"VARIANT=ftjoint-{tag}-uhm2p76", f"VARIANT=ftjoint-{tag}-uhm2p76-ufssst"
+        )
+        write(
+            f"ufs1deg-era5-ace2p5cm4-jointpairs-ftjoint-{tag}-uhm2p76-ufssst",
+            theader,
+            tcfg,
+        )
         # Training-seed twins (Troy 2026-12-06): seeds 1-3 of the best arm, each from its own seeded chain's FTO ocean
         # (ocean fine-tune and FTO of 2026-11-05-1deg-ufs-era5-coupled-ft/make_configs_seeds.py); the sweep arm is seed 0.
         for k in (1, 2, 3):
