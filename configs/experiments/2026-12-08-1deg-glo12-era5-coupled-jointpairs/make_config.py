@@ -61,7 +61,9 @@ def stamp_on_or_after(day: str) -> str:
 
 INLINE_STARTS = [
     stamp_on_or_after(d)
-    for d in ("2022-06-03", "2022-12-01", "2023-06-01", "2023-12-01")
+    # 8 starts (a multiple of the 8 GPUs), 80 days apart; the last 350-day
+    # rollout ends 2024-11-29, inside the training period
+    for d in pd.date_range("2022-06-03", periods=8, freq="80D").strftime("%Y-%m-%d")
 ]
 
 
