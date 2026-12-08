@@ -116,9 +116,10 @@ class SingleModuleStepConfig(StepConfigABC):
             from fields before normalization and restoring them after
             denormalization. Supports shared (single reference field) or
             per-channel removal, with optional extra input channels.
-        co2_band_olr_input: Optional replacement of the CO2 input channel
-            with a Step-derived, normalized estimate of the clear-sky outgoing
-            longwave flux in the CO2 band. See ``CO2BandOLRInputConfig``.
+        co2_band_olr_input: Optional Step-derived, normalized estimate of the
+            clear-sky outgoing longwave flux in the CO2 band, given to the
+            network in place of the CO2 input channel or as an additional
+            channel. See ``CO2BandOLRInputConfig``.
         input_dropout: Optional training-time input channel dropout. When set,
             a random subset of input channels is zeroed on each optimized
             training step, with the same mask broadcast across the whole
@@ -394,11 +395,14 @@ class SingleModuleStep(StepABC):
             if config.co2_band_olr_input is not None
             else None
         )
-        # Synthetic GMR channels are packed alongside real inputs so they
-        # flow through the packer and channel-mask machinery uniformly.
+        # Synthetic GMR and band-flux channels are packed alongside real
+        # inputs so they flow through the packer and channel-mask machinery
+        # uniformly.
         packed_in_names = (
             list(config.in_names) + self._global_mean_removal.extra_channel_names
         )
+        if config.co2_band_olr_input is not None:
+            packed_in_names += config.co2_band_olr_input.extra_channel_names
         # Build the runtime masking object once; build raises loud on a typo'd
         # group variable name (packed_in_names is the full maskable set: inputs
         # plus GMR extra sentinels).
@@ -790,8 +794,8 @@ def step_with_adjustments(
             ``StepperState``; the other fields (e.g. ``random_state``) pass
             through unchanged. Pass-through unchanged when no corrector is set.
         normalized_input_overrides: Optional function mapping the denormalized
-            input to already-normalized tensors that replace the named
-            channels of the network input.
+            input to already-normalized tensors that replace, or are added
+            as, the named channels of the network input.
 
     Returns:
         A ``StepOutput`` carrying the denormalized data at the next time step,
@@ -814,7 +818,7 @@ def step_with_adjustments(
         input_norm = normalizer.normalize(input)
     if normalized_input_overrides is not None:
         # Step-derived channels are computed from the denormalized input and
-        # arrive already normalized, replacing the named input channels.
+        # arrive already normalized, replacing or adding the named channels.
         input_norm = {**input_norm, **normalized_input_overrides(input)}
     output_norm = network_calls(input_norm)
     if residual_names is not None:

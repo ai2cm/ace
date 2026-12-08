@@ -1,10 +1,18 @@
+import dataclasses
 import math
 
 import pytest
 import torch
 
+import fme
 from fme.core.coordinates import HybridSigmaPressureCoordinate
-from fme.core.normalizer import StandardNormalizer
+from fme.core.normalizer import (
+    NetworkAndLossNormalizationConfig,
+    NormalizationConfig,
+    StandardNormalizer,
+)
+from fme.core.registry import ModuleSelector
+from fme.core.step.args import StepArgs
 from fme.core.step.co2_band_olr import (
     SPECTROSCOPIC_DECAY,
     CO2BandOLRInputConfig,
@@ -12,7 +20,13 @@ from fme.core.step.co2_band_olr import (
     co2_band_olr,
     planck_flux_density,
 )
-from fme.core.step.single_module import step_with_adjustments
+from fme.core.step.single_module import (
+    SingleModuleStep,
+    SingleModuleStepConfig,
+    step_with_adjustments,
+)
+from fme.core.step.step import StepSelector
+from fme.core.testing import get_dataset_info
 
 AK = [1.0, 5119.9, 13881.3, 19343.5, 20087.1, 15596.7, 8880.5, 3057.3, 0.0]
 BK = [0.0, 0.0, 0.0054, 0.0597, 0.2035, 0.4384, 0.6806, 0.8739, 1.0]
@@ -87,9 +101,17 @@ def test_config_requires_inputs_to_be_in_names():
         config.build(coordinate, ["global_mean_co2", "surface_temperature"])
 
 
-def test_step_replaces_co2_channel_with_normalized_flux():
+def test_additional_channel_name_must_not_be_an_input():
+    with pytest.raises(ValueError, match="co2_band_olr"):
+        CO2BandOLRInputConfig(mean=50.0, std=10.0, replace_co2=False).validate_names(
+            ["global_mean_co2", "surface_temperature", "PRESsfc", "co2_band_olr"]
+        )
+
+
+@pytest.mark.parametrize("replace_co2", [True, False])
+def test_step_gives_network_the_normalized_flux(replace_co2: bool):
     coordinate = HybridSigmaPressureCoordinate(ak=torch.tensor(AK), bk=torch.tensor(BK))
-    config = CO2BandOLRInputConfig(mean=50.0, std=10.0)
+    config = CO2BandOLRInputConfig(mean=50.0, std=10.0, replace_co2=replace_co2)
     names = [
         "global_mean_co2",
         "surface_temperature",
@@ -125,6 +147,73 @@ def test_step_replaces_co2_channel_with_normalized_flux():
         normalized_input_overrides=derived.normalized_overrides,
     )
     expected = (derived.flux(input) - 50.0) / 10.0
-    torch.testing.assert_close(seen["global_mean_co2"], expected)
-    assert seen["global_mean_co2"].std() > 0  # varies per column
+    if replace_co2:
+        assert config.extra_channel_names == []
+        flux_name = "global_mean_co2"
+        assert "co2_band_olr" not in seen
+    else:
+        assert config.extra_channel_names == ["co2_band_olr"]
+        flux_name = "co2_band_olr"
+        torch.testing.assert_close(seen["global_mean_co2"], input["global_mean_co2"])
+    torch.testing.assert_close(seen[flux_name], expected)
+    assert seen[flux_name].std() > 0  # varies per column
     torch.testing.assert_close(seen["PRESsfc"], input["PRESsfc"])
+
+
+@pytest.mark.parametrize("replace_co2", [True, False])
+def test_built_step_has_the_expected_input_channels(replace_co2: bool):
+    in_names = [
+        "global_mean_co2",
+        "surface_temperature",
+        "PRESsfc",
+    ] + [f"air_temperature_{k}" for k in range(8)]
+    out_names = ["surface_temperature", "PRESsfc"]
+    means = {name: 250.0 for name in in_names}
+    means.update({"global_mean_co2": 400e-6, "PRESsfc": 1.0e5})
+    stds = {name: 10.0 for name in in_names}
+    stds.update({"global_mean_co2": 50e-6, "PRESsfc": 1.0e3})
+    selector = StepSelector(
+        type="single_module",
+        config=dataclasses.asdict(
+            SingleModuleStepConfig(
+                builder=ModuleSelector(
+                    type="SphericalFourierNeuralOperatorNet",
+                    config={"scale_factor": 1, "embed_dim": 4, "num_layers": 2},
+                ),
+                in_names=in_names,
+                out_names=out_names,
+                normalization=NetworkAndLossNormalizationConfig(
+                    network=NormalizationConfig(means=means, stds=stds),
+                ),
+                co2_band_olr_input=CO2BandOLRInputConfig(
+                    mean=50.0, std=10.0, replace_co2=replace_co2
+                ),
+            ),
+        ),
+    )
+    device = fme.get_device()
+    img_shape = (8, 16)
+    step = selector.get_step(
+        get_dataset_info(
+            img_shape=img_shape,
+            vertical_coordinate=HybridSigmaPressureCoordinate(
+                ak=torch.tensor(AK), bk=torch.tensor(BK)
+            ),
+            device=device,
+        ),
+        lambda _: None,
+    )
+    assert isinstance(step, SingleModuleStep)
+    expected_names = in_names if replace_co2 else in_names + ["co2_band_olr"]
+    assert step.in_packer.names == expected_names
+    assert set(step.input_names) == set(in_names)
+    input = {
+        name: means[name] + stds[name] * torch.rand(2, *img_shape, device=device)
+        for name in in_names
+    }
+    output = step.step(
+        args=StepArgs(input=input, next_step_input_data={}, labels=None),
+    ).output
+    for name in out_names:
+        assert output[name].shape == (2, *img_shape)
+        assert torch.isfinite(output[name]).all()

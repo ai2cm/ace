@@ -128,13 +128,16 @@ def co2_band_olr(
 @dataclasses.dataclass
 class CO2BandOLRInputConfig:
     """
-    Replace the CO2 network input with a Step-derived estimate of the
-    clear-sky outgoing longwave flux in the CO2 band.
+    Give the network a Step-derived estimate of the clear-sky outgoing
+    longwave flux in the CO2 band, replacing the CO2 input or alongside it.
 
-    The channel named ``co2_name`` stays in the step's ``in_names`` (so the
-    data requirements and channel count are unchanged), but the value the
-    network receives in that channel is the normalized band flux, computed
-    each step from the step's input temperatures, surface pressure and CO2.
+    The normalized band flux is computed each step from the step's input
+    temperatures, surface pressure and CO2. With ``replace_co2`` (the
+    default) the channel named ``co2_name`` stays in the step's ``in_names``
+    (so the data requirements and channel count are unchanged) but the
+    network receives the band flux in that channel. Otherwise the network
+    receives CO2 unchanged and the band flux as one additional input channel
+    named ``channel_name``.
 
     Parameters:
         mean: Mean of the band flux over training data, in W m^-2, used to
@@ -150,6 +153,10 @@ class CO2BandOLRInputConfig:
             center, in cm^-1. Must exceed the half-width over which CO2 is
             opaque, about 80 cm^-1 at 280 ppmv and 94 cm^-1 at 1120 ppmv for
             a 1000 hPa surface.
+        replace_co2: Whether the band flux replaces the CO2 input channel
+            (True) or is appended as an additional input channel (False).
+        channel_name: Name of the additional input channel when
+            ``replace_co2`` is False.
     """
 
     mean: float
@@ -159,6 +166,13 @@ class CO2BandOLRInputConfig:
     surface_pressure_name: str = "PRESsfc"
     air_temperature_prefix: str = "air_temperature_"
     band_half_width: float = 100.0
+    replace_co2: bool = True
+    channel_name: str = "co2_band_olr"
+
+    @property
+    def extra_channel_names(self) -> list[str]:
+        """Names of the input channels added beyond the step's in_names."""
+        return [] if self.replace_co2 else [self.channel_name]
 
     def __post_init__(self):
         if self.std <= 0:
@@ -168,6 +182,11 @@ class CO2BandOLRInputConfig:
         return [f"{self.air_temperature_prefix}{k}" for k in range(n_layers)]
 
     def validate_names(self, in_names: list[str]) -> None:
+        if not self.replace_co2 and self.channel_name in in_names:
+            raise ValueError(
+                f"co2_band_olr_input channel_name '{self.channel_name}' must "
+                "not be in in_names"
+            )
         for name in (
             self.co2_name,
             self.surface_temperature_name,
@@ -196,7 +215,7 @@ class CO2BandOLRInputConfig:
 
 
 class CO2BandOLRInput:
-    """Computes the normalized CO2-band flux that replaces the CO2 input."""
+    """Computes the normalized CO2-band flux given to the network."""
 
     def __init__(
         self,
@@ -232,4 +251,6 @@ class CO2BandOLRInput:
             input: Denormalized step inputs.
         """
         normalized = (self.flux(input) - self._config.mean) / self._config.std
-        return {self._config.co2_name: normalized}
+        if self._config.replace_co2:
+            return {self._config.co2_name: normalized}
+        return {self._config.channel_name: normalized}
