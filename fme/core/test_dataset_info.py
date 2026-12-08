@@ -8,6 +8,7 @@ import torch
 from fme.core.area_weights_provider import (
     AreaWeightsProvider,
     AreaWeightsProviderABC,
+    LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
 )
 from fme.core.coordinates import (
@@ -493,7 +494,9 @@ def _area_weights_dataset_info(
 
 def _area_weights_provider(seed: int = 0) -> AreaWeightsProvider:
     torch.manual_seed(seed)
-    return AreaWeightsProvider(torch.rand(4, 8, device=get_device()))
+    return AreaWeightsProvider(
+        torch.rand(4, 8, device=get_device()), torch.rand(4, 8, device=get_device())
+    )
 
 
 def test_dataset_info_area_weights_provider_round_trip():
@@ -546,19 +549,34 @@ def test_get_gridded_operations_without_area_weights_provider():
     )
 
 
+def test_assert_compatible_with_ignores_area_weights_provider():
+    info_a = _area_weights_dataset_info(_area_weights_provider(0))
+    info_a.assert_compatible_with(_area_weights_dataset_info(_area_weights_provider(1)))
+    info_a.assert_compatible_with(_area_weights_dataset_info(None))
+
+
 @pytest.mark.parametrize(
-    "a, b, compatible",
+    "state, expected_type",
     [
-        pytest.param(_area_weights_provider(0), _area_weights_provider(0), True),
-        pytest.param(_area_weights_provider(0), None, True),
-        pytest.param(None, _area_weights_provider(0), True),
-        pytest.param(_area_weights_provider(0), _area_weights_provider(1), False),
+        (None, type(NullAreaWeightsProvider)),
+        ({"area_weights": torch.rand(4, 8)}, LegacyAreaWeightsProvider),
+        (
+            {"areacello": torch.rand(4, 8), "sea_surface_fraction": torch.rand(4, 8)},
+            AreaWeightsProvider,
+        ),
     ],
 )
-def test_assert_compatible_with_area_weights_provider(a, b, compatible):
-    info_a, info_b = _area_weights_dataset_info(a), _area_weights_dataset_info(b)
-    if compatible:
-        info_a.assert_compatible_with(info_b)
-    else:
-        with pytest.raises(IncompatibleDatasetInfo, match="area_weights_provider"):
-            info_a.assert_compatible_with(info_b)
+def test_from_state_restores_provider_by_format(state, expected_type):
+    dataset_info_state = _area_weights_dataset_info(None).get_state()
+    dataset_info_state["area_weights_provider"] = state
+    reloaded = DatasetInfo.from_state(dataset_info_state)
+    assert type(reloaded.area_weights_provider) is expected_type
+
+
+def test_with_area_weights_provider():
+    provider = _area_weights_provider()
+    dataset_info = _area_weights_dataset_info(None)
+    replaced = dataset_info.with_area_weights_provider(provider)
+    assert replaced.area_weights_provider == provider
+    assert replaced == _area_weights_dataset_info(provider)
+    assert dataset_info.area_weights_provider is NullAreaWeightsProvider

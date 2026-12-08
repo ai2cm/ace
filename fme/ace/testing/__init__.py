@@ -5,6 +5,7 @@ from .fv3gfs_data import (
     FV3GFSData,
     MonthlyReferenceData,
     StatsData,
+    add_ocean_area_statics,
     get_nd_dataset,
     save_nd_netcdf,
     save_scalar_netcdf,

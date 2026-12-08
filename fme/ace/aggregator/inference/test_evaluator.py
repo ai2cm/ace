@@ -165,12 +165,18 @@ def test_logs_regression():
         "mean_norm/weighted_std_gen/a",
         "mean_norm/weighted_bias/a",
     ]
+    # area weighting keys are logged once, with the first slice's scalars
+    area_weighting_keys = {
+        "mean/area_weighting/cos_lat",
+        "mean/reduction_area_m2/a",
+        "mean_norm/area_weighting/cos_lat",
+        "mean_norm/reduction_area_m2/a",
+    }
     for log in logs:
         for key in expected_step_keys:
             assert key in log, key
-        assert len(log) == len(expected_step_keys), set(log).difference(
-            expected_step_keys
-        )
+        assert set(log).difference(expected_step_keys) <= area_weighting_keys
+    assert area_weighting_keys <= set(logs[-1])
 
     summary_logs = agg.get_summary_logs()
     for key, value in summary_logs.items():

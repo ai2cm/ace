@@ -13,13 +13,20 @@ from fme.ace.data_loading.inference import InferenceInitialConditionIndices
 from fme.ace.inference.data_writer.main import DataWriterConfig
 from fme.ace.inference.inference import ForcingDataLoaderConfig
 from fme.ace.stepper import StepperOverrideConfig
+from fme.ace.testing import add_ocean_area_statics
+from fme.core.area_weights_provider import AreaWeightsProviderABC
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.logging_utils import LoggingConfig
 from fme.core.registry.corrector import CorrectorSelector
 from fme.core.registry.module import ModuleSelector
 from fme.core.testing import mock_wandb
 from fme.coupled.data_loading.inference import CoupledForcingDataLoaderConfig
-from fme.coupled.data_loading.test_data_loader import create_coupled_data_on_disk
+from fme.coupled.data_loading.test_data_loader import (
+    N_LAT,
+    N_LON,
+    create_coupled_data_on_disk,
+)
+from fme.coupled.dataset_info import CoupledDatasetInfo
 from fme.coupled.inference.data_writer import CoupledDataWriterConfig
 from fme.coupled.inference.evaluator import (
     StandaloneComponentCheckpointsConfig,
@@ -34,6 +41,7 @@ from fme.coupled.inference.inference import (
 )
 from fme.coupled.inference.test_evaluator import (
     _create_dataset_info_for_stepper,
+    ocean_area_statics,
     save_coupled_stepper,
     save_coupled_stepper_with_ema,
     seed_negative_values,
@@ -63,6 +71,7 @@ def _setup(
     seed_negative_atmosphere_variable: str | None = None,
     ocean_save_step_diagnostics: bool = False,
     atmosphere_save_step_diagnostics: bool = False,
+    ocean_area_weights_provider: AreaWeightsProviderABC | None = None,
 ):
     all_ocean_names = set(ocean_in_names + ocean_out_names)
     all_atmos_names = set(atmos_in_names + atmos_out_names)
@@ -107,6 +116,13 @@ def _setup(
         ocean_spatial_mask_provider=mock_data.ocean.spatial_mask_provider,
         atmos_spatial_mask_provider=mock_data.atmosphere.spatial_mask_provider,
     ).dataset_info
+    if ocean_area_weights_provider is not None:
+        dataset_info = CoupledDatasetInfo(
+            ocean=dataset_info.ocean.with_area_weights_provider(
+                ocean_area_weights_provider
+            ),
+            atmosphere=dataset_info.atmosphere,
+        )
     checkpoint_path = save_coupled_stepper(
         tmp_path,
         ocean_in_names=ocean_in_names,
@@ -332,6 +348,61 @@ def test_inference(
             "lat": mock_data.img_shape[0],
             "lon": mock_data.img_shape[1],
         }
+
+
+@pytest.mark.parametrize(
+    "checkpoint_has_provider, empty_ocean_forcing",
+    [(False, False), (True, False), (True, True)],
+)
+def test_inference_area_weights_come_from_checkpoint(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    checkpoint_has_provider: bool,
+    empty_ocean_forcing: bool,
+):
+    """Aggregators use the checkpoint's ocean area weights, with or without
+    an ocean forcing store; a checkpoint without them gets latitude weights
+    even when the ocean store holds areacello and sea_surface_fraction."""
+    areacello, sea_surface_fraction, provider = ocean_area_statics((N_LAT, N_LON))
+    config, mock_data, _ = _setup(
+        ocean_in_names=["o_prog", "sst", "a_diag"]
+        + ([] if empty_ocean_forcing else ["mask_0"]),
+        ocean_out_names=["o_prog", "sst", "o_diag"],
+        atmos_in_names=[
+            "a_prog",
+            "surface_temperature",
+            "forcing_var",
+            "ocean_fraction",
+        ],
+        atmos_out_names=["a_prog", "surface_temperature", "a_diag"],
+        tmp_path=tmp_path,
+        n_coupled_steps=2,
+        coupled_steps_in_memory=2,
+        n_initial_conditions=1,
+        empty_ocean_forcing=empty_ocean_forcing,
+        ocean_area_weights_provider=provider if checkpoint_has_provider else None,
+    )
+    if not checkpoint_has_provider:
+        add_ocean_area_statics(
+            os.path.join(mock_data.ocean.data_dir, "data.nc"),
+            areacello,
+            sea_surface_fraction,
+        )
+    logged_providers: list = []
+    monkeypatch.setattr(
+        "fme.coupled.inference.inference.log_area_weighting", logged_providers.append
+    )
+    config_filename = tmp_path / "config.yaml"
+    with open(config_filename, "w") as f:
+        yaml.dump(dataclasses.asdict(config), f)
+    with mock_wandb() as wandb:
+        wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
+        main(yaml_config=str(config_filename))
+    assert len(logged_providers) == 1
+    if checkpoint_has_provider:
+        assert logged_providers[0] == provider
+    else:
+        assert logged_providers[0].is_null
 
 
 @pytest.mark.parametrize(

@@ -42,8 +42,14 @@ from fme.ace.stepper.time_length_probabilities import (
     TimeLengthProbabilities,
     TimeLengthProbability,
 )
-from fme.ace.testing import DimSizes, FV3GFSData, MonthlyReferenceData
+from fme.ace.testing import (
+    DimSizes,
+    FV3GFSData,
+    MonthlyReferenceData,
+    add_ocean_area_statics,
+)
 from fme.core import metrics
+from fme.core.area_weights_provider import AreaWeightsProvider, AreaWeightsProviderABC
 from fme.core.coordinates import (
     DimSize,
     HybridSigmaPressureCoordinate,
@@ -96,6 +102,7 @@ def save_plus_one_stepper(
     multi_call: MultiCallConfig | None = None,
     derived_forcings: DerivedForcingsConfig | None = None,
     corrector: AtmosphereCorrectorConfig | None = None,
+    area_weights_provider: AreaWeightsProviderABC | None = None,
 ):
     if multi_call is None:
         all_names = list(set(in_names).union(out_names))
@@ -170,6 +177,7 @@ def save_plus_one_stepper(
             vertical_coordinate=vertical_coordinate,
             timestep=timestep,
             variable_metadata=variable_metadata,
+            area_weights_provider=area_weights_provider,
         )
         stepper = config.get_stepper(
             dataset_info=dataset_info,
@@ -288,6 +296,84 @@ def test_inference_plus_one_model(
         save_monthly_files=False,  # requires timestep == 6h
         timestep=datetime.timedelta(days=20),
     )
+
+
+@pytest.mark.parametrize("checkpoint_has_provider", [False, True])
+def test_evaluator_area_weights_come_from_checkpoint(
+    tmp_path: pathlib.Path, checkpoint_has_provider: bool
+):
+    """Reductions use the checkpoint's area weights; a checkpoint without them
+    gets latitude weights even when the store holds areacello and
+    sea_surface_fraction."""
+    nlat, nlon = 16, 32
+    rng = np.random.default_rng(0)
+    areacello = 1e10 * (0.5 + rng.random((nlat, nlon)))
+    sea_surface_fraction = rng.random((nlat, nlon))
+    sea_surface_fraction[:, 0] = 0.0
+    dim_sizes = DimSizes(
+        n_time=3,
+        horizontal=[DimSize("lat", nlat), DimSize("lon", nlon)],
+        nz_interface=4,
+    )
+    stepper_path = tmp_path / "stepper"
+    save_plus_one_stepper(
+        stepper_path,
+        ["var"],
+        ["var"],
+        mean=0.0,
+        std=1.0,
+        data_shape=dim_sizes.shape_nd,
+        area_weights_provider=(
+            AreaWeightsProvider(
+                torch.as_tensor(areacello), torch.as_tensor(sea_surface_fraction)
+            )
+            if checkpoint_has_provider
+            else None
+        ),
+    )
+    data = FV3GFSData(
+        path=tmp_path,
+        names=["var"],
+        dim_sizes=dim_sizes,
+        timestep_days=TIMESTEP.total_seconds() / 86400,
+        save_vertical_coordinate=False,
+    )
+    if not checkpoint_has_provider:
+        add_ocean_area_statics(data.data_filename, areacello, sea_surface_fraction)
+    config = InferenceEvaluatorConfig(
+        experiment_dir=str(tmp_path),
+        n_forward_steps=2,
+        checkpoint_path=str(stepper_path),
+        logging=LoggingConfig(
+            log_to_screen=False, log_to_file=False, log_to_wandb=True
+        ),
+        loader=data.inference_data_loader_config,
+        data_writer=DataWriterConfig(
+            save_prediction_files=False,
+            save_monthly_files=False,
+            files=[FileWriterConfig("autoregressive")],
+        ),
+        forward_steps_in_memory=1,
+        allow_incompatible_dataset=True,
+    )
+    config_filename = tmp_path / "config.yaml"
+    with open(config_filename, "w") as f:
+        yaml.dump(dataclasses.asdict(config), f)
+    with mock_wandb() as wandb:
+        wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
+        main(yaml_config=str(config_filename))
+        first_log = wandb.get_logs()[0]
+
+    if checkpoint_has_provider:
+        assert first_log["inference/mean/area_weighting/per_name"] == 1.0
+        np.testing.assert_allclose(
+            first_log["inference/mean/reduction_area_m2/var"],
+            (areacello * sea_surface_fraction).sum(),
+            rtol=1e-5,
+        )
+    else:
+        assert first_log["inference/mean/area_weighting/cos_lat"] == 1.0
+        assert "inference/mean/area_weighting/per_name" not in first_log
 
 
 @pytest.mark.parametrize("n_forward_steps", [2, int(30 / 20 * 36)])

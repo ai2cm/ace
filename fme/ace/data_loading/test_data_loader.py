@@ -1328,7 +1328,9 @@ def _global_properties():
         timestep=timestep,
         is_remote=False,
         all_labels=None,
-        area_weights_provider=AreaWeightsProvider(torch.rand(n_lat, n_lon)),
+        area_weights_provider=AreaWeightsProvider(
+            torch.rand(n_lat, n_lon), torch.rand(n_lat, n_lon)
+        ),
     )
 
 

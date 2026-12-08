@@ -144,6 +144,21 @@ class StatsData:
         return self.path / "stats-std.nc"
 
 
+def add_ocean_area_statics(
+    filename: pathlib.Path | str,
+    areacello: np.ndarray,
+    sea_surface_fraction: np.ndarray,
+) -> None:
+    """Add time-independent areacello and sea_surface_fraction on (lat, lon)
+    to a netCDF file in place.
+    """
+    with xr.open_dataset(filename, decode_timedelta=False) as ds:
+        ds = ds.load()
+    ds["areacello"] = (("lat", "lon"), areacello)
+    ds["sea_surface_fraction"] = (("lat", "lon"), sea_surface_fraction)
+    ds.to_netcdf(filename, mode="w")
+
+
 @dataclasses.dataclass
 class FV3GFSData:
     path: pathlib.Path

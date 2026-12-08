@@ -346,14 +346,15 @@ def _dataset_with_area_weights(
 
 
 def test_merged_area_weights_provider():
-    p = AreaWeightsProvider(torch.rand(2, 3))
-    q = AreaWeightsProvider(2 * p.area_weights)
+    areacello, sea_surface_fraction = torch.rand(2, 3), torch.rand(2, 3)
+    p = AreaWeightsProvider(areacello, sea_surface_fraction)
+    q = AreaWeightsProvider(2 * areacello, sea_surface_fraction)
     null = NullAreaWeightsProvider
     for providers, expected in [
         ((null, null), null),
         ((null, p), p),
         ((p, null), p),
-        ((p, AreaWeightsProvider(p.area_weights.clone())), p),
+        ((p, AreaWeightsProvider(areacello.clone(), sea_surface_fraction)), p),
     ]:
         merged = MergedXarrayDataset(
             [

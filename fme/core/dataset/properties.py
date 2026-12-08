@@ -57,7 +57,7 @@ class DatasetProperties:
             self.timestep,
             self.is_remote,
             self.all_labels,
-            area_weights_provider=self.area_weights_provider.localize(),
+            area_weights_provider=self.area_weights_provider,
         )
 
     def update(self, other: "DatasetProperties", strict: bool = True):

@@ -1,17 +1,26 @@
+import logging
+
 import pytest
 import torch
 
 from fme.core.area_weights_provider import (
+    PER_CELL_AREA_NAMES,
     AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
+    area_weighting_label,
     area_weights_provider_from_state,
+    is_per_cell_area,
 )
 from fme.core.constants import SPHERE_AREA_M2
 from fme.core.coordinates import HEALPixCoordinates, LatLonCoordinates
 from fme.core.device import get_device
-from fme.core.spatial_mask_provider import SpatialMaskProvider
+from fme.core.spatial_mask_provider import NullSpatialMaskProvider, SpatialMaskProvider
 
 NLAT, NLON = 4, 8
+PER_CELL_NAME = "hfds_total_area"
+OCEAN_NAME = "sst"
 
 
 def _coordinates() -> LatLonCoordinates:
@@ -21,67 +30,151 @@ def _coordinates() -> LatLonCoordinates:
 
 
 def _statics() -> tuple[torch.Tensor, torch.Tensor]:
-    """float64 areacello (m2) and sea_surface_fraction, 0 over land."""
+    """float64 areacello (m2), finite everywhere, and sea_surface_fraction,
+    with land, partial and full ocean cells."""
     torch.manual_seed(0)
     areacello = 1e12 * (1.0 + torch.rand(NLAT, NLON, dtype=torch.float64))
     sea_surface_fraction = torch.rand(NLAT, NLON, dtype=torch.float64)
     sea_surface_fraction[0, :] = 1.0
     sea_surface_fraction[1, 2] = 0.0
-    areacello[1, 2] = 0.0
+    sea_surface_fraction[3, :2] = 0.0
     return areacello, sea_surface_fraction
 
 
 def _provider() -> AreaWeightsProvider:
-    return AreaWeightsProvider.from_cell_area_and_fraction(*_statics())
+    return AreaWeightsProvider(*_statics())
 
 
-def _ocean_area_mean(
-    x: torch.Tensor, mask: torch.Tensor, areacello, sea_surface_fraction
-) -> torch.Tensor:
-    """<x> = sum_J(a_J s_J m_J x_J) / sum_J(a_J s_J m_J), independent of fme."""
-    w = areacello * sea_surface_fraction * mask
+def _weights(provider: AreaWeightsProviderABC, name: str | None) -> torch.Tensor:
+    weights = provider.get_area_weights(name)
+    assert weights is not None
+    return weights
+
+
+def _weighted_mean(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    """sum_J(w_J x_J) / sum_J(w_J), independent of fme."""
     return (w * x.nan_to_num()).sum(dim=(-2, -1)) / w.sum()
 
 
-def test_from_cell_area_and_fraction():
-    areacello, sea_surface_fraction = _statics()
-    provider = AreaWeightsProvider.from_cell_area_and_fraction(
-        areacello, sea_surface_fraction
-    )
-    torch.testing.assert_close(
-        provider.area_weights * SPHERE_AREA_M2, areacello * sea_surface_fraction
-    )
+@pytest.mark.parametrize("name", sorted(PER_CELL_AREA_NAMES))
+def test_list_names_are_per_cell_area(name):
+    assert is_per_cell_area(name)
 
 
 @pytest.mark.parametrize(
-    "weights", [torch.ones(2, NLAT, NLON), torch.tensor([[float("nan")]])]
+    "name, expected",
+    [
+        ("interval_average_sea_ice_fraction", True),
+        ("interval_average_sea_ice_fraction_6h", True),
+        ("ocean_heat_content", False),
+        ("sst", False),
+        (None, False),
+    ],
 )
-def test_provider_rejects_invalid_weights(weights):
+def test_is_per_cell_area(name, expected):
+    assert is_per_cell_area(name) == expected
+
+
+def test_get_area_weights_per_name():
+    areacello, s = _statics()
+    provider = AreaWeightsProvider(areacello, s)
+    wet = (s > 0).double()
+    torch.testing.assert_close(
+        _weights(provider, PER_CELL_NAME) * SPHERE_AREA_M2, areacello * wet
+    )
+    for name in [OCEAN_NAME, None]:
+        torch.testing.assert_close(
+            _weights(provider, name) * SPHERE_AREA_M2, areacello * s
+        )
+    assert (_weights(provider, PER_CELL_NAME)[s == 0] == 0).all()
+    assert NullAreaWeightsProvider.get_area_weights(PER_CELL_NAME) is None
+
+
+@pytest.mark.parametrize(
+    "areacello, sea_surface_fraction",
+    [
+        (torch.ones(2, NLAT, NLON), torch.ones(2, NLAT, NLON)),
+        (torch.tensor([[float("nan")]]), torch.tensor([[1.0]])),
+        (torch.ones(NLAT, NLON), torch.ones(NLAT, NLON + 1)),
+    ],
+)
+def test_provider_rejects_invalid_statics(areacello, sea_surface_fraction):
     with pytest.raises(ValueError):
-        AreaWeightsProvider(weights)
+        AreaWeightsProvider(areacello, sea_surface_fraction)
 
 
-def test_area_weighted_mean_matches_ocean_area_mean():
-    areacello, sea_surface_fraction = _statics()
-    mask_2d = (sea_surface_fraction > 0).double()
+def test_mean_times_area_is_total():
+    areacello, s = _statics()
+    wet = (s > 0).double()
+    masks = SpatialMaskProvider({"mask_2d": wet})
+    ops = _coordinates().get_gridded_operations(
+        spatial_mask_provider=masks, area_weights_provider=_provider()
+    )
+    torch.manual_seed(1)
+    x = torch.randn(3, NLAT, NLON, dtype=torch.float64) * wet
+    for name, cell_fraction in [(PER_CELL_NAME, wet), (OCEAN_NAME, s)]:
+        total = (areacello * cell_fraction * x).sum(dim=(-2, -1))
+        torch.testing.assert_close(
+            ops.area_weighted_mean(x, name=name) * ops.reduction_area_m2(name),
+            total,
+        )
+        torch.testing.assert_close(
+            ops.area_weighted_sum(x, name=name) * SPHERE_AREA_M2, total
+        )
+
+
+def test_per_cell_name_excludes_land_without_mask():
+    areacello, s = _statics()
+    ops = _coordinates().get_gridded_operations(
+        spatial_mask_provider=NullSpatialMaskProvider,
+        area_weights_provider=_provider(),
+    )
+    x = torch.ones(NLAT, NLON, dtype=torch.float64)
+    x[s == 0] = float("nan")
+    torch.testing.assert_close(
+        ops.area_weighted_mean(x, name=PER_CELL_NAME),
+        torch.tensor(1.0, dtype=torch.float64),
+    )
+    torch.testing.assert_close(
+        ops.reduction_area_m2(PER_CELL_NAME), float((areacello * (s > 0)).sum())
+    )
+
+
+def test_level_mask_applies_to_ocean_name():
+    areacello, s = _statics()
+    mask_2d = (s > 0).double()
     mask_1 = mask_2d.clone()
-    mask_1[2, :3] = 0.0  # shallower level has less ocean
+    mask_1[2, :3] = 0.0
     masks = SpatialMaskProvider({"mask_2d": mask_2d, "mask_1": mask_1})
     ops = _coordinates().get_gridded_operations(
         spatial_mask_provider=masks, area_weights_provider=_provider()
     )
     torch.manual_seed(1)
     x = torch.randn(3, NLAT, NLON, dtype=torch.float64)
-    for name, mask in [("sst", mask_2d), ("thetao_1", mask_1)]:
-        x_masked = x.where(mask > 0, float("nan"))
-        torch.testing.assert_close(
-            ops.area_weighted_mean(x_masked, name=name),
-            _ocean_area_mean(x_masked, mask, areacello, sea_surface_fraction),
-        )
+    x_masked = x.where(mask_1 > 0, float("nan"))
     torch.testing.assert_close(
-        ops.area_weighted_sum(x, name="sst") * SPHERE_AREA_M2,
-        (areacello * sea_surface_fraction * mask_2d * x).sum(dim=(-2, -1)),
+        ops.area_weighted_mean(x_masked, name="thetao_1"),
+        _weighted_mean(x_masked, areacello * s * mask_1),
     )
+
+
+def test_rmse_squared_is_bias_squared_plus_std_squared_for_per_cell_name():
+    areacello, s = _statics()
+    wet = (s > 0).double()
+    ops = _coordinates().get_gridded_operations(
+        spatial_mask_provider=SpatialMaskProvider({"mask_2d": wet}),
+        area_weights_provider=_provider(),
+    )
+    torch.manual_seed(2)
+    truth = torch.randn(2, NLAT, NLON, dtype=torch.float64)
+    predicted = truth + 0.3 + 0.1 * torch.randn(2, NLAT, NLON, dtype=torch.float64)
+    error = predicted - truth
+    bias = ops.area_weighted_mean(error, name=PER_CELL_NAME)
+    mse = ops.area_weighted_mean(error**2, name=PER_CELL_NAME)
+    variance = ops.area_weighted_mean(
+        (error - bias[:, None, None]) ** 2, name=PER_CELL_NAME
+    )
+    torch.testing.assert_close(mse, bias**2 + variance)
 
 
 def test_null_provider_keeps_latitude_weights():
@@ -92,7 +185,8 @@ def test_null_provider_keeps_latitude_weights():
         area_weights_provider=NullAreaWeightsProvider
     )
     torch.testing.assert_close(
-        with_null.area_weighted_mean(x), without.area_weighted_mean(x)
+        with_null.area_weighted_mean(x, name=PER_CELL_NAME),
+        without.area_weighted_mean(x),
     )
     with_provider = coordinates.get_gridded_operations(
         area_weights_provider=_provider()
@@ -104,7 +198,9 @@ def test_null_provider_keeps_latitude_weights():
 
 
 def test_provider_shape_must_match_grid():
-    provider = AreaWeightsProvider(torch.ones(NLAT + 1, NLON))
+    provider = AreaWeightsProvider(
+        torch.ones(NLAT + 1, NLON), torch.ones(NLAT + 1, NLON)
+    )
     with pytest.raises(ValueError, match="shape"):
         _coordinates().get_gridded_operations(area_weights_provider=provider)
 
@@ -117,9 +213,20 @@ def test_healpix_rejects_provider():
         coordinates.get_gridded_operations(area_weights_provider=_provider())
 
 
+def test_equality_compares_both_statics():
+    areacello, s = _statics()
+    p = AreaWeightsProvider(areacello, s)
+    assert p == AreaWeightsProvider(areacello.clone(), s.clone())
+    s_other = s.clone()
+    s_other[0, 0] = 0.5
+    assert p != AreaWeightsProvider(areacello, s_other)
+    assert p != LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2)
+
+
 def test_merge():
+    areacello, s = _statics()
     p = _provider()
-    q = AreaWeightsProvider(2 * p.area_weights)
+    q = AreaWeightsProvider(2 * areacello, s)
     assert NullAreaWeightsProvider.merge(NullAreaWeightsProvider) is (
         NullAreaWeightsProvider
     )
@@ -132,8 +239,30 @@ def test_merge():
 
 def test_state_round_trip():
     p = _provider()
-    reloaded = area_weights_provider_from_state(p.get_state())
+    state = p.get_state()
+    assert set(state) == {"areacello", "sea_surface_fraction"}
+    reloaded = area_weights_provider_from_state(state)
+    assert isinstance(reloaded, AreaWeightsProvider)
     assert reloaded == p
-    assert reloaded.area_weights is not None
-    assert reloaded.area_weights.device == get_device()
+    assert _weights(reloaded, OCEAN_NAME).device == get_device()
     assert area_weights_provider_from_state(None) is NullAreaWeightsProvider
+
+
+def test_legacy_state_restores_one_weight_for_every_name(caplog):
+    areacello, s = _statics()
+    weights = areacello * s / SPHERE_AREA_M2
+    with caplog.at_level(logging.WARNING):
+        provider = area_weights_provider_from_state({"area_weights": weights})
+    assert isinstance(provider, LegacyAreaWeightsProvider)
+    assert PER_CELL_NAME in caplog.text
+    for name in [PER_CELL_NAME, OCEAN_NAME, None]:
+        torch.testing.assert_close(_weights(provider, name).cpu(), weights)
+    assert set(provider.get_state()) == {"area_weights"}
+
+
+def test_area_weighting_label():
+    areacello, s = _statics()
+    assert area_weighting_label(NullAreaWeightsProvider) == "cos_lat"
+    assert area_weighting_label(_provider()) == "per_name"
+    legacy = LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2)
+    assert area_weighting_label(legacy) == "ocean_area_all_names"

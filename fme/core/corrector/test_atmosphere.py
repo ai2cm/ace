@@ -817,7 +817,9 @@ def test_atmosphere_corrector_ignores_area_weights_provider():
     input_data, gen_data, forcing_data, vertical_coord = _get_corrector_test_input(
         tensor_shape
     )
-    provider = AreaWeightsProvider(torch.rand(tensor_shape[-2:]))
+    provider = AreaWeightsProvider(
+        torch.rand(tensor_shape[-2:]), torch.rand(tensor_shape[-2:])
+    )
     config = AtmosphereCorrectorConfig(zero_global_mean_moisture_advection=True)
     name = "tendency_of_total_water_path_due_to_advection"
 

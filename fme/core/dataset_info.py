@@ -65,7 +65,7 @@ class DatasetInfo:
         if all_labels is None:
             all_labels = set()
         self._all_labels = all_labels
-        if area_weights_provider is None or area_weights_provider.area_weights is None:
+        if area_weights_provider is None or area_weights_provider.is_null:
             self._area_weights_provider: AreaWeightsProviderABC | None = None
         else:
             self._area_weights_provider = area_weights_provider
@@ -141,16 +141,6 @@ class DatasetInfo:
                 )
             except AssertionError as e:
                 issues.append(f"spatial_mask_provider is not compatible: {e}")
-        if (
-            self._area_weights_provider is not None
-            and other._area_weights_provider is not None
-        ):
-            try:
-                self._area_weights_provider.assert_compatible_with(
-                    other._area_weights_provider
-                )
-            except AssertionError as e:
-                issues.append(f"area_weights_provider is not compatible: {e}")
         if self._timestep is not None:
             if self._timestep != other._timestep:
                 issues.append(
@@ -292,6 +282,24 @@ class DatasetInfo:
             img_shape=self._img_shape,
             all_labels=self._all_labels,
             area_weights_provider=self._area_weights_provider,
+        )
+
+    def with_area_weights_provider(
+        self, area_weights_provider: AreaWeightsProviderABC
+    ) -> "DatasetInfo":
+        """
+        Return a new DatasetInfo with the area weights provider replaced.
+        """
+        return DatasetInfo(
+            horizontal_coordinates=self._horizontal_coordinates,
+            vertical_coordinate=self._vertical_coordinate,
+            spatial_mask_provider=self._spatial_mask_provider,
+            timestep=self._timestep,
+            variable_metadata=self._variable_metadata,
+            gridded_operations=self._gridded_operations,
+            img_shape=self._img_shape,
+            all_labels=self._all_labels,
+            area_weights_provider=area_weights_provider,
         )
 
     def get_state(self) -> dict[str, Any]:

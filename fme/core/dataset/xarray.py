@@ -395,14 +395,23 @@ def _get_area_weights_provider(
                 f"horizontal grid shape {tuple(horizontal_shape)}."
             )
         tensors[name] = torch.as_tensor(ds[name].values, dtype=torch.float64)
-        if not torch.isfinite(tensors[name]).all():
-            raise ValueError(f"'{name}' has non-finite values.")
-    provider = AreaWeightsProvider.from_cell_area_and_fraction(
-        tensors["areacello"], tensors["sea_surface_fraction"]
-    )
+    sea_surface_fraction = tensors["sea_surface_fraction"]
+    if not torch.isfinite(sea_surface_fraction).all():
+        raise ValueError("'sea_surface_fraction' has non-finite values.")
+    # cells with no ocean have zero weight, so their areacello is not needed
+    areacello = torch.where(sea_surface_fraction > 0, tensors["areacello"], 0.0)
+    if not torch.isfinite(areacello).all():
+        raise ValueError(
+            "'areacello' has non-finite values where sea_surface_fraction > 0."
+        )
     if dtype is not None:
-        provider = AreaWeightsProvider(provider.area_weights.to(dtype))
-    logging.info(f"Initialized {provider}.")
+        areacello = areacello.to(dtype)
+        sea_surface_fraction = sea_surface_fraction.to(dtype)
+    provider = AreaWeightsProvider(areacello, sea_surface_fraction)
+    logging.info(
+        "areacello and sea_surface_fraction found, using ocean area weights "
+        f"provider {provider}."
+    )
     return provider
 
 

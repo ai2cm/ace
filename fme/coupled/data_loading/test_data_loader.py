@@ -564,9 +564,12 @@ def test_coupled_dataset_info_has_ocean_area_weights_provider(tmp_path):
         atmosphere_names=atmos_names,
     )
     ocean_ds = mock_data.ocean.ds
-    expected = AreaWeightsProvider.from_cell_area_and_fraction(
-        torch.as_tensor(ocean_ds["areacello"].values, dtype=torch.float64),
-        torch.as_tensor(ocean_ds["sea_surface_fraction"].values, dtype=torch.float64),
+    areacello = torch.as_tensor(ocean_ds["areacello"].values, dtype=torch.float64)
+    sea_surface_fraction = torch.as_tensor(
+        ocean_ds["sea_surface_fraction"].values, dtype=torch.float64
+    )
+    expected = AreaWeightsProvider(
+        torch.where(sea_surface_fraction > 0, areacello, 0.0), sea_surface_fraction
     )
     requirements = CoupledDataRequirements(
         ocean_timestep=datetime.timedelta(days=2),

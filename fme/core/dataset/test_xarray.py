@@ -1391,10 +1391,34 @@ def test_dataset_properties_area_weights_provider(tmp_path):
     ds.to_netcdf(tmp_path / "data.nc")
     config = XarrayDataConfig(data_path=str(tmp_path))
     dataset = xarray_dataset_constructor(config, ["foo"], 2)
-    area_weights = dataset.properties.area_weights_provider.area_weights
+    provider = dataset.properties.area_weights_provider
+    state = provider.get_state()
+    assert state is not None
+    assert set(state) == {"areacello", "sea_surface_fraction"}
+    area_weights = provider.get_area_weights("foo")
     assert area_weights is not None
     expected = statics["areacello"] * statics["sea_surface_fraction"] / SPHERE_AREA_M2
     np.testing.assert_allclose(area_weights.cpu().numpy(), expected.values, rtol=1e-6)
+
+
+def test__get_area_weights_provider_fills_areacello_where_no_ocean():
+    statics = _area_weights_statics()
+    statics["sea_surface_fraction"][1, 1] = 0.0
+    statics["areacello"][1, 1] = np.nan
+    provider = _get_area_weights_provider(statics, torch.float32, (4, 8))
+    for name in ("foo", "hfds_total_area"):
+        weights = provider.get_area_weights(name)
+        assert weights is not None
+        assert torch.isfinite(weights).all()
+        assert weights[1, 1] == 0.0
+
+
+def test__get_area_weights_provider_raises_on_nan_areacello_over_ocean():
+    statics = _area_weights_statics()
+    statics["sea_surface_fraction"][1, 1] = 0.5
+    statics["areacello"][1, 1] = np.nan
+    with pytest.raises(ValueError, match="areacello"):
+        _get_area_weights_provider(statics, torch.float32, (4, 8))
 
 
 def test_dataset_properties_no_area_weights_provider(mock_monthly_netcdfs):

@@ -42,12 +42,13 @@ def test_logs_labels_exist():
         "mean/weighted_mean_gen/a",
         "mean/weighted_std_gen/a",
     ]
+    # area weighting keys are logged once, with the first slice's scalars
+    area_weighting_keys = {"mean/area_weighting/cos_lat", "mean/reduction_area_m2/a"}
     for log in logs:
         for key in expected_step_keys:
             assert key in log, key
-        assert len(log) == len(expected_step_keys), set(log).difference(
-            expected_step_keys
-        )
+        assert set(log).difference(expected_step_keys) <= area_weighting_keys
+    assert area_weighting_keys <= set(logs[-1])
     summary = agg.get_summary()
     expected_summary_keys = ["time_mean/gen_map/a", "annual/a", "power_spectrum/a"]
     for key in expected_summary_keys:
@@ -96,12 +97,13 @@ def test_logs_labels_exist_with_reference_time_means(tmp_path):
         "mean/weighted_mean_gen/a",
         "mean/weighted_std_gen/a",
     ]
+    # area weighting keys are logged once, with the first slice's scalars
+    area_weighting_keys = {"mean/area_weighting/cos_lat", "mean/reduction_area_m2/a"}
     for log in logs:
         for key in expected_step_keys:
             assert key in log, key
-        assert len(log) == len(expected_step_keys), set(log).difference(
-            expected_step_keys
-        )
+        assert set(log).difference(expected_step_keys) <= area_weighting_keys
+    assert area_weighting_keys <= set(logs[-1])
     summary_logs = agg.get_summary_logs()
     expected_summary_keys = [
         "time_mean/gen_map/a",

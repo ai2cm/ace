@@ -21,6 +21,22 @@ class CoupledDatasetInfo:
         self.ocean = ocean
         self.atmosphere = atmosphere
 
+    def with_area_weights_providers(
+        self, source: "CoupledDatasetInfo"
+    ) -> "CoupledDatasetInfo":
+        """
+        Return a new CoupledDatasetInfo with the ocean and atmosphere area
+        weights providers taken from ``source``.
+        """
+        return CoupledDatasetInfo(
+            ocean=self.ocean.with_area_weights_provider(
+                source.ocean.area_weights_provider
+            ),
+            atmosphere=self.atmosphere.with_area_weights_provider(
+                source.atmosphere.area_weights_provider
+            ),
+        )
+
     @property
     def ocean_spatial_mask_provider(self) -> HasGetSpatialMask:
         try:

@@ -856,7 +856,7 @@ class HEALPixCoordinates(HorizontalCoordinates):
                 "Use NullSpatialMaskProvider when getting gridded operations "
                 "for HEALPixCoordinates."
             )
-        if area_weights_provider.area_weights is not None:
+        if not area_weights_provider.is_null:
             raise NotImplementedError(
                 "HEALPixCoordinates does not support an area weights provider."
             )
