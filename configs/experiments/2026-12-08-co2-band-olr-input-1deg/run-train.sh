@@ -152,3 +152,6 @@ run_training() {
 # 1deg daily ERA5, 8 GPUs: the muon-ablation-pretrain-rs1 recipe (wandb exoomsxr)
 # with the CO2 network input replaced by the CO2-band flux.
 run_training "pretrain-muon-co2-band-olr-rs1.yaml" "muon-co2-band-olr-pretrain-rs1" 8
+# The same recipe with CO2 kept as an input and the band flux added as a
+# separate channel (replace_co2: false).
+run_training "pretrain-muon-co2-and-band-olr-rs1.yaml" "muon-co2-and-band-olr-pretrain-rs1" 8
