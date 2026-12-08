@@ -152,3 +152,6 @@ run_training() {
 # 4deg daily ERA5, one GPU: the muon-4deg-pretrain-rs1 recipe with the CO2 network
 # input replaced by the Step-derived CO2-band outgoing longwave flux.
 run_training "pretrain-muon-4deg-co2-band-olr-rs1.yaml" "muon-4deg-co2-band-olr-pretrain-rs1" 1
+# The same recipe with CO2 kept as an input and the band flux added as a
+# separate channel (replace_co2: false).
+run_training "pretrain-muon-4deg-co2-and-band-olr-rs1.yaml" "muon-4deg-co2-and-band-olr-pretrain-rs1" 1
