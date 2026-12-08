@@ -75,12 +75,13 @@ install command works from a clean `uv pip install` in the fme env.
 **Owns:** the W&B patch block in `fastgen_train.py` (~583-610) and its tests.
 
 ACE outputs have C != 3 channels. v0.1.0's `to_wandb` asserted C == 3, so we
-patched it to replicate channel 0 to RGB. v0.2.0 rewrote
+patched it to render each output channel as its own
+per-channel-normalized grayscale panel. v0.2.0 rewrote
 `fastgen/callbacks/wandb.py` (`WandbCallback`, `MediaEntry`, `LogModule`).
 
 1. Read the new callback and find where sample tensors become W&B media.
 2. If it already handles non-RGB tensors, delete our patch. Otherwise patch the
-   narrowest new hook point, keeping the old behaviour (channel 0 to RGB).
+   narrowest new hook point, keeping the old behaviour (one grayscale panel per channel).
 3. Add a unit test that feeds a (B, C=4, H, W) tensor through the media path
    without a W&B run (mock the logger) and checks it produces an image.
 

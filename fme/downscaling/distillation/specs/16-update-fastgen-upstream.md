@@ -40,7 +40,7 @@
    "FastGen facts").
 2. Fix the moved imports above.
 3. Re-implement the W&B media patch (`fastgen_train.py`, "Patch FastGen's
-   to_wandb": replicates channel 0 to RGB for ACE's C != 3 outputs) against the
+   to_wandb": renders each channel of ACE's C != 3 outputs as its own panel) against the
    new `WandbCallback`, or drop it if the new callback handles non-RGB tensors.
 4. Re-verify every runtime patch listed in `ARCHITECTURE.md` ("Runtime patches in
    `fastgen_train.py`") and the teacher deepcopy factory (`_copy_ace_teacher`)
