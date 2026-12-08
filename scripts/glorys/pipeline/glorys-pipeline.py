@@ -174,7 +174,8 @@ GRID_INPUTS = {
     "F90": GridInputs(
         forcing=f"{_INTERMEDIATE}/2026-08-13-era5-1deg-8layer-1940-2025.zarr",
         reference_mask=(
-            f"{_INTERMEDIATE}/2026-06-29-ufs-replay-ocean-1deg-19level-5day-1994-2023.zarr"
+            f"{_INTERMEDIATE}/ufs-replay-ocean-1deg-19level-5day/"
+            "2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023.zarr"
         ),
         hfgeou=f"{_INTERMEDIATE}/2026-09-02-cm4-1pctCO2-1deg-ocean-1daily.zarr",
         plume_mask=(
@@ -233,30 +234,41 @@ PLACEHOLDER_ATTRS = {
     },
 }
 
-# Target layer interfaces (metres), identical to the idepth_0..19 of the CM4
-# and UFS-replay training sets (read from the UFS store 2026-09-08).
+# Target layer interfaces (metres): the idepth_0..19 of the UFS-replay training
+# sets rebuilt 2026-10-06 (scripts/ufs-replay levels fix; read from the store
+# 2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023.zarr),
+# which the UFS-trained checkpoints live on. Stores built before 2026-12-08
+# (every 2026-09/10 GLORYS12 and GLO12 set) used LEGACY_TARGET_INTERFACES, read
+# from the 2026-09-08 UFS store, whose bands were 10-35% shallower and whose
+# idepth held layer centres; a model trained on the rebuilt UFS sets sees
+# layer k at a different depth range in those stores.
 TARGET_INTERFACES = [
     0.0,
-    2.69,
-    9.88,
-    22.88,
-    41.33,
-    61.27,
-    108.28,
-    163.57,
-    245.57,
-    371.76,
-    566.81,
-    775.17,
-    1047.79,
-    1389.24,
-    1797.30,
-    2430.21,
-    3139.34,
-    4093.56,
-    5089.68,
-    5902.06,
+    4.4983,
+    15.2582,
+    28.7164,
+    50.5313,
+    82.2703,
+    126.5379,
+    190.1699,
+    286.1220,
+    434.7098,
+    662.6424,
+    902.0634,
+    1208.9260,
+    1584.4660,
+    2023.1616,
+    2688.2095,
+    3419.0436,
+    4587.8679,
+    5596.3181,
+    6004.0566,
 ]
+LEGACY_TARGET_INTERFACES = [
+    0.0, 2.69, 9.88, 22.88, 41.33, 61.27, 108.28, 163.57, 245.57, 371.76,
+    566.81, 775.17, 1047.79, 1389.24, 1797.30, 2430.21, 3139.34, 4093.56,
+    5089.68, 5902.06,
+]  # fmt: skip
 N_LEVELS = len(TARGET_INTERFACES) - 1
 
 # ERA5 store name -> output name (only the two stress fields differ)
@@ -1254,7 +1266,8 @@ def main():
     coords = open_cmems(URL_COORDS)
     weights = overlap_matrix(coords["e3t"].load(), TARGET_INTERFACES)
     # Every GLORYS cell is fully assigned to the target column except the
-    # deepest one, which extends to 5958 m, below the 5902 m target bottom.
+    # deepest one when it extends below the target bottom (GLORYS reaches 5958 m;
+    # the legacy 5902 m bottom cut it, the 6004 m bottom contains it).
     covered = weights.sum(0)
     e3t = coords["e3t"].values
     deepest = int(np.argmin(coords["e3t"][VDIM].values))
