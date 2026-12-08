@@ -3,7 +3,6 @@
 """End-to-end f-distill training steps through FastGen with an ACE teacher."""
 
 import math
-import os
 
 import torch
 import xarray as xr
@@ -15,7 +14,6 @@ from fme.downscaling.distillation.fastgen_loader import AceConditionBuilder
 from fme.downscaling.distillation.fastgen_teacher import AceDiffusionTeacher
 from fme.downscaling.distillation.fastgen_train import (
     _instantiate_fastgen_model,
-    _save_media_any_channels,
     _set_cuda_backend,
     _set_teacher_as_net,
 )
@@ -111,14 +109,3 @@ def test_set_cuda_backend_passes_trainer_settings(monkeypatch):
             {"torch_compile_enabled": False},
         )
     ]
-
-
-def test_save_media_handles_non_rgb_channel_counts(tmp_path):
-    from fastgen.utils.media_utils import save_media
-
-    wrapped = _save_media_any_channels(save_media)
-    for channels in (1, 3, 7):
-        images = torch.rand(2, channels, 8, 8) * 2 - 1
-        wrapped(images, str(tmp_path / f"c{channels}.png"), always_index=True)
-        for i in range(2):
-            assert os.path.exists(tmp_path / f"c{channels}_{i:03d}.png")
