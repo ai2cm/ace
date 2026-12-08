@@ -11,7 +11,10 @@ from fme.core.area_weights_provider import (
     NullAreaWeightsProvider,
     area_weighting_label,
     area_weights_provider_from_state,
+    checkpoint_null_reason,
     is_per_cell_area,
+    log_area_weighting,
+    store_null_reason,
 )
 from fme.core.constants import SPHERE_AREA_M2
 from fme.core.coordinates import HEALPixCoordinates, LatLonCoordinates
@@ -266,3 +269,110 @@ def test_area_weighting_label():
     assert area_weighting_label(_provider()) == "per_name"
     legacy = LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2)
     assert area_weighting_label(legacy) == "ocean_area_all_names"
+
+
+_PER_NAME = (
+    "area_weighting=per_name, areacello x sea_surface_fraction; per-cell-area "
+    "names areacello x 1[sea_surface_fraction > 0]."
+)
+
+
+@pytest.mark.parametrize(
+    "kind, null_reason, source, realm, expected",
+    [
+        (
+            "per_name",
+            None,
+            "training dataset",
+            "ocean",
+            f"Area weights (ocean, from training dataset): {_PER_NAME}",
+        ),
+        (
+            "per_name",
+            None,
+            "checkpoint",
+            None,
+            f"Area weights (from checkpoint): {_PER_NAME}",
+        ),
+        (
+            "legacy",
+            None,
+            "checkpoint",
+            "ocean",
+            "Area weights (ocean, from checkpoint): "
+            "area_weighting=ocean_area_all_names, areacello x "
+            "sea_surface_fraction for every name (checkpoint from before "
+            "per-name weights).",
+        ),
+        (
+            "null",
+            store_null_reason(("areacello",)),
+            "training dataset",
+            "ocean",
+            "Area weights (ocean, from training dataset): area_weighting=cos_lat, "
+            "cos(lat), because the dataset lacks areacello.",
+        ),
+        (
+            "null",
+            store_null_reason(("sea_surface_fraction",)),
+            "training dataset",
+            "ocean",
+            "Area weights (ocean, from training dataset): area_weighting=cos_lat, "
+            "cos(lat), because the dataset lacks sea_surface_fraction.",
+        ),
+        (
+            "null",
+            store_null_reason(("areacello", "sea_surface_fraction")),
+            "training dataset",
+            "atmosphere",
+            "Area weights (atmosphere, from training dataset): "
+            "area_weighting=cos_lat, cos(lat), because the dataset lacks "
+            "areacello and sea_surface_fraction.",
+        ),
+        (
+            "null",
+            store_null_reason(()),
+            "training dataset",
+            "ocean",
+            "Area weights (ocean, from training dataset): area_weighting=cos_lat, "
+            "cos(lat), because areacello and sea_surface_fraction are in "
+            "different merged source datasets.",
+        ),
+        (
+            "null",
+            checkpoint_null_reason({}),
+            "checkpoint",
+            "ocean",
+            "Area weights (ocean, from checkpoint): area_weighting=cos_lat, "
+            "cos(lat), because the checkpoint has no area_weights_provider.",
+        ),
+        (
+            "null",
+            checkpoint_null_reason({"area_weights_provider": None}),
+            "checkpoint",
+            "ocean",
+            "Area weights (ocean, from checkpoint): area_weighting=cos_lat, "
+            "cos(lat), because the checkpoint's area_weights_provider is None.",
+        ),
+        (
+            "null",
+            None,
+            "checkpoint",
+            None,
+            "Area weights (from checkpoint): area_weighting=cos_lat, cos(lat), "
+            "because no area weights were given.",
+        ),
+    ],
+)
+def test_log_area_weighting(caplog, kind, null_reason, source, realm, expected):
+    areacello, s = _statics()
+    provider: AreaWeightsProviderABC = {
+        "per_name": AreaWeightsProvider(areacello, s),
+        "legacy": LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2),
+        "null": NullAreaWeightsProvider,
+    }[kind]
+    with caplog.at_level(logging.INFO):
+        log_area_weighting(provider, null_reason, source, realm)
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.INFO, expected)
+    ]

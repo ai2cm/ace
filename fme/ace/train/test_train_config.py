@@ -1,4 +1,5 @@
 import dataclasses
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -31,6 +32,7 @@ from fme.core.area_weights_provider import (
     AreaWeightsProvider,
     AreaWeightsProviderABC,
     NullAreaWeightsProvider,
+    store_null_reason,
 )
 from fme.core.coordinates import LatLonCoordinates, NullVerticalCoordinate
 from fme.core.dataset.xarray import XarrayDataConfig
@@ -687,3 +689,27 @@ def test_build_trainer_passes_training_area_weights_to_inline_inference(tmp_path
         with pytest.raises(_StopBuild):
             config.build_trainer()
     assert get_inference_data.call_args.args[1] is training_provider
+
+
+def test_build_trainer_logs_training_area_weights(tmp_path, caplog):
+    config = _make_train_config(tmp_path, inference=_make_inference_config())
+    train_data = MagicMock()
+    train_data.variable_metadata = {}
+    train_data.dataset_info = DatasetInfo(
+        area_weights_null_reason=store_null_reason(("areacello",))
+    )
+    with (
+        patch.object(TrainConfig, "_get_train_data", return_value=train_data),
+        patch.object(TrainConfig, "_get_validation_data", return_value=[]),
+        patch.object(TrainConfig, "_get_inference_data", side_effect=_StopBuild),
+        caplog.at_level(logging.INFO),
+    ):
+        with pytest.raises(_StopBuild):
+            config.build_trainer()
+    area_lines = [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("Area")
+    ]
+    assert area_lines == [
+        "Area weights (from training dataset): area_weighting=cos_lat, "
+        "cos(lat), because the dataset lacks areacello."
+    ]

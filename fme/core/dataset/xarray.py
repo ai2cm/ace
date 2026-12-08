@@ -20,6 +20,7 @@ import xarray as xr
 from xarray.coding.times import CFDatetimeCoder
 
 from fme.core.area_weights_provider import (
+    AREA_WEIGHT_NAMES,
     AreaWeightsProvider,
     AreaWeightsProviderABC,
     NullAreaWeightsProvider,
@@ -366,9 +367,6 @@ def _get_spatial_mask_provider(
     return spatial_mask_provider
 
 
-AREA_WEIGHT_NAMES = ("areacello", "sea_surface_fraction")
-
-
 def _get_area_weights_provider(
     ds: xr.Dataset, dtype: torch.dtype | None, horizontal_shape: tuple[int, ...]
 ) -> AreaWeightsProviderABC:
@@ -407,12 +405,7 @@ def _get_area_weights_provider(
     if dtype is not None:
         areacello = areacello.to(dtype)
         sea_surface_fraction = sea_surface_fraction.to(dtype)
-    provider = AreaWeightsProvider(areacello, sea_surface_fraction)
-    logging.info(
-        "areacello and sea_surface_fraction found, using ocean area weights "
-        f"provider {provider}."
-    )
-    return provider
+    return AreaWeightsProvider(areacello, sea_surface_fraction)
 
 
 @dataclasses.dataclass
@@ -642,6 +635,9 @@ class XarrayDataset(DatasetABC):
         self._area_weights_provider = _get_area_weights_provider(
             first_dataset, self.dtype, self._horizontal_coordinates.shape
         )
+        self._area_weights_missing = tuple(
+            name for name in AREA_WEIGHT_NAMES if name not in first_dataset.data_vars
+        )
         (
             self._time_dependent_names,
             self._time_invariant_names,
@@ -784,6 +780,7 @@ class XarrayDataset(DatasetABC):
             self._is_remote,
             self._labels,
             area_weights_provider=self._area_weights_provider,
+            area_weights_missing=self._area_weights_missing,
         )
 
     @property

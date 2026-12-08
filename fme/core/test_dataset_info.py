@@ -580,3 +580,42 @@ def test_with_area_weights_provider():
     assert replaced.area_weights_provider == provider
     assert replaced == _area_weights_dataset_info(provider)
     assert dataset_info.area_weights_provider is NullAreaWeightsProvider
+
+
+@pytest.mark.parametrize(
+    "state_edit, expected_reason",
+    [
+        ("delete", "the checkpoint has no area_weights_provider"),
+        ("none", "the checkpoint's area_weights_provider is None"),
+        ("keep", None),
+    ],
+)
+def test_from_state_area_weights_null_reason(caplog, state_edit, expected_reason):
+    provider = None if state_edit != "keep" else _area_weights_provider()
+    state = _area_weights_dataset_info(provider).get_state()
+    if state_edit == "delete":
+        del state["area_weights_provider"]
+    reloaded = DatasetInfo.from_state(state)
+    assert reloaded.area_weights_null_reason == expected_reason
+    carried = reloaded.update_variable_metadata({})
+    assert carried.area_weights_null_reason == expected_reason
+    with caplog.at_level(logging.INFO):
+        carried.log_area_weighting(source="checkpoint", realm="ocean")
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Area")]
+    if expected_reason is None:
+        assert "area_weighting=per_name" in record.getMessage()
+    else:
+        assert record.getMessage().endswith(f"because {expected_reason}.")
+
+
+def test_with_area_weights_provider_null_reason():
+    dataset_info = _area_weights_dataset_info(_area_weights_provider())
+    replaced = dataset_info.with_area_weights_provider(
+        NullAreaWeightsProvider, "some reason"
+    )
+    assert replaced.area_weights_null_reason == "some reason"
+    assert replaced == _area_weights_dataset_info(None)
+    restored = replaced.with_area_weights_provider(
+        _area_weights_provider(), "some reason"
+    )
+    assert restored.area_weights_null_reason is None

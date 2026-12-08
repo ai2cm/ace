@@ -17,7 +17,11 @@ from fme.ace.stepper import StepperOverrideConfig
 from fme.ace.stepper import load_stepper as load_single_stepper
 from fme.ace.stepper.derived_forcings import DerivedForcingsConfig
 from fme.ace.testing import add_ocean_area_statics
-from fme.core.area_weights_provider import AreaWeightsProvider
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    AreaWeightsProvider,
+    checkpoint_null_reason,
+)
 from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.logging_utils import LoggingConfig
@@ -625,9 +629,12 @@ def test_evaluator_area_weights_come_from_checkpoint(
         ocean_timedelta=mock_data.ocean.timedelta,
         atmosphere_timedelta=mock_data.atmosphere.timedelta,
     )
-    logged_providers: list = []
+    logged: dict[str | None, list] = {}
     monkeypatch.setattr(
-        "fme.coupled.inference.evaluator.log_area_weighting", logged_providers.append
+        "fme.core.dataset_info.log_area_weighting",
+        lambda provider, null_reason, source, realm=None: logged.setdefault(
+            realm, []
+        ).append((provider, null_reason, source)),
     )
     inference_helper(
         tmp_path=tmp_path,
@@ -641,11 +648,15 @@ def test_evaluator_area_weights_come_from_checkpoint(
         checkpoint_path=checkpoint_path,
         mock_data=mock_data,
     )
-    assert len(logged_providers) == 1
+    assert set(logged) == {"atmosphere", "ocean"}
+    assert len(logged["atmosphere"]) == 1
+    [(ocean_provider, ocean_null_reason, source)] = logged["ocean"]
+    assert source == "checkpoint"
     if checkpoint_has_provider:
-        assert logged_providers[0] == provider
+        assert ocean_provider == provider
     else:
-        assert logged_providers[0].is_null
+        assert ocean_provider.is_null
+        assert ocean_null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 
 
 def test_inference_backwards_compatibility(tmp_path: pathlib.Path):

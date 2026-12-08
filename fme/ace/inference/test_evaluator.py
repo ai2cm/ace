@@ -49,7 +49,12 @@ from fme.ace.testing import (
     add_ocean_area_statics,
 )
 from fme.core import metrics
-from fme.core.area_weights_provider import AreaWeightsProvider, AreaWeightsProviderABC
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    checkpoint_null_reason,
+)
 from fme.core.coordinates import (
     DimSize,
     HybridSigmaPressureCoordinate,
@@ -300,7 +305,9 @@ def test_inference_plus_one_model(
 
 @pytest.mark.parametrize("checkpoint_has_provider", [False, True])
 def test_evaluator_area_weights_come_from_checkpoint(
-    tmp_path: pathlib.Path, checkpoint_has_provider: bool
+    tmp_path: pathlib.Path,
+    checkpoint_has_provider: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     """Reductions use the checkpoint's area weights; a checkpoint without them
     gets latitude weights even when the store holds areacello and
@@ -359,10 +366,20 @@ def test_evaluator_area_weights_come_from_checkpoint(
     config_filename = tmp_path / "config.yaml"
     with open(config_filename, "w") as f:
         yaml.dump(dataclasses.asdict(config), f)
+    logged: list = []
+    monkeypatch.setattr(
+        "fme.core.dataset_info.log_area_weighting",
+        lambda *args: logged.append(args),
+    )
     with mock_wandb() as wandb:
         wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
         main(yaml_config=str(config_filename))
         first_log = wandb.get_logs()[0]
+    [(logged_provider, null_reason, source, realm)] = logged
+    assert (source, realm) == ("checkpoint", None)
+    assert logged_provider.is_null != checkpoint_has_provider
+    if not checkpoint_has_provider:
+        assert null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 
     if checkpoint_has_provider:
         assert first_log["inference/mean/area_weighting/per_name"] == 1.0

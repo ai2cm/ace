@@ -14,7 +14,11 @@ from fme.ace.inference.data_writer.main import DataWriterConfig
 from fme.ace.inference.inference import ForcingDataLoaderConfig
 from fme.ace.stepper import StepperOverrideConfig
 from fme.ace.testing import add_ocean_area_statics
-from fme.core.area_weights_provider import AreaWeightsProviderABC
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    AreaWeightsProviderABC,
+    checkpoint_null_reason,
+)
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.logging_utils import LoggingConfig
 from fme.core.registry.corrector import CorrectorSelector
@@ -388,9 +392,12 @@ def test_inference_area_weights_come_from_checkpoint(
             areacello,
             sea_surface_fraction,
         )
-    logged_providers: list = []
+    logged: dict[str | None, list] = {}
     monkeypatch.setattr(
-        "fme.coupled.inference.inference.log_area_weighting", logged_providers.append
+        "fme.core.dataset_info.log_area_weighting",
+        lambda provider, null_reason, source, realm=None: logged.setdefault(
+            realm, []
+        ).append((provider, null_reason, source)),
     )
     config_filename = tmp_path / "config.yaml"
     with open(config_filename, "w") as f:
@@ -398,11 +405,15 @@ def test_inference_area_weights_come_from_checkpoint(
     with mock_wandb() as wandb:
         wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
         main(yaml_config=str(config_filename))
-    assert len(logged_providers) == 1
+    assert set(logged) == {"atmosphere", "ocean"}
+    assert len(logged["atmosphere"]) == 1
+    [(ocean_provider, ocean_null_reason, source)] = logged["ocean"]
+    assert source == "checkpoint"
     if checkpoint_has_provider:
-        assert logged_providers[0] == provider
+        assert ocean_provider == provider
     else:
-        assert logged_providers[0].is_null
+        assert ocean_provider.is_null
+        assert ocean_null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 
 
 @pytest.mark.parametrize(

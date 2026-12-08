@@ -1392,6 +1392,7 @@ def test_dataset_properties_area_weights_provider(tmp_path):
     config = XarrayDataConfig(data_path=str(tmp_path))
     dataset = xarray_dataset_constructor(config, ["foo"], 2)
     provider = dataset.properties.area_weights_provider
+    assert dataset.properties.area_weights_missing == ()
     state = provider.get_state()
     assert state is not None
     assert set(state) == {"areacello", "sea_surface_fraction"}
@@ -1426,6 +1427,10 @@ def test_dataset_properties_no_area_weights_provider(mock_monthly_netcdfs):
     config = XarrayDataConfig(data_path=mock_data.tmpdir)
     dataset = xarray_dataset_constructor(config, mock_data.var_names.all_names, 2)
     assert dataset.properties.area_weights_provider is NullAreaWeightsProvider
+    assert dataset.properties.area_weights_missing == (
+        "areacello",
+        "sea_surface_fraction",
+    )
 
 
 def test__get_area_weights_provider_needs_both_names():

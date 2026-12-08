@@ -326,7 +326,9 @@ def test_time_padded_merged_empty_raises():
 
 
 def _dataset_with_area_weights(
-    varname: str, area_weights_provider: AreaWeightsProviderABC
+    varname: str,
+    area_weights_provider: AreaWeightsProviderABC,
+    area_weights_missing: tuple[str, ...] = ("areacello", "sea_surface_fraction"),
 ) -> MockDataset:
     properties = DatasetProperties(
         variable_metadata={},
@@ -339,6 +341,7 @@ def _dataset_with_area_weights(
         is_remote=False,
         all_labels=None,
         area_weights_provider=area_weights_provider,
+        area_weights_missing=area_weights_missing,
     )
     return MockDataset.new(
         n_times=4, varnames=[varname], sample_n_times=2, properties=properties
@@ -368,3 +371,22 @@ def test_merged_area_weights_provider():
     )
     with pytest.raises(ValueError, match="different area weights"):
         merged.properties
+
+
+def test_merged_area_weights_missing_is_names_no_source_has():
+    null = NullAreaWeightsProvider
+    for missing, expected in [
+        ((("areacello",), ("areacello", "sea_surface_fraction")), ("areacello",)),
+        ((("areacello",), ("sea_surface_fraction",)), ()),
+        (
+            (("areacello", "sea_surface_fraction"),) * 2,
+            ("areacello", "sea_surface_fraction"),
+        ),
+    ]:
+        merged = MergedXarrayDataset(
+            [
+                _dataset_with_area_weights(f"var_{i}", null, names)
+                for i, names in enumerate(missing)
+            ]
+        )
+        assert merged.properties.area_weights_missing == expected

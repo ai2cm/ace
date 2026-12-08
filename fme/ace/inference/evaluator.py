@@ -42,7 +42,6 @@ from fme.ace.stepper.time_length_probabilities import (
     TimeLengthProbabilities,
     TimeLengthSchedule,
 )
-from fme.core.area_weights_provider import log_area_weighting
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import makedirs
 from fme.core.dataset.data_typing import VariableMetadata
@@ -408,9 +407,10 @@ def run_evaluator_from_config(config: InferenceEvaluatorConfig):
         dataset_info = data.dataset_info.update_variable_metadata(
             variable_metadata
         ).with_area_weights_provider(
-            stepper.training_dataset_info.area_weights_provider
+            stepper.training_dataset_info.area_weights_provider,
+            stepper.training_dataset_info.area_weights_null_reason,
         )
-        log_area_weighting(dataset_info.area_weights_provider)
+        dataset_info.log_area_weighting(source="checkpoint")
 
     if config.validation is not None:
         timer.stop_outer("inference")

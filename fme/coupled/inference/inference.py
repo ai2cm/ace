@@ -20,7 +20,6 @@ from fme.ace.data_loading.inference import (
 from fme.ace.inference.inference import InitialConditionConfig, get_initial_condition
 from fme.ace.requirements import InitialConditionRequirements
 from fme.ace.stepper import StepperOverrideConfig
-from fme.core.area_weights_provider import log_area_weighting
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import makedirs
 from fme.core.derived_variables import get_derived_variable_metadata
@@ -402,7 +401,7 @@ def run_inference_from_config(config: InferenceConfig):
     dataset_info = data.dataset_info.update_variable_metadata(
         variable_metadata
     ).with_area_weights_providers(stepper.training_dataset_info)
-    log_area_weighting(dataset_info.ocean.area_weights_provider)
+    dataset_info.log_area_weighting(source="checkpoint")
     n_timesteps_ocean = config.n_coupled_steps + stepper.ocean.n_ic_timesteps
     n_timesteps_atmosphere = (
         config.n_coupled_steps * stepper.n_inner_steps

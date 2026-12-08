@@ -30,12 +30,18 @@ class CoupledDatasetInfo:
         """
         return CoupledDatasetInfo(
             ocean=self.ocean.with_area_weights_provider(
-                source.ocean.area_weights_provider
+                source.ocean.area_weights_provider,
+                source.ocean.area_weights_null_reason,
             ),
             atmosphere=self.atmosphere.with_area_weights_provider(
-                source.atmosphere.area_weights_provider
+                source.atmosphere.area_weights_provider,
+                source.atmosphere.area_weights_null_reason,
             ),
         )
+
+    def log_area_weighting(self, source: str) -> None:
+        self.ocean.log_area_weighting(source, realm="ocean")
+        self.atmosphere.log_area_weighting(source, realm="atmosphere")
 
     @property
     def ocean_spatial_mask_provider(self) -> HasGetSpatialMask:
