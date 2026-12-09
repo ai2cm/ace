@@ -115,6 +115,27 @@ def _set_cuda_backend(config: BaseConfig) -> None:
         config.trainer.fp16_reduced_precision_reduction,
         torch_compile_enabled=config.model.torch_compile_mode is not None,
     )
+    _check_tf32_matmul_consistent()
+
+
+def _check_tf32_matmul_consistent() -> None:
+    """Fail at startup if torch's legacy and new TF32 matmul settings disagree.
+
+    ``TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`` (set in ``docker/Dockerfile``) turns
+    the legacy flag on at process start; ``set_cuda_backend`` then sets only
+    the new API.  If the two disagree, torch raises on every read of the flag,
+    which cuBLAS does on fp32 matmuls, so the run would crash later instead.
+    """
+    try:
+        torch.backends.cuda.matmul.allow_tf32
+    except RuntimeError as exc:
+        raise RuntimeError(
+            "TF32 matmul settings conflict: TORCH_ALLOW_TF32_CUBLAS_OVERRIDE="
+            f"{os.environ.get('TORCH_ALLOW_TF32_CUBLAS_OVERRIDE')!r} enables "
+            "TF32 matmuls but trainer.tf32_matmul is False. Launch with "
+            "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0 (run.sh does) or set "
+            "trainer.tf32_matmul=True."
+        ) from exc
 
 
 def _instantiate_fastgen_model(config: BaseConfig) -> Any:
