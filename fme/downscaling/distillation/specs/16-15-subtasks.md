@@ -156,6 +156,21 @@ to run `make build_distillation_image` and update
 **Done when:** both jobs behave as above. Report job IDs and W&B links, and any
 patch that changed.
 
+**Status (2026-12-09): done** on image `andrep/fme-distillation-28ddb0b01`
+(the first v0.2.0 image failed on import: FastGen's `numpy<2.0.0` pin had
+downgraded numpy under pandas 3; fixed in `docker/Dockerfile`). No runtime
+patch needed changing.
+- Smoke, 1 GPU, `--disc-feature-res 32,64`: Beaker `01M9EB0CZ8QJAF999BBYHVKM5W`,
+  W&B `ai2cm/fastgen/gfd29j0q`. Trained, validated (728 batches), logged media,
+  wrote `best_student{,_tail,_spec}.ckpt`; step-130 CRPS 0.1118.
+- Stop/resume, 2 GPUs: Beaker `01M9E5X78K7Q5A1CM6ZQXW9QG4`, W&B
+  `ai2cm/fastgen/wnblhwzq`. Stopped after step-130 validation and resumed with
+  `gantry resume`: loaded `checkpoints/0000130.pth` from `AGENT_OUTPUT_DIR`,
+  `iter_start: 130`, reused the W&B run, and later validations compared
+  against the restored step-130 bests. Ran to 520.
+- Launch with `run.sh --ngpu N --fastgen-opt trainer.max_iter=...` for short
+  checks.
+
 ---
 
 ## T5 — Mid-magnitude density metric in validation
