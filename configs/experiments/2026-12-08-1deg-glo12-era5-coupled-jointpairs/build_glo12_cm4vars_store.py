@@ -138,6 +138,10 @@ print(
     flush=True,
 )
 
+if (
+    out_stats == "none"
+):  # a store outside the training period (2026 forecast states): no stats
+    sys.exit(0)
 # ---- stats on the training years
 tr = d.sel(time=slice("2022-06-01", "2024-12-31"))
 dims = ["time", "lat", "lon"]
