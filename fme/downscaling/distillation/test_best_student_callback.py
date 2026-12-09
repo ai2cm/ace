@@ -1218,9 +1218,13 @@ def test_density_selector_ignores_single_lucky_dip(monkeypatch, tmp_path):
     # The one-off dip at step 2 leaves the median at 0.5 (the raw rule would
     # save it and keep best=0.1); the median first drops once a second low
     # value arrives at step 4 (median of [0.1, 0.5, 0.2] = 0.2).
+    saved_steps = []
     for i, dev in enumerate([0.5, 0.5, 0.1, 0.5, 0.2, 0.2]):
+        n_before = calls.count(density_path)
         _drive(cb, student, i, crps=5.0, spec=None, density=dev)
-    assert calls.count(density_path) == 2
+        if calls.count(density_path) > n_before:
+            saved_steps.append(i)
+    assert saved_steps == [0, 4]
     assert cb._best_density == pytest.approx(0.2)
 
 
@@ -1235,7 +1239,9 @@ def test_density_selector_off_saves_nothing_new(monkeypatch, tmp_path):
         _drive(cb, student, i, crps=5.0, spec=None, density=dev)
     # Only the CRPS best, once; no density checkpoint or sidecar key.
     assert calls == [str(tmp_path / "crps.ckpt")]
-    assert "_best_density" not in torch.load(state_path, weights_only=False)
+    state = torch.load(state_path, weights_only=False)
+    assert "_best_density" not in state
+    assert "_density_history" not in state
 
 
 def test_density_selector_resets_early_stop(monkeypatch, tmp_path):
@@ -1258,14 +1264,55 @@ def test_density_selector_state_survives_resume(monkeypatch, tmp_path):
     cb = _make_density_selector_callback(
         tmp_path, density_path, state_checkpoint_path=state_path
     )
-    _drive(cb, _fake_student(), 0, crps=5.0, spec=None, density=0.2)
+    for i in range(2):
+        _drive(cb, _fake_student(), i, crps=5.0, spec=None, density=0.2)
     calls.clear()
     restored = _make_density_selector_callback(
         tmp_path, density_path, state_checkpoint_path=state_path
     )
     assert restored._best_density == pytest.approx(0.2)
-    _drive(restored, _fake_student(), 1, crps=5.0, spec=None, density=0.3)
+    assert restored._density_history == pytest.approx([0.2, 0.2])
+    # With the history restored the median is 0.2 (no save); an empty history
+    # would make it 0.15 and save.
+    _drive(restored, _fake_student(), 2, crps=5.0, spec=None, density=0.15)
     assert density_path not in calls
+
+
+def test_density_history_trimmed_to_window_on_resume(monkeypatch, tmp_path):
+    _patch_save(monkeypatch)
+    state_path = str(tmp_path / "state.pt")
+    density_path = str(tmp_path / "density.ckpt")
+    cb = _make_density_selector_callback(
+        tmp_path, density_path, state_checkpoint_path=state_path
+    )
+    for i, dev in enumerate([0.5, 0.4, 0.3, 0.2]):
+        _drive(cb, _fake_student(), i, crps=5.0, spec=None, density=dev)
+    restored = _make_density_selector_callback(
+        tmp_path, density_path, state_checkpoint_path=state_path, spec_patience_window=2
+    )
+    assert restored._density_history == pytest.approx([0.3, 0.2])
+
+
+def test_density_best_reset_for_sidecar_without_history(monkeypatch, tmp_path):
+    # A sidecar written before the rolling median holds a raw best only.
+    calls = _patch_save(monkeypatch)
+    state_path = str(tmp_path / "state.pt")
+    density_path = str(tmp_path / "density.ckpt")
+    cb = _make_density_selector_callback(
+        tmp_path, density_path, state_checkpoint_path=state_path
+    )
+    _drive(cb, _fake_student(), 0, crps=5.0, spec=None, density=0.5)
+    state = torch.load(state_path, weights_only=False)
+    state["_best_density"] = 0.01  # a lucky raw minimum
+    del state["_density_history"]
+    torch.save(state, state_path)
+    calls.clear()
+    restored = _make_density_selector_callback(
+        tmp_path, density_path, state_checkpoint_path=state_path
+    )
+    assert restored._best_density == float("inf")
+    _drive(restored, _fake_student(), 1, crps=5.0, spec=None, density=0.3)
+    assert density_path in calls
 
 
 def test_density_selector_requires_bands(tmp_path):

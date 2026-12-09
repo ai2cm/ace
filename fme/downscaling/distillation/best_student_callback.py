@@ -239,6 +239,14 @@ def _density_selection_score(density_by_var: dict[str, dict[str, float]]) -> flo
     return float(np.mean(devs)) if devs else float("inf")
 
 
+def _push_rolling_median(
+    history: list[float], value: float, window: int
+) -> tuple[list[float], float]:
+    """Append ``value``, keep the last ``window`` entries, return their median."""
+    history = [*history, value][-window:]
+    return history, statistics.median(history)
+
+
 def _tail_quantile_level(percentile: float, direction: str) -> float:
     """Map an extremeness ``percentile`` + tail ``direction`` to a CDF quantile.
 
@@ -674,6 +682,11 @@ class BestStudentCheckpointCallback:
         for key in self._STATE_KEYS + self._DENSITY_STATE_KEYS:
             if key in state:
                 setattr(self, key, state[key])
+        if "_best_density" in state and "_density_history" not in state:
+            # Sidecar from before the density selector used a rolling median:
+            # its best is a raw per-validation minimum that a median may never
+            # beat.  Start the density selection afresh.
+            self._best_density = float("inf")
         # The window may differ from the run that wrote the state; trim so the
         # rolling median uses at most the current window.
         self._spec_history = list(self._spec_history)[-self._spec_patience_window :]
@@ -908,9 +921,10 @@ class BestStudentCheckpointCallback:
         Runs on rank-0 only (it writes checkpoints and mutates selection state).
         Each selector saves on strict improvement of its own metric.  The
         early-stop counter resets whenever *any* selector improves and
-        increments otherwise, so a run is only cut once none of CRPS, tail, or
-        spectral fidelity is still improving — the conservative "any-improved"
-        policy.  Kept free of FastGen imports so it is unit-testable directly.
+        increments otherwise, so a run is only cut once none of CRPS, tail,
+        spectral fidelity, or (when enabled) density is still improving — the
+        conservative "any-improved" policy.  Kept free of FastGen imports so it
+        is unit-testable directly.
         """
         from fme.downscaling.distillation.student_checkpoint import (
             save_candidate_checkpoint,
@@ -991,10 +1005,9 @@ class BestStudentCheckpointCallback:
         spec_median: float | None = None
         spec_mae_mean = self._spec_mae_mean(spec_by_var)
         if np.isfinite(spec_mae_mean):
-            self._spec_history.append(spec_mae_mean)
-            if len(self._spec_history) > self._spec_patience_window:
-                self._spec_history = self._spec_history[-self._spec_patience_window :]
-            spec_median = statistics.median(self._spec_history)
+            self._spec_history, spec_median = _push_rolling_median(
+                self._spec_history, spec_mae_mean, self._spec_patience_window
+            )
             if spec_median < self._best_spec:
                 spec_improved = True
                 self._best_spec = spec_median
@@ -1016,11 +1029,9 @@ class BestStudentCheckpointCallback:
         if self._best_density_checkpoint_path is not None:
             density_score = _density_selection_score(density_by_var or {})
             if np.isfinite(density_score):
-                self._density_history.append(density_score)
-                self._density_history = self._density_history[
-                    -self._spec_patience_window :
-                ]
-                density_median = statistics.median(self._density_history)
+                self._density_history, density_median = _push_rolling_median(
+                    self._density_history, density_score, self._spec_patience_window
+                )
                 if density_median < self._best_density:
                     density_improved = True
                     self._best_density = density_median
