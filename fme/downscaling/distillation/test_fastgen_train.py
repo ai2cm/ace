@@ -2,8 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """End-to-end f-distill training steps through FastGen with an ACE teacher."""
 
+import importlib
 import math
+import os
+import subprocess
+import sys
 
+import pytest
 import torch
 import xarray as xr
 
@@ -82,6 +87,38 @@ def test_fdistill_training_steps_with_ace_teacher():
         loss_map, _ = model.single_train_step(dict(batch), iteration)
         for name, value in loss_map.items():
             assert math.isfinite(float(value)), (iteration, name)
+
+
+@pytest.mark.parametrize("override, ok", [("1", False), ("0", True)])
+def test_tf32_override_conflict_detected_at_startup(override, ok):
+    # Process-wide torch state (read at startup from the env var), so run in
+    # a fresh interpreter.
+    code = (
+        "import torch\n"
+        "from fme.downscaling.distillation.fastgen_train import "
+        "_check_tf32_matmul_consistent\n"
+        "torch.backends.cuda.matmul.fp32_precision = 'ieee'\n"
+        "_check_tf32_matmul_consistent()\n"
+    )
+    env = {**os.environ, "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": override}
+    result = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True
+    )
+    assert (result.returncode == 0) == ok, result.stderr
+    if not ok:
+        assert "TF32 matmul settings conflict" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "spike", ["fdistill_kl_spike", "dmd2_baseline_spike", "scm_spike", "sft_spike"]
+)
+def test_spikes_keep_fastgen_tf32_matmul_default(spike):
+    from fastgen.configs.config import BaseConfig
+
+    module = importlib.import_module(f"fme.downscaling.distillation.configs.{spike}")
+    assert (
+        module.create_config().trainer.tf32_matmul == BaseConfig().trainer.tf32_matmul
+    )
 
 
 def test_set_cuda_backend_passes_trainer_settings(monkeypatch):
