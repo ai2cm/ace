@@ -188,3 +188,17 @@ def test_output_root_defaults_to_agent_output_dir(
             monkeypatch.setenv(name, value)
     _default_output_root_to_agent_dir()
     assert os.environ.get("FASTGEN_OUTPUT_ROOT") == expected
+
+
+@pytest.mark.parametrize("env_value, expected", [(None, "kl"), ("rkl", "rkl")])
+def test_fdistill_spike_reads_f_div_from_env(monkeypatch, env_value, expected):
+    if env_value is None:
+        monkeypatch.delenv("ACE_F_DIV", raising=False)
+    else:
+        monkeypatch.setenv("ACE_F_DIV", env_value)
+    module = importlib.reload(fdistill_spike)
+    try:
+        assert module.create_config().model.f_distill.f_div == expected
+    finally:
+        monkeypatch.undo()
+        importlib.reload(fdistill_spike)

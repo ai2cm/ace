@@ -40,6 +40,9 @@
 #                disc-winning PRMSL spectral collapse (see MOE_DISTILLATION_STATUS.md).
 #   --gan-weight: generator GAN loss weight (ACE_GAN_LOSS_WEIGHT_GEN; default 1e-3).
 #                Lower to let forward-KL carry more of the signal.
+#   --f-div:     f-divergence for fdistill's gradient weighting (ACE_F_DIV;
+#                default kl, forward KL). rkl (reverse KL) removes the
+#                density-ratio weighting, to test whether it causes a defect.
 #   --lr-decay-steps: linearly decay all three LRs to ~5% over N iters and cap
 #                max_iter at N (ACE_LR_DECAY_STEPS). 0/unset = constant LR.
 #   --disc-feature-depth: encoder level the GAN discriminator taps, as an offset
@@ -95,6 +98,7 @@ EXPERT=""
 STUDENT_STEPS=""
 GAN_R1=""
 GAN_WEIGHT=""
+F_DIV=""
 LR_DECAY_STEPS=""
 DISC_FEATURE_DEPTH=""
 DISC_FEATURE_RES=""
@@ -153,6 +157,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --gan-weight)
             GAN_WEIGHT="${2:?--gan-weight requires a value}"
+            shift 2
+            ;;
+        --f-div)
+            F_DIV="${2:?--f-div requires a value}"
             shift 2
             ;;
         --lr-decay-steps)
@@ -339,6 +347,13 @@ if [[ -n "$GAN_R1" ]]; then
 fi
 if [[ -n "$GAN_WEIGHT" ]]; then
     TEACHER_ENV_FLAGS+=(--env ACE_GAN_LOSS_WEIGHT_GEN=$GAN_WEIGHT)
+fi
+if [[ -n "$F_DIV" ]]; then
+    if [[ "$METHOD" != "fdistill" ]]; then
+        echo "--f-div applies to the fdistill method only (got $METHOD)" >&2
+        exit 1
+    fi
+    TEACHER_ENV_FLAGS+=(--env ACE_F_DIV=$F_DIV)
 fi
 if [[ -n "$LR_DECAY_STEPS" ]]; then
     TEACHER_ENV_FLAGS+=(--env ACE_LR_DECAY_STEPS=$LR_DECAY_STEPS)

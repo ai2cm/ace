@@ -58,10 +58,15 @@ SIGMA_MAX = float(os.environ.get("ACE_SIGMA_MAX", "150.0"))
 #  - ACE_LR_DECAY_STEPS > 0: linearly decay all three LRs to ACE_LR_F_MIN over
 #    this many iters and cap max_iter at the same value (banks the gains before
 #    the GAN tips).  0 = no decay (constant LR, the prior behavior).
+#  - ACE_F_DIV: the f-divergence whose weighting f-distill applies to the
+#    distribution-matching gradient.  "kl" (forward KL, the default) is
+#    mass-covering; "rkl" (reverse KL) applies no density-ratio weighting, so
+#    it isolates the effect of the weighting with everything else unchanged.
 GAN_R1_REG_WEIGHT = float(os.environ.get("ACE_GAN_R1_REG_WEIGHT", "0.0"))
 GAN_LOSS_WEIGHT_GEN = float(os.environ.get("ACE_GAN_LOSS_WEIGHT_GEN", "1e-3"))
 LR_DECAY_STEPS = int(os.environ.get("ACE_LR_DECAY_STEPS", "0"))
 LR_F_MIN = float(os.environ.get("ACE_LR_F_MIN", "0.05"))
+F_DIV = os.environ.get("ACE_F_DIV", "kl")
 
 
 def create_config():
@@ -81,7 +86,9 @@ def create_config():
     # ratio_upper bumped 20 → 100 to keep the forward-KL gradient alive on
     # extreme-tail samples (where p_target / p_student blows up); ratio_ema_rate
     # bumped 0.5 → 0.9 to keep the EMA stable as the clip loosens.
-    config.model.f_distill.f_div = "kl"
+    # ACE_F_DIV swaps the divergence (see the knob notes above); FastGen rejects
+    # a name it does not know when the model is built.
+    config.model.f_distill.f_div = F_DIV
     config.model.f_distill.ratio_ema_rate = 0.9
     config.model.f_distill.ratio_lower = 0.1
     config.model.f_distill.ratio_upper = 100.0
