@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import pathlib
+import types
 
 import numpy as np
 import pytest
@@ -1325,3 +1326,29 @@ def test_density_selector_requires_bands(tmp_path):
             density_bands={},
             best_density_checkpoint_path=str(tmp_path / "density.ckpt"),
         )
+
+
+# ---------------------------------------------------------------------------
+# Validation runs the student in eval mode.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("was_training", [True, False])
+def test_validation_runs_student_in_eval_mode(monkeypatch, tmp_path, was_training):
+    import fastgen.utils.distributed
+
+    cb = _make_density_selector_callback(tmp_path, None)
+    net = torch.nn.Sequential(torch.nn.Dropout(0.1))
+    net.train(was_training)
+    seen = []
+
+    def _fake_validation(student):
+        seen.append((student.training, student[0].training))
+        return {}, {}, {}, {}, {}
+
+    monkeypatch.setattr(cb, "_compute_validation_crps", _fake_validation)
+    # Non-rank-0 returns right after validation, skipping selection/logging.
+    monkeypatch.setattr(fastgen.utils.distributed, "is_rank0", lambda: False)
+    cb.on_save_checkpoint_success(model=types.SimpleNamespace(net=net), iteration=1)
+    assert seen == [(False, False)]
+    assert net.training == was_training

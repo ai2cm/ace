@@ -858,10 +858,18 @@ class BestStudentCheckpointCallback:
             return
 
         student: AceDiffusionTeacher = model.net
-        # Validation runs on ALL ranks (sharded) — see class docstring.
-        crps_by_var, tail_by_pct, spec_by_var, spec_curves, density_by_var = (
-            self._compute_validation_crps(student)
-        )
+        # Validate in eval mode (no dropout), as offline evaluation loads the
+        # student.  FastGen saves right after a training step, so the net is
+        # usually still in train mode here; restore whatever mode it was in.
+        was_training = student.training
+        student.eval()
+        try:
+            # Validation runs on ALL ranks (sharded) — see class docstring.
+            crps_by_var, tail_by_pct, spec_by_var, spec_curves, density_by_var = (
+                self._compute_validation_crps(student)
+            )
+        finally:
+            student.train(was_training)
 
         if not is_rank0():
             return
