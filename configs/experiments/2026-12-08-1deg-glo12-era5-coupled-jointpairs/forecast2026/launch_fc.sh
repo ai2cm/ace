@@ -6,13 +6,13 @@ export PATH=/home/troya/miniconda3/envs/fme/bin:$PATH
 IC_DS="${IC_DS:?}"; CKPT_DS="${CKPT_DS:?}"
 CKPT_FILE="${CKPT_FILE:-training_checkpoints/best_inference_ckpt.tar}"
 MIN_RUNTIME="${MIN_RUNTIME:-3h}"
-cd /home/troya/ace-ufs-jointpairs
+cd "${REPO:-/home/troya/ace-ufs-jointpairs}"
 git fetch -q origin && git branch -r --contains HEAD | grep -q origin/ || { echo "HEAD not pushed"; exit 1; }
 U=$(beaker account whoami --format=json | jq -r '.[0].name')
 for D in "$@"; do
-  JOB="samudra-glo12-1deg-era5-forecast-${D}"
+  JOB="samudra-glo12-1deg-era5-forecast-${D}${SUFFIX:-}"
   out=$(gantry run --name "$JOB" --task-name "$JOB" \
-    --description "1deg SamudrACE GLO12+ERA5 forecast from ${D} (${CKPT_DS}:${CKPT_FILE})" \
+    --description "1deg SamudrACE GLO12+ERA5 forecast${SUFFIX:-} from ${D} (${CKPT_DS}:${CKPT_FILE})" \
     --beaker-image "$(cat latest_deps_only_image.txt)" \
     --workspace ai2/ace --priority high --min-runtime "$MIN_RUNTIME" \
     --cluster ai2/ceres --cluster ai2/jupiter --cluster ai2/titan \
