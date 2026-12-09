@@ -19,12 +19,14 @@ def test_is_fdistill_subclass():
     assert issubclass(AceFdistillModel, FdistillModel)
 
 
-def test_overrides_student_update_step():
+def test_overrides_distribution_matching_loss():
     # The override is what carries the spectral term; if upstream renames the
     # method this guard flags the drift.
     assert (
-        AceFdistillModel._student_update_step is not FdistillModel._student_update_step
+        AceFdistillModel._compute_distribution_matching_loss
+        is not FdistillModel._compute_distribution_matching_loss
     )
+    assert hasattr(FdistillModel, "_compute_distribution_matching_loss")
 
 
 def test_exposes_set_spectral_loss():

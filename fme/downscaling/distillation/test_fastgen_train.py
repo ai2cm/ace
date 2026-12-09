@@ -44,7 +44,9 @@ def _make_coarse_batch(batch_size: int) -> BatchData:
     )
 
 
-def _build_fdistill_model(teacher: AceDiffusionTeacher, student_steps: int):
+def _build_fdistill_model(
+    teacher: AceDiffusionTeacher, student_steps: int, model_class=None
+):
     """Mirror the f-distill wiring of ``fastgen_train.main`` on CPU/GPU."""
     from fastgen.configs.instantiate import LazyCall as L
     from fastgen.networks.discriminators import Discriminator_EDM
@@ -64,6 +66,8 @@ def _build_fdistill_model(teacher: AceDiffusionTeacher, student_steps: int):
         in_channels=enc_info[feature_idx][1],
     )
     _set_teacher_as_net(config, teacher)
+    if model_class is not None:
+        config.model_class = L(model_class)(config=None)
     return _instantiate_fastgen_model(config)
 
 
@@ -88,6 +92,42 @@ def test_fdistill_training_steps_with_ace_teacher():
         loss_map, _ = model.single_train_step(dict(batch), iteration)
         for name, value in loss_map.items():
             assert math.isfinite(float(value)), (iteration, name)
+
+
+def test_fdistill_training_steps_with_spectral_loss():
+    from fme.downscaling.distillation.spectral_method import AceFdistillModel
+    from fme.downscaling.spectral_loss import SpectralMatchingLossConfig
+
+    torch.manual_seed(0)
+    ace_model = _build_small_model(
+        coarse_shape=_COARSE_SHAPE, fine_shape=_FINE_SHAPE, sigma_max=10.0
+    )
+    teacher = AceDiffusionTeacher(ace_model)
+    model = _build_fdistill_model(
+        teacher, student_steps=2, model_class=AceFdistillModel
+    )
+    weight = 0.5
+    model.set_spectral_loss(
+        SpectralMatchingLossConfig().build(list(ace_model.out_packer.names)), weight
+    )
+    builder = AceConditionBuilder(ace_model, teacher, teacher_num_steps=2)
+    batch = builder.build_fastgen_batch(_make_coarse_batch(batch_size=2))
+
+    student_updates = 0
+    for iteration in range(4):
+        loss_map, _ = model.single_train_step(dict(batch), iteration)
+        for name, value in loss_map.items():
+            assert math.isfinite(float(value)), (iteration, name)
+        if "spectral_loss" in loss_map:
+            student_updates += 1
+            assert float(loss_map["spectral_loss"]) > 0.0
+            expected = (
+                loss_map["f_distill_loss"]
+                + model.config.gan_loss_weight_gen * loss_map["gan_loss_gen"]
+                + weight * loss_map["spectral_loss"]
+            )
+            torch.testing.assert_close(loss_map["total_loss"], expected)
+    assert student_updates > 0
 
 
 def _run_fresh_python(code: str, tf32_override: str) -> subprocess.CompletedProcess:

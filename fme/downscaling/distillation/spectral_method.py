@@ -27,10 +27,6 @@ import torch
 # FastGen is an optional, deferred dependency (see spec 01). Importing this
 # module requires it, so it is only imported from within the entry point after
 # the FastGen availability check, exactly like fastgen_teacher.
-from fastgen.methods.common_loss import (
-    gan_loss_generator,
-    variational_score_distillation_loss,
-)
 from fastgen.methods.distribution_matching.f_distill import FdistillModel
 
 from fme.downscaling.spectral_loss import SpectralMatchingLoss
@@ -51,89 +47,59 @@ class AceFdistillModel(FdistillModel):
         # Stored inside a tuple so ``nn.Module.__setattr__`` does not register
         # it as a submodule: the loss carries no trainable parameters and must
         # stay out of the optimizer, DDP parameter list, and state_dict.
+        if self.config.student_generation != "x0":
+            raise ValueError(
+                "The spectral loss compares clean student samples; it needs "
+                "student_generation='x0'."
+            )
         self._ace_spectral = (spectral_loss.to(self.device), float(weight))
 
-    def _student_update_step(
+    def _student_update_step(self, inputs: Any, data: dict[str, Any]):
+        # FastGen's distribution-matching hook does not receive the batch, so
+        # hold the spectral target for the duration of this update.
+        self._ace_spectral_target = data.get("real")
+        try:
+            return super()._student_update_step(inputs, data)
+        finally:
+            self._ace_spectral_target = None
+
+    def _compute_distribution_matching_loss(
         self,
-        input_student: torch.Tensor,
-        t_student: torch.Tensor,
+        gen_data: torch.Tensor,
+        teacher_x0: torch.Tensor,
+        fake_score_x0: torch.Tensor,
+        fake_logits: torch.Tensor | None,
         t: torch.Tensor,
-        eps: torch.Tensor,
-        data: dict[str, Any],
-        condition: Any | None = None,
-        neg_condition: Any | None = None,
-    ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+        loss_scale: torch.Tensor | None = None,
+        gen_x0: torch.Tensor | None = None,
+    ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
+        loss_map, loss = super()._compute_distribution_matching_loss(
+            gen_data,
+            teacher_x0,
+            fake_score_x0,
+            fake_logits,
+            t,
+            loss_scale=loss_scale,
+            gen_x0=gen_x0,
+        )
         spectral = getattr(self, "_ace_spectral", None)
         if spectral is None or spectral[1] == 0.0:
-            return super()._student_update_step(
-                input_student,
-                t_student,
-                t,
-                eps,
-                data,
-                condition=condition,
-                neg_condition=neg_condition,
-            )
+            return loss_map, loss
         spectral_loss_module, spectral_weight = spectral
-
-        # Body mirrors FdistillModel._student_update_step (FastGen submodule
-        # pinned at 123e6a2), with the spectral term added to the loss. Kept in
-        # sync manually because upstream exposes no hook at the loss= line.
-        gen_data = self.gen_data_from_net(input_student, t_student, condition=condition)
-        perturbed_data = self.net.noise_scheduler.forward_process(gen_data, eps, t)
-
-        with torch.no_grad():
-            fake_score_x0 = self.fake_score(
-                perturbed_data, t, condition=condition, fwd_pred_type="x0"
-            )
-
-        teacher_x0, fake_feat = self.teacher(
-            perturbed_data,
-            t,
-            condition=condition,
-            feature_indices=self.discriminator.feature_indices,
-            fwd_pred_type="x0",
-        )
-        fake_logits = self.discriminator(fake_feat)
-        gan_loss_gen = gan_loss_generator(fake_logits)
-
-        if self.config.guidance_scale is not None:
-            teacher_x0 = self._apply_classifier_free_guidance(
-                perturbed_data, t, teacher_x0, neg_condition=neg_condition
-            )
-
-        h = self._get_f_div_weighting_h(fake_logits, t)
-        f_distill_loss = variational_score_distillation_loss(
-            gen_data, teacher_x0, fake_score_x0, additional_scale=h
-        )
+        real_data = self._ace_spectral_target
+        if real_data is None:
+            raise ValueError("The spectral loss needs the teacher sample data['real'].")
 
         # Spectral target is the teacher's clean EDM *sample* (data["real"]),
         # NOT teacher_x0. teacher_x0 is the teacher's x0 *prediction*
         # E[x0 | x_t] -- a conditional mean, which is smoother (less
         # high-wavenumber power) than a sample, so matching its spectrum would
         # push the student toward over-smoothing. The clean sample carries the
-        # correct ensemble high-k power. _prepare_training_data is deterministic
-        # (just returns data["real"]); augmentation already happened upstream.
-        real_data, _, _ = self._prepare_training_data(data)
+        # correct ensemble high-k power.
         spectral_loss = spectral_loss_module(gen_data, real_data)
         weighted_spectral_loss = spectral_weight * spectral_loss
-        loss = (
-            f_distill_loss
-            + self.config.gan_loss_weight_gen * gan_loss_gen
-            + weighted_spectral_loss
-        )
-
-        rkl = self.config.f_distill.f_div == "rkl"
-        one = torch.tensor(1).to(self.device)
-        loss_map = {
-            "total_loss": loss,
-            "f_distill_loss": f_distill_loss,
-            "gan_loss_gen": gan_loss_gen,
-            "spectral_loss": spectral_loss,
-            "spectral_loss_weighted": weighted_spectral_loss,
-            "min_h": h.min() if not rkl else one,
-            "avg_h": h.mean() if not rkl else one,
-            "max_h": h.max() if not rkl else one,
-        }
-        outputs = self._get_outputs(gen_data, input_student, condition=condition)
-        return loss_map, outputs
+        loss_map["spectral_loss"] = spectral_loss
+        loss_map["spectral_loss_weighted"] = weighted_spectral_loss
+        # FastGen multiplies the returned loss by vsd_loss_weight; divide so the
+        # spectral term enters the total with exactly ``spectral_weight``.
+        return loss_map, loss + weighted_spectral_loss / self.config.vsd_loss_weight
