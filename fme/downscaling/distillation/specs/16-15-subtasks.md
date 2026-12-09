@@ -185,7 +185,9 @@ before computing tail quantiles.
    leave them out of `density_dev`, with a one-time warning.
 3. Optional, off by default: a flag (`--density-selector`, env
    `ACE_DENSITY_SELECTOR`, plus a `run.sh` option) that adds a
-   `best_student_density.ckpt` selector (argmin `density_dev` for PRATEsfc),
+   `best_student_density.ckpt` selector (argmin of the rolling median of
+   `density_dev` for PRATEsfc, window `--spec-patience-window`; changed from
+   the raw value on 2026-12-09 because the sparse upper bands are noisy),
    modelled on the existing `best_student_spec.ckpt` selector. Do not fold it
    into the combined tail+spectral candidate rule. With the flag off, existing
    selectors and saved files are unchanged.

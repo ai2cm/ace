@@ -654,9 +654,10 @@ def _parse_args() -> argparse.Namespace:
         metavar="W",
         help=(
             "Rolling-median window (in validations) for the spectral "
-            "(best_student_spec.ckpt) selector and its early-stop improvement "
-            "signal; smooths the spiky per-validation spec_mae_mean (default "
-            "5). Defaults to $ACE_SPEC_PATIENCE_WINDOW."
+            "(best_student_spec.ckpt) and density (best_student_density.ckpt) "
+            "selectors and their early-stop improvement signals; smooths the "
+            "noisy per-validation spec_mae_mean and density_dev (default 5). "
+            "Defaults to $ACE_SPEC_PATIENCE_WINDOW."
         ),
     )
     parser.add_argument(
@@ -704,8 +705,10 @@ def _parse_args() -> argparse.Namespace:
         dest="density_selector",
         help=(
             "Also save best_student_density.ckpt, the checkpoint with the "
-            "lowest mean val/density_dev (mid-magnitude band mass-fraction "
-            "error; PRATEsfc 50-600 mm/day). Off by default. Defaults to "
+            "lowest rolling median (--spec-patience-window) of the mean "
+            "val/density_dev (mid-magnitude band mass-fraction error; "
+            "PRATEsfc 50-600 mm/day). A new best also resets early stopping. "
+            "Off by default. Defaults to "
             "$ACE_DENSITY_SELECTOR (1/true/yes)."
         ),
     )

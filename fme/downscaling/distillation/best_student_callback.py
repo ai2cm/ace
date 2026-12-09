@@ -402,9 +402,12 @@ class BestStudentCheckpointCallback:
             so a lucky single-snapshot dip cannot win.  ``None`` disables the
             selector (no ``best_student_spec.ckpt`` written).
         best_density_checkpoint_path: Optional destination path for a
-            checkpoint selected by the density metric: saved whenever the mean
-            over variables of ``val/density_dev_<var>`` reaches a new minimum
-            (with the default bands, argmin PRATEsfc ``density_dev``).  Takes
+            checkpoint selected by the density metric: the mean over variables
+            of ``val/density_dev_<var>`` (with the default bands, PRATEsfc's
+            ``density_dev``).  Like the spectral selector it uses the rolling
+            median over the last ``spec_patience_window`` validations, since
+            the sparse upper bands make the raw value noisy, and saves when
+            that median reaches a new minimum.  Takes
             part in the early-stop "any selector improved" signal, but not in
             the combined tail+spectral rule.  ``None`` (default) disables it,
             leaving the other selectors, saved files and sidecar unchanged.
@@ -416,8 +419,8 @@ class BestStudentCheckpointCallback:
             ``None`` (default) disables early stopping; the run trains to
             ``max_iter`` as before.  See ``should_stop``.
         spec_patience_window: Window (in validations) of the rolling median used
-            for the spectral selector and the spectral improvement signal that
-            feeds early stopping (default 5).
+            by the spectral and density selectors and by their improvement
+            signals that feed early stopping (default 5).
         combined_checkpoint_dir: Optional directory for iteration-stamped
             candidate checkpoints (``best_student_combined_<iteration>.ckpt``)
             selected by the *combined* tail+spectral rule: a candidate is saved
@@ -612,6 +615,7 @@ class BestStudentCheckpointCallback:
             )
         self._best_density_checkpoint_path = best_density_checkpoint_path
         self._best_density = float("inf")
+        self._density_history: list[float] = []
         # Combined tail+spectral candidate selector (see class docstring).
         if combined_tolerance < 1.0:
             raise ValueError("combined_tolerance must be >= 1.0")
@@ -653,7 +657,7 @@ class BestStudentCheckpointCallback:
     # unchanged when it is off.  A consequence: resuming once with the selector
     # off drops the density best, and a later resume with it on starts again
     # from inf (its first validation overwrites best_student_density.ckpt).
-    _DENSITY_STATE_KEYS = ("_best_density",)
+    _DENSITY_STATE_KEYS = ("_best_density", "_density_history")
 
     def get_state(self) -> dict[str, Any]:
         """Serialize the selection/early-stop state to a plain dict."""
@@ -673,6 +677,9 @@ class BestStudentCheckpointCallback:
         # The window may differ from the run that wrote the state; trim so the
         # rolling median uses at most the current window.
         self._spec_history = list(self._spec_history)[-self._spec_patience_window :]
+        self._density_history = list(self._density_history)[
+            -self._spec_patience_window :
+        ]
 
     def _persist_state(self) -> None:
         """Atomically write the selection state to the sidecar (rank-0 only).
@@ -1003,23 +1010,31 @@ class BestStudentCheckpointCallback:
                         f" (new spec best) → {self._best_spec_checkpoint_path}"
                     )
 
-        # Opt-in density-best checkpoint: mean over variables of density_dev.
+        # Opt-in density-best checkpoint: rolling median of the mean over
+        # variables of density_dev (noisy per validation, like the spectrum).
         density_improved = False
         if self._best_density_checkpoint_path is not None:
             density_score = _density_selection_score(density_by_var or {})
-            if np.isfinite(density_score) and density_score < self._best_density:
-                density_improved = True
-                self._best_density = density_score
-                save_student_checkpoint(
-                    student_module=student._ace_module,
-                    teacher=self._teacher_model,
-                    path=self._best_density_checkpoint_path,
-                )
-                _log(
-                    f"[BestStudentCallback] iteration={iteration}"
-                    f" density_dev={density_score:.4f}"
-                    f" (new density best) → {self._best_density_checkpoint_path}"
-                )
+            if np.isfinite(density_score):
+                self._density_history.append(density_score)
+                self._density_history = self._density_history[
+                    -self._spec_patience_window :
+                ]
+                density_median = statistics.median(self._density_history)
+                if density_median < self._best_density:
+                    density_improved = True
+                    self._best_density = density_median
+                    save_student_checkpoint(
+                        student_module=student._ace_module,
+                        teacher=self._teacher_model,
+                        path=self._best_density_checkpoint_path,
+                    )
+                    _log(
+                        f"[BestStudentCallback] iteration={iteration}"
+                        f" density_dev(median)={density_median:.4f}"
+                        f" (new density best) → "
+                        f"{self._best_density_checkpoint_path}"
+                    )
 
         # Combined tail+spectral candidate: one metric within tolerance of its
         # pre-update all-time best while the other substantially beats its

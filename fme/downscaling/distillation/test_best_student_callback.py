@@ -1199,13 +1199,28 @@ def _make_density_selector_callback(
 def test_density_selector_saves_on_improvement_only(monkeypatch, tmp_path):
     calls = _patch_save(monkeypatch)
     density_path = str(tmp_path / "density.ckpt")
-    cb = _make_density_selector_callback(tmp_path, density_path)
+    # Window 1: the median is the raw value, isolating the save rule.
+    cb = _make_density_selector_callback(tmp_path, density_path, spec_patience_window=1)
     student = _fake_student()
     devs = [0.5, 0.6, 0.3, 0.3, float("nan"), 0.4, 0.2]
     for i, dev in enumerate(devs):
         _drive(cb, student, i, crps=5.0, spec=None, density=dev)
     # Strict improvements: inf->0.5, 0.5->0.3, 0.3->0.2. NaN never saves.
     assert calls.count(density_path) == 3
+    assert cb._best_density == pytest.approx(0.2)
+
+
+def test_density_selector_ignores_single_lucky_dip(monkeypatch, tmp_path):
+    calls = _patch_save(monkeypatch)
+    density_path = str(tmp_path / "density.ckpt")
+    cb = _make_density_selector_callback(tmp_path, density_path, spec_patience_window=3)
+    student = _fake_student()
+    # The one-off dip at step 2 leaves the median at 0.5 (the raw rule would
+    # save it and keep best=0.1); the median first drops once a second low
+    # value arrives at step 4 (median of [0.1, 0.5, 0.2] = 0.2).
+    for i, dev in enumerate([0.5, 0.5, 0.1, 0.5, 0.2, 0.2]):
+        _drive(cb, student, i, crps=5.0, spec=None, density=dev)
+    assert calls.count(density_path) == 2
     assert cb._best_density == pytest.approx(0.2)
 
 

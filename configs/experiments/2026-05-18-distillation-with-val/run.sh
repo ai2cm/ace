@@ -63,11 +63,12 @@
 #                off, run to max_iter). The best_student_spec.ckpt selector is
 #                always active regardless; this only adds the training halt.
 #   --spec-patience-window: window (in validations) of the rolling median used by
-#                the spectral selector and its early-stop improvement check
-#                (ACE_SPEC_PATIENCE_WINDOW; default 5).
+#                the spectral and density selectors and their early-stop
+#                improvement checks (ACE_SPEC_PATIENCE_WINDOW; default 5).
 #   --density-selector: also save best_student_density.ckpt, selected by the
-#                lowest val/density_dev (PRATEsfc 50-600 mm/day band mass
-#                fractions vs teacher) (ACE_DENSITY_SELECTOR; off by default).
+#                lowest rolling median of val/density_dev (PRATEsfc 50-600
+#                mm/day band mass fractions vs teacher); a new best also resets
+#                early stopping (ACE_DENSITY_SELECTOR; off by default).
 #   --priority:  Beaker priority: low | normal | high (default normal, so sweeps
 #                do not crowd out teammates). urgent needs an owner grant.
 #   --min-runtime: guaranteed runtime before the job may be preempted (default
@@ -372,7 +373,7 @@ if [[ -n "$SPEC_PATIENCE_WINDOW" ]]; then
 fi
 
 # Optional density selector (spec 15): best_student_density.ckpt by lowest
-# val/density_dev.  The val/density_* metrics are logged regardless.
+# rolling median of val/density_dev.  The val/density_* metrics are logged regardless.
 if [[ "$DENSITY_SELECTOR" == "true" ]]; then
     TEACHER_ENV_FLAGS+=(--env ACE_DENSITY_SELECTOR=1)
 fi
