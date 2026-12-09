@@ -499,6 +499,10 @@ class ComparedDynamicHistograms:
         the range of the data, which sets the bin width, is much larger than
         the spread of the target, for example because of an extreme value
         in the prediction.
+
+        Differences between the target and prediction within a bin are not
+        seen, so when the bins are close to that width the value can be much
+        too small, for example if most of the target values are equal.
         """
         if self._histograms is None:
             raise ValueError("No data has been added to the histogram")
