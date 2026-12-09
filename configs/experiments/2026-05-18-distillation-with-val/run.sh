@@ -79,6 +79,10 @@
 #   --min-runtime: guaranteed runtime before the job may be preempted (default
 #                8h, matching current team jobs). 0 = fully preemptible. Jobs
 #                auto-resume after preemption.
+#   --ngpu:      GPUs per job (default 4). The global batch stays 16; FastGen
+#                makes it up with gradient accumulation on fewer GPUs.
+#   --fastgen-opt: FastGen config override as key=value, appended after the
+#                '-' separator; repeatable, e.g. --fastgen-opt trainer.max_iter=260.
 #   --dry-run:   print the gantry request without submitting it.
 #
 # Submits through the agent-VM gantry proxy, which sets the workspace and
@@ -108,6 +112,8 @@ FROZEN_LO_DATASET=""
 FROZEN_LO_PATH="best_student.ckpt"
 PRIORITY="normal"
 MIN_RUNTIME="8h"
+NGPU=4
+FASTGEN_OPTS=()
 DRY_RUN_FLAGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -117,6 +123,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --min-runtime)
             MIN_RUNTIME="$2"
+            shift 2
+            ;;
+        --ngpu)
+            NGPU="${2:?--ngpu requires a value}"
+            shift 2
+            ;;
+        --fastgen-opt)
+            FASTGEN_OPTS+=("${2:?--fastgen-opt requires key=value}")
             shift 2
             ;;
         --dry-run)
@@ -246,7 +260,6 @@ SCRIPT_PATH="${SCRIPT_DIR#$REPO_ROOT/}"
 
 cd $REPO_ROOT
 
-NGPU=4
 IMAGE="$(cat $REPO_ROOT/latest_distillation_image.txt)"
 
 if [[ "$MOE_TEACHER" == "true" ]]; then
@@ -419,4 +432,4 @@ gantry run \
         --data-yaml $SCRIPT_PATH/data-config.yaml \
         --val-dataset $VAL_DATASET \
         --val-data-yaml $SCRIPT_PATH/val-data-config.yaml \
-        - log_config.name=$JOB_NAME
+        - log_config.name=$JOB_NAME "${FASTGEN_OPTS[@]}"
