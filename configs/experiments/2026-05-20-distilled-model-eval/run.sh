@@ -67,7 +67,7 @@ run_eval() {
     gantry run \
         "${DRY_RUN_FLAGS[@]}" \
         --name "$job_name" \
-        --description "Evaluate distilled ${model} student on ${REGION} holdout year 2023" \
+        --description "Evaluate distilled model ${model} on ${REGION} holdout year 2023" \
         --priority "$PRIORITY" \
         --min-runtime "$MIN_RUNTIME" \
         --cluster ai2/titan \
