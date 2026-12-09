@@ -102,7 +102,7 @@ def test_set_cuda_backend_passes_trainer_settings(monkeypatch):
             (
                 trainer.cudnn.deterministic,
                 trainer.cudnn.benchmark,
-                True,  # tf32_matmul: v0.1.0's TF32 behaviour, set by the spike
+                False,  # tf32_matmul: FastGen v0.2.0 default
                 trainer.tf32_conv,
                 trainer.fp16_reduced_precision_reduction,
             ),
