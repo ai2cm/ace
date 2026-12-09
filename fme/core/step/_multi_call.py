@@ -1,5 +1,4 @@
 import dataclasses
-import re
 from collections.abc import Callable, Collection
 
 from torch import nn
@@ -8,8 +7,8 @@ from fme.core.step.args import StepArgs
 from fme.core.step.output import StepOutput
 from fme.core.stepper_state import StepperState
 from fme.core.typing_ import TensorDict, TensorMapping
+from fme.core.vertical_names import parse_vertical_varname
 
-LEVEL_PATTERN = re.compile(r"_(\d+)$")
 TEMPLATE = "{name}{suffix}"
 
 
@@ -39,10 +38,10 @@ def get_multi_call_name(name: str, suffix: str) -> str:
        >>> fme.core.multi_call.get_multi_call_name("bar_0", "_with_quartered_co2")
        'bar_with_quartered_co2_0'
     """
-    match = LEVEL_PATTERN.search(name)
-    if match is not None:
-        name = name[: match.start()]
-        suffix = suffix + match.group(0)
+    parsed = parse_vertical_varname(name)
+    if parsed is not None:
+        name = parsed.name
+        suffix = f"{suffix}_{parsed.level}"
     return TEMPLATE.format(name=name, suffix=suffix)
 
 
