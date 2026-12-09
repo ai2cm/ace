@@ -758,13 +758,13 @@ train_loader_uncoupled_atmosphere:
     merge:
     - concat:
       - data_path: /climate-default
-        file_pattern: 2026-12-07-ufs-replay-sst-on-era5-1deg-6h-1994-2023.zarr
+        file_pattern: 2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr
         engine: zarr
         subset:
           start_time: '1994-01-05T18:00:00'
           stop_time: '2001-12-31T18:00:00'
       - data_path: /climate-default
-        file_pattern: 2026-12-07-ufs-replay-sst-on-era5-1deg-6h-1994-2023.zarr
+        file_pattern: 2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr
         engine: zarr
         subset:
           start_time: '2012-01-01T18:00:00'

@@ -357,8 +357,9 @@ for tag, (ocean_lr, atmos_lr) in FTJOINT_LRS.items():
         # UFS SST in the uncoupled atmosphere batches (Troy 2026-12-08). The ERA5 uncoupled batches put the atmosphere
         # over the ERA5 SST and ERA5 surface fractions, while the coupled batches put it over the replay ocean, whose
         # SST is 0.16 K warmer. Here the uncoupled batches see what the coupled ones see: surface_temperature is the
-        # replay SST in ocean cells (2026-12-07-ufs-replay-sst-on-era5 store, ERA5 elsewhere) and the fractions are the
-        # coupled ones. Merge takes a variable from the first source that has it. The replay SST limits these batches
+        # replay SST in ocean cells (2026-12-07-ufs-replay-sst-atmos-forcing store, ERA5 elsewhere) and the fractions are
+        # the coupled ones. That store goes first because its sea_ice_fraction is the coupled one with 0 over land; the
+        # coupled fractions store has NaN there, which an uncoupled batch cannot take (first launch died on it). Merge takes a variable from the first source that has it. The replay SST limits these batches
         # to the coupled training periods (1994-2001, 2012-2021) instead of ERA5 from 1940. Otherwise the -2.76 config.
         tcfg = copy.deepcopy(ucfg)
         coupled = [
@@ -368,7 +369,7 @@ for tag, (ocean_lr, atmos_lr) in FTJOINT_LRS.items():
         assert all(len(m) == n_sources for m in coupled)
         ufs_sst = {
             "data_path": "/climate-default",
-            "file_pattern": "2026-12-07-ufs-replay-sst-on-era5-1deg-6h-1994-2023.zarr",
+            "file_pattern": "2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr",
             "engine": "zarr",
         }
         tcfg["train_loader_uncoupled_atmosphere"]["dataset"] = {
