@@ -9,7 +9,7 @@ from fme import get_device
 from fme.core.area_weights_provider import (
     AreaWeightsProvider,
     AreaWeightsProviderABC,
-    area_weights_provider_from_state,
+    LegacyAreaWeightsProvider,
 )
 from fme.core.constants import (
     DENSITY_OF_SEA_WATER_CM4,
@@ -1359,7 +1359,7 @@ def _legacy_provider(
     """Provider restored from a checkpoint that stores one weight
     areacello * sea_surface_fraction / SPHERE_AREA_M2 for every variable."""
     state = {"area_weights": areacello * sea_surface_fraction / SPHERE_AREA_M2}
-    return area_weights_provider_from_state(state)
+    return LegacyAreaWeightsProvider.from_state(state)
 
 
 def _areacello_m2(nlat: int, nlon: int) -> torch.Tensor:

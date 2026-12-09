@@ -265,22 +265,6 @@ class LegacyAreaWeightsProvider(AreaWeightsProviderABC):
         return f"LegacyAreaWeightsProvider(shape={tuple(self._area_weights.shape)})"
 
 
-def area_weights_provider_from_state(
-    state: dict[str, Any] | None,
-) -> AreaWeightsProviderABC:
-    if state is None:
-        return NullAreaWeightsProvider
-    if "areacello" in state:
-        return AreaWeightsProvider.from_state(state)
-    logging.warning(
-        "Restoring area weights that apply areacello * sea_surface_fraction to "
-        "every variable; means of variables per unit total cell area count the "
-        f"sea surface fraction twice: {sorted(PER_CELL_AREA_NAMES)} and names "
-        f"starting with {PER_CELL_AREA_PREFIXES}."
-    )
-    return LegacyAreaWeightsProvider.from_state(state)
-
-
 def area_weighting_label(provider: AreaWeightsProviderABC) -> str:
     """Short label of how a provider weights area-weighted reductions."""
     if provider.is_null:

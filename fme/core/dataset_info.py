@@ -7,9 +7,12 @@ import torch
 
 from fme.core.area_weights_provider import (
     CHECKPOINT_KEY,
+    PER_CELL_AREA_NAMES,
+    PER_CELL_AREA_PREFIXES,
+    AreaWeightsProvider,
     AreaWeightsProviderABC,
+    LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
-    area_weights_provider_from_state,
     checkpoint_null_reason,
     log_area_weighting,
 )
@@ -400,6 +403,21 @@ class DatasetInfo:
             )
         else:
             spatial_mask_provider = None
+        area_weights_state = state.get(CHECKPOINT_KEY)
+        if area_weights_state is None:
+            area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider
+        elif "areacello" in area_weights_state:
+            area_weights_provider = AreaWeightsProvider.from_state(area_weights_state)
+        else:
+            logging.warning(
+                "Restoring area weights that apply areacello * sea_surface_fraction "
+                "to every variable; means of variables per unit total cell area "
+                f"count the sea surface fraction twice: {sorted(PER_CELL_AREA_NAMES)} "
+                f"and names starting with {PER_CELL_AREA_PREFIXES}."
+            )
+            area_weights_provider = LegacyAreaWeightsProvider.from_state(
+                area_weights_state
+            )
         if state.get("timestep") is not None:
             timestep = decode_timestep(state["timestep"])
         else:
@@ -414,9 +432,7 @@ class DatasetInfo:
             gridded_operations=gridded_ops,
             img_shape=img_shape,
             all_labels=set(state.get("all_labels", [])),
-            area_weights_provider=area_weights_provider_from_state(
-                state.get(CHECKPOINT_KEY)
-            ),
+            area_weights_provider=area_weights_provider,
             area_weights_null_reason=checkpoint_null_reason(state),
         )
 

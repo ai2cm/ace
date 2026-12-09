@@ -566,11 +566,14 @@ def test_assert_compatible_with_ignores_area_weights_provider():
         ),
     ],
 )
-def test_from_state_restores_provider_by_format(state, expected_type):
+def test_from_state_restores_provider_by_format(caplog, state, expected_type):
     dataset_info_state = _area_weights_dataset_info(None).get_state()
     dataset_info_state["area_weights_provider"] = state
-    reloaded = DatasetInfo.from_state(dataset_info_state)
+    with caplog.at_level(logging.WARNING):
+        reloaded = DatasetInfo.from_state(dataset_info_state)
     assert type(reloaded.area_weights_provider) is expected_type
+    warned = "hfds_total_area" in caplog.text
+    assert warned == (expected_type is LegacyAreaWeightsProvider)
 
 
 def test_with_area_weights_provider():

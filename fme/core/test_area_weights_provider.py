@@ -10,7 +10,6 @@ from fme.core.area_weights_provider import (
     LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
     area_weighting_label,
-    area_weights_provider_from_state,
     checkpoint_null_reason,
     is_per_cell_area,
     log_area_weighting,
@@ -244,20 +243,15 @@ def test_state_round_trip():
     p = _provider()
     state = p.get_state()
     assert set(state) == {"areacello", "sea_surface_fraction"}
-    reloaded = area_weights_provider_from_state(state)
-    assert isinstance(reloaded, AreaWeightsProvider)
+    reloaded = AreaWeightsProvider.from_state(state)
     assert reloaded == p
     assert _weights(reloaded, OCEAN_NAME).device == get_device()
-    assert area_weights_provider_from_state(None) is NullAreaWeightsProvider
 
 
-def test_legacy_state_restores_one_weight_for_every_name(caplog):
+def test_legacy_state_restores_one_weight_for_every_name():
     areacello, s = _statics()
     weights = areacello * s / SPHERE_AREA_M2
-    with caplog.at_level(logging.WARNING):
-        provider = area_weights_provider_from_state({"area_weights": weights})
-    assert isinstance(provider, LegacyAreaWeightsProvider)
-    assert PER_CELL_NAME in caplog.text
+    provider = LegacyAreaWeightsProvider.from_state({"area_weights": weights})
     for name in [PER_CELL_NAME, OCEAN_NAME, None]:
         torch.testing.assert_close(_weights(provider, name).cpu(), weights)
     assert set(provider.get_state()) == {"area_weights"}
