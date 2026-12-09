@@ -408,6 +408,10 @@ if [[ -n "$FROZEN_LO_DATASET" ]]; then
     EXTRA_DATASET_FLAGS+=(--dataset $FROZEN_LO_DATASET:/frozen_lo)
 fi
 
+# Image andrep/fme-distillation-007aadf9e ships numpy 1.26.4 (FastGen v0.2.0
+# pins numpy<2, installed last) under pandas 3.x, which needs numpy>=2.0.2, so
+# `import pandas` fails. Restore numpy 2 at job start until the image is rebuilt.
+INSTALL_CMD="pip install --no-deps . && pip install --no-deps 'numpy>=2.0.2,<3'"
 gantry run \
     "${DRY_RUN_FLAGS[@]}" \
     --name $JOB_NAME \
@@ -426,7 +430,7 @@ gantry run \
     --gpus $NGPU \
     --shared-memory 100GiB \
     --system-python \
-    --install "pip install --no-deps ." \
+    --install "$INSTALL_CMD" \
     -- torchrun --nproc-per-node $NGPU -m fme.downscaling.distillation.fastgen_train \
         --config $CONFIG \
         $TEACHER_CKPT_FLAG \
