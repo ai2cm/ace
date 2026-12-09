@@ -1,7 +1,7 @@
 import math
 from collections import namedtuple
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, final
 
 import matplotlib.figure
 import matplotlib.pyplot as plt
@@ -478,6 +478,7 @@ class ComparedDynamicHistograms:
 
         return return_dict
 
+    @final
     def get_emd_norm(self) -> dict[str, float]:
         """
         Get the earth mover's distance between the prediction and target
@@ -488,9 +489,16 @@ class ComparedDynamicHistograms:
         a prediction which is always the target's median, so a value of
         one is as far from the target as that constant prediction.
 
-        Variables with no finite target values are omitted. The value is
-        NaN for a variable with target values but no finite prediction
-        values.
+        Variables with no finite target values are omitted. The value is NaN
+        for a variable with target values but no finite prediction values.
+
+        The value is also NaN if the bins are wider than the mean absolute
+        deviation of the target, as the histogram then does not resolve the
+        target's distribution and would hide differences from the prediction
+        within a bin. This happens when all target values are equal, or when
+        the range of the data, which sets the bin width, is much larger than
+        the spread of the target, for example because of an extreme value
+        in the prediction.
         """
         if self._histograms is None:
             raise ValueError("No data has been added to the histogram")
@@ -501,12 +509,14 @@ class ComparedDynamicHistograms:
             if np.sum(target_counts) == 0:
                 continue
             bin_edges = histogram.get_bin_edges()
-            distance = earth_movers_distance(
-                histogram.counts[i_prediction], target_counts, bin_edges
-            )
-            emd_norm[name] = distance / mean_absolute_deviation_from_median(
-                target_counts, bin_edges
-            )
+            deviation = mean_absolute_deviation_from_median(target_counts, bin_edges)
+            if bin_edges[1] - bin_edges[0] > deviation:
+                emd_norm[name] = float("nan")
+            else:
+                distance = earth_movers_distance(
+                    histogram.counts[i_prediction], target_counts, bin_edges
+                )
+                emd_norm[name] = distance / deviation
         return emd_norm
 
     def get_dataset(self) -> xr.Dataset:

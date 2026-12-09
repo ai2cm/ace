@@ -9,6 +9,8 @@ percentile keys are only worth tracking for a small variable list
 (precipitation, etc.).
 """
 
+import math
+
 import pytest
 import torch
 
@@ -153,3 +155,23 @@ def test_histogram_aggregator_emd_norm_ignores_variables_without_target_values()
     assert logs["hist/emd_norm/channel_mean"] == pytest.approx(
         logs["hist/emd_norm/b"] / 2
     )
+
+
+def test_histogram_aggregator_emd_norm_channel_mean_is_nan_if_any_variable_is():
+    batch = _emd_norm_batch()
+    prediction = dict(batch.prediction)
+    prediction["c"] = torch.full_like(prediction["c"], float("nan"))
+    agg = HistogramAggregator()
+    agg.record_batch(_batch(dict(batch.target), prediction))
+    logs = agg.get_logs("hist")
+    assert logs["hist/emd_norm/a"] == 0.0
+    assert math.isnan(logs["hist/emd_norm/c"])
+    assert math.isnan(logs["hist/emd_norm/channel_mean"])
+
+
+def test_histogram_aggregator_emd_norm_no_channel_mean_without_names():
+    agg = HistogramAggregator(channel_mean_names=["not_recorded"])
+    agg.record_batch(_emd_norm_batch())
+    logs = agg.get_logs("hist")
+    assert "hist/emd_norm/a" in logs
+    assert "hist/emd_norm/channel_mean" not in logs

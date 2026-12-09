@@ -66,7 +66,10 @@ class HistogramAggregator:
     As well as the histogram plots and percentiles, logs ``emd_norm``, the
     earth mover's distance between the prediction and target histograms
     divided by the mean absolute deviation of the target from its median,
-    for each variable and as a ``channel_mean`` over variables.
+    for each variable and as a ``channel_mean`` over variables. The
+    ``channel_mean`` is NaN if ``emd_norm`` is NaN for any of its variables,
+    which is the case when a variable has no finite prediction values or its
+    histogram bins are too wide to resolve its target values.
     """
 
     def __init__(
@@ -79,8 +82,10 @@ class HistogramAggregator:
             percentile_variables: Names of variables to log percentiles for.
                 If None, percentiles are logged for all variables.
             channel_mean_names: Names of variables whose emd_norm will be
-                averaged, ignoring any which are not recorded or have no
-                target values. If None, all variables are averaged.
+                averaged. Names which are not recorded, such as ones removed
+                by a variable filter, or which have no target values are
+                ignored, and channel_mean is not logged if none remain. If
+                None, all variables are averaged.
         """
         self._histograms = ComparedDynamicHistograms(n_bins=200, percentiles=[99.9999])
         self._percentile_variables: set[str] | None = (
