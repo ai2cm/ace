@@ -28,6 +28,9 @@
 #                boundary is taken from the Hi student's own sigma_min.
 #   --frozen-lo: Beaker dataset id holding the trained Student-Lo checkpoint,
 #                mounted at /frozen_lo for expert-1 hi_cascade validation.
+#                Lo runs launched after 2026-12-09 write to AGENT_OUTPUT_DIR
+#                on Weka, not a results dataset; taking a Weka path here is a
+#                follow-up (single-model sweeps do not use it).
 #   --frozen-lo-path: filename of the Lo checkpoint within --frozen-lo
 #                (default best_student.ckpt).
 #   --student-steps: override ACE_STUDENT_STEPS (student denoising steps).

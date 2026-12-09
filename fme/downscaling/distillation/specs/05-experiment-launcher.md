@@ -26,7 +26,8 @@ a thin, stable wrapper.
   `latest_distillation_image.txt` (repo root), weka mount
   `climate-default:/climate-default`, secrets `wandb-api-key-ai2cm-sa` and
   `google-credentials`, budget `ai2/atec-climate`,
-  `pip install --no-deps .` at job start, `FASTGEN_OUTPUT_ROOT=/results`.
+  `pip install --no-deps .` at job start. (Since 2026-12-09 outputs go to the
+  job's `AGENT_OUTPUT_DIR` on Weka rather than `FASTGEN_OUTPUT_ROOT=/results`.)
 - Data YAMLs live next to it: `data-config.yaml` (train coarse, 2014–2022,
   lat −66..70) and `val-data-config.yaml`.
 

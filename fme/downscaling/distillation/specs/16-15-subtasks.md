@@ -198,3 +198,29 @@ before computing tail quantiles.
 **Done when:** tests pass, including a mocked check that `_log_to_wandb` puts
 the new keys in its payload (no such test exists yet; add one). A regression check against the diagnostic script
 on a real eval is deferred to the first sweep run.
+
+---
+
+## T6 — Evaluate sweep students through the gantry proxy
+
+**Branch:** `agent/andrep/distilled-eval-proxy` · Added 2026-12-09 from review.
+
+Since training outputs moved to `AGENT_OUTPUT_DIR`
+(`/climate-default/agents/<owner>/<experiment>/<project>/<group>/<name>/student_checkpoints/`),
+nothing reads student checkpoints from a Beaker results dataset any more.
+
+1. Port `configs/experiments/2026-05-20-distilled-model-eval/run.sh` to the
+   proxy: drop `--workspace`, `--budget`, `--preemptible`, `urgent`,
+   `--dataset-secret` and `beaker account whoami`; use `--priority normal`
+   and `--min-runtime`, as `2026-05-18-distillation-with-val/run.sh` does.
+2. Take a Weka student checkpoint path (for example `--student-ckpt
+   /climate-default/agents/...`) instead of hardcoded dataset IDs, and put it
+   on the command line or in a config the command names so the proxy mounts
+   it. The evaluator configs currently hardcode `/checkpoints/...`.
+3. Same for `--frozen-lo` in the training launcher (expert-1 hi_cascade):
+   accept a Weka path.
+4. Decide `_CheckpointPruner(max_to_keep=20)` for runs on shared Weka (each
+   FastGen `.pth` holds student, fake score, discriminator and optimizers).
+
+**Done when:** a dry-run of the eval launcher for one sweep run mounts its
+student checkpoint folder, and one eval job completes.

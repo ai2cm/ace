@@ -79,6 +79,8 @@ environment's versions:
 
 ```bash
 export ACE_TEACHER_CKPT=/path/to/conus-100km-25km-teacher.ckpt
+# Only for teacher checkpoints that do not store their fine coordinates:
+# export ACE_TEACHER_FINE_COORDS=/path/to/3km.zarr
 export WANDB_API_KEY=<your-key>
 export FASTGEN_OUTPUT_ROOT=/path/to/experiment/output
 ```
