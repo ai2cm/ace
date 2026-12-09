@@ -1,0 +1,513 @@
+{
+ "2026-08-31": {
+  "members": 16,
+  "monthly": {
+   "2026-09": {
+    "t2m_anom_K": 1.11,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 82,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 32
+   },
+   "2026-10": {
+    "t2m_anom_K": 1.31,
+    "t2m_frac_warm": 0.81,
+    "precip_pct": 69,
+    "precip_frac_wet": 0.06,
+    "snow_pct_raw": 87
+   },
+   "2026-11": {
+    "t2m_anom_K": -0.04,
+    "t2m_frac_warm": 0.44,
+    "precip_pct": 59,
+    "precip_frac_wet": 0.06,
+    "snow_pct_raw": 53
+   },
+   "2026-12": {
+    "t2m_anom_K": 2.09,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 109,
+    "precip_frac_wet": 0.5,
+    "snow_pct_raw": 93
+   },
+   "2027-01": {
+    "t2m_anom_K": 1.7,
+    "t2m_frac_warm": 0.75,
+    "precip_pct": 95,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 90
+   },
+   "2027-02": {
+    "t2m_anom_K": 0.7,
+    "t2m_frac_warm": 0.62,
+    "precip_pct": 138,
+    "precip_frac_wet": 0.81,
+    "snow_pct_raw": 72
+   },
+   "2027-03": {
+    "t2m_anom_K": 0.86,
+    "t2m_frac_warm": 0.69,
+    "precip_pct": 88,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 93
+   },
+   "2027-04": {
+    "t2m_anom_K": 1.5,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 107,
+    "precip_frac_wet": 0.62,
+    "snow_pct_raw": 69
+   },
+   "2027-05": {
+    "t2m_anom_K": 1.0,
+    "t2m_frac_warm": 0.69,
+    "precip_pct": 67,
+    "precip_frac_wet": 0.19,
+    "snow_pct_raw": 73
+   },
+   "2027-06": {
+    "t2m_anom_K": 2.13,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 66,
+    "precip_frac_wet": 0.06,
+    "snow_pct_raw": 32
+   },
+   "2027-07": {
+    "t2m_anom_K": 2.37,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 48,
+    "precip_frac_wet": 0.0,
+    "snow_pct_raw": 12
+   },
+   "2027-08": {
+    "t2m_anom_K": 1.64,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 120,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 4
+   }
+  },
+  "seasonal": {
+   "OND 2026": {
+    "t2m_anom_K": 1.12,
+    "t2m_member_sd": 0.68,
+    "t2m_frac_warm": 0.94,
+    "t2m_era5_interannual_sd": 0.79,
+    "precip_pct": 81,
+    "precip_member_sd": 19,
+    "precip_frac_wet": 0.19,
+    "precip_era5_interannual_sd_pct": 27,
+    "snow_pct_raw": 79
+   },
+   "DJF 2026-27": {
+    "t2m_anom_K": 1.5,
+    "t2m_member_sd": 0.92,
+    "t2m_frac_warm": 0.94,
+    "t2m_era5_interannual_sd": 1.19,
+    "precip_pct": 112,
+    "precip_member_sd": 25,
+    "precip_frac_wet": 0.69,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 86
+   },
+   "JFM 2027": {
+    "t2m_anom_K": 1.09,
+    "t2m_member_sd": 1.03,
+    "t2m_frac_warm": 0.75,
+    "t2m_era5_interannual_sd": 1.17,
+    "precip_pct": 106,
+    "precip_member_sd": 19,
+    "precip_frac_wet": 0.69,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 85
+   },
+   "MAM 2027": {
+    "t2m_anom_K": 1.12,
+    "t2m_member_sd": 0.91,
+    "t2m_frac_warm": 0.88,
+    "t2m_era5_interannual_sd": 1.13,
+    "precip_pct": 89,
+    "precip_member_sd": 14,
+    "precip_frac_wet": 0.25,
+    "precip_era5_interannual_sd_pct": 22,
+    "snow_pct_raw": 84
+   }
+  }
+ },
+ "2026-09-30": {
+  "members": 16,
+  "monthly": {
+   "2026-10": {
+    "t2m_anom_K": 2.72,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 34,
+    "precip_frac_wet": 0.0,
+    "snow_pct_raw": 53
+   },
+   "2026-11": {
+    "t2m_anom_K": 0.86,
+    "t2m_frac_warm": 0.81,
+    "precip_pct": 66,
+    "precip_frac_wet": 0.06,
+    "snow_pct_raw": 50
+   },
+   "2026-12": {
+    "t2m_anom_K": 2.22,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 86,
+    "precip_frac_wet": 0.31,
+    "snow_pct_raw": 63
+   },
+   "2027-01": {
+    "t2m_anom_K": 1.3,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 85,
+    "precip_frac_wet": 0.31,
+    "snow_pct_raw": 83
+   },
+   "2027-02": {
+    "t2m_anom_K": 0.73,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 158,
+    "precip_frac_wet": 0.81,
+    "snow_pct_raw": 83
+   },
+   "2027-03": {
+    "t2m_anom_K": 1.91,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 77,
+    "precip_frac_wet": 0.31,
+    "snow_pct_raw": 62
+   },
+   "2027-04": {
+    "t2m_anom_K": 1.3,
+    "t2m_frac_warm": 0.81,
+    "precip_pct": 123,
+    "precip_frac_wet": 0.56,
+    "snow_pct_raw": 81
+   },
+   "2027-05": {
+    "t2m_anom_K": 1.33,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 64,
+    "precip_frac_wet": 0.0,
+    "snow_pct_raw": 95
+   },
+   "2027-06": {
+    "t2m_anom_K": 1.85,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 78,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 33
+   },
+   "2027-07": {
+    "t2m_anom_K": 1.75,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 77,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 45
+   },
+   "2027-08": {
+    "t2m_anom_K": 1.1,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 92,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 35
+   },
+   "2027-09": {
+    "t2m_anom_K": 2.01,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 48,
+    "precip_frac_wet": 0.12,
+    "snow_pct_raw": 18
+   }
+  },
+  "seasonal": {
+   "OND 2026": {
+    "t2m_anom_K": 1.94,
+    "t2m_member_sd": 0.68,
+    "t2m_frac_warm": 1.0,
+    "t2m_era5_interannual_sd": 0.79,
+    "precip_pct": 67,
+    "precip_member_sd": 18,
+    "precip_frac_wet": 0.0,
+    "precip_era5_interannual_sd_pct": 27,
+    "snow_pct_raw": 58
+   },
+   "DJF 2026-27": {
+    "t2m_anom_K": 1.42,
+    "t2m_member_sd": 0.56,
+    "t2m_frac_warm": 1.0,
+    "t2m_era5_interannual_sd": 1.19,
+    "precip_pct": 106,
+    "precip_member_sd": 16,
+    "precip_frac_wet": 0.62,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 76
+   },
+   "JFM 2027": {
+    "t2m_anom_K": 1.32,
+    "t2m_member_sd": 0.59,
+    "t2m_frac_warm": 1.0,
+    "t2m_era5_interannual_sd": 1.17,
+    "precip_pct": 105,
+    "precip_member_sd": 20,
+    "precip_frac_wet": 0.56,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 78
+   },
+   "MAM 2027": {
+    "t2m_anom_K": 1.52,
+    "t2m_member_sd": 0.7,
+    "t2m_frac_warm": 0.94,
+    "t2m_era5_interannual_sd": 1.13,
+    "precip_pct": 89,
+    "precip_member_sd": 23,
+    "precip_frac_wet": 0.19,
+    "precip_era5_interannual_sd_pct": 22,
+    "snow_pct_raw": 71
+   }
+  }
+ },
+ "2026-10-30": {
+  "members": 16,
+  "monthly": {
+   "2026-11": {
+    "t2m_anom_K": 1.57,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 83,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 57
+   },
+   "2026-12": {
+    "t2m_anom_K": 2.42,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 109,
+    "precip_frac_wet": 0.56,
+    "snow_pct_raw": 87
+   },
+   "2027-01": {
+    "t2m_anom_K": 0.92,
+    "t2m_frac_warm": 0.75,
+    "precip_pct": 88,
+    "precip_frac_wet": 0.44,
+    "snow_pct_raw": 99
+   },
+   "2027-02": {
+    "t2m_anom_K": 0.73,
+    "t2m_frac_warm": 0.81,
+    "precip_pct": 127,
+    "precip_frac_wet": 0.81,
+    "snow_pct_raw": 74
+   },
+   "2027-03": {
+    "t2m_anom_K": 1.38,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 82,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 77
+   },
+   "2027-04": {
+    "t2m_anom_K": 1.57,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 117,
+    "precip_frac_wet": 0.69,
+    "snow_pct_raw": 77
+   },
+   "2027-05": {
+    "t2m_anom_K": 0.85,
+    "t2m_frac_warm": 0.81,
+    "precip_pct": 71,
+    "precip_frac_wet": 0.06,
+    "snow_pct_raw": 92
+   },
+   "2027-06": {
+    "t2m_anom_K": 2.5,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 68,
+    "precip_frac_wet": 0.12,
+    "snow_pct_raw": 29
+   },
+   "2027-07": {
+    "t2m_anom_K": 2.1,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 59,
+    "precip_frac_wet": 0.12,
+    "snow_pct_raw": 14
+   },
+   "2027-08": {
+    "t2m_anom_K": 1.8,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 88,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 7
+   },
+   "2027-09": {
+    "t2m_anom_K": 2.04,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 63,
+    "precip_frac_wet": 0.12,
+    "snow_pct_raw": 172
+   },
+   "2027-10": {
+    "t2m_anom_K": 1.58,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 89,
+    "precip_frac_wet": 0.44,
+    "snow_pct_raw": 60
+   }
+  },
+  "seasonal": {
+   "DJF 2026-27": {
+    "t2m_anom_K": 1.36,
+    "t2m_member_sd": 0.9,
+    "t2m_frac_warm": 0.88,
+    "t2m_era5_interannual_sd": 1.19,
+    "precip_pct": 107,
+    "precip_member_sd": 25,
+    "precip_frac_wet": 0.56,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 87
+   },
+   "JFM 2027": {
+    "t2m_anom_K": 1.01,
+    "t2m_member_sd": 0.85,
+    "t2m_frac_warm": 0.88,
+    "t2m_era5_interannual_sd": 1.17,
+    "precip_pct": 98,
+    "precip_member_sd": 18,
+    "precip_frac_wet": 0.31,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 85
+   },
+   "MAM 2027": {
+    "t2m_anom_K": 1.27,
+    "t2m_member_sd": 0.65,
+    "t2m_frac_warm": 1.0,
+    "t2m_era5_interannual_sd": 1.13,
+    "precip_pct": 91,
+    "precip_member_sd": 15,
+    "precip_frac_wet": 0.25,
+    "precip_era5_interannual_sd_pct": 22,
+    "snow_pct_raw": 78
+   }
+  }
+ },
+ "2026-11-29": {
+  "members": 16,
+  "monthly": {
+   "2026-12": {
+    "t2m_anom_K": 2.06,
+    "t2m_frac_warm": 0.94,
+    "precip_pct": 83,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 68
+   },
+   "2027-01": {
+    "t2m_anom_K": 1.22,
+    "t2m_frac_warm": 0.81,
+    "precip_pct": 95,
+    "precip_frac_wet": 0.44,
+    "snow_pct_raw": 90
+   },
+   "2027-02": {
+    "t2m_anom_K": 0.21,
+    "t2m_frac_warm": 0.62,
+    "precip_pct": 138,
+    "precip_frac_wet": 0.69,
+    "snow_pct_raw": 87
+   },
+   "2027-03": {
+    "t2m_anom_K": 0.96,
+    "t2m_frac_warm": 0.69,
+    "precip_pct": 99,
+    "precip_frac_wet": 0.44,
+    "snow_pct_raw": 89
+   },
+   "2027-04": {
+    "t2m_anom_K": 1.32,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 128,
+    "precip_frac_wet": 0.75,
+    "snow_pct_raw": 82
+   },
+   "2027-05": {
+    "t2m_anom_K": 1.84,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 58,
+    "precip_frac_wet": 0.0,
+    "snow_pct_raw": 74
+   },
+   "2027-06": {
+    "t2m_anom_K": 2.57,
+    "t2m_frac_warm": 1.0,
+    "precip_pct": 85,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 17
+   },
+   "2027-07": {
+    "t2m_anom_K": 1.68,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 69,
+    "precip_frac_wet": 0.25,
+    "snow_pct_raw": 9
+   },
+   "2027-08": {
+    "t2m_anom_K": 0.86,
+    "t2m_frac_warm": 0.75,
+    "precip_pct": 129,
+    "precip_frac_wet": 0.5,
+    "snow_pct_raw": 6
+   },
+   "2027-09": {
+    "t2m_anom_K": 2.46,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 49,
+    "precip_frac_wet": 0.12,
+    "snow_pct_raw": 65
+   },
+   "2027-10": {
+    "t2m_anom_K": 1.32,
+    "t2m_frac_warm": 0.88,
+    "precip_pct": 83,
+    "precip_frac_wet": 0.38,
+    "snow_pct_raw": 62
+   }
+  },
+  "seasonal": {
+   "DJF 2026-27": {
+    "t2m_anom_K": 1.17,
+    "t2m_member_sd": 0.87,
+    "t2m_frac_warm": 0.88,
+    "t2m_era5_interannual_sd": 1.19,
+    "precip_pct": 102,
+    "precip_member_sd": 20,
+    "precip_frac_wet": 0.56,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 81
+   },
+   "JFM 2027": {
+    "t2m_anom_K": 0.8,
+    "t2m_member_sd": 0.85,
+    "t2m_frac_warm": 0.94,
+    "t2m_era5_interannual_sd": 1.17,
+    "precip_pct": 109,
+    "precip_member_sd": 24,
+    "precip_frac_wet": 0.69,
+    "precip_era5_interannual_sd_pct": 23,
+    "snow_pct_raw": 89
+   },
+   "MAM 2027": {
+    "t2m_anom_K": 1.38,
+    "t2m_member_sd": 1.19,
+    "t2m_frac_warm": 0.94,
+    "t2m_era5_interannual_sd": 1.13,
+    "precip_pct": 98,
+    "precip_member_sd": 23,
+    "precip_frac_wet": 0.5,
+    "precip_era5_interannual_sd_pct": 22,
+    "snow_pct_raw": 86
+   }
+  }
+ }
+}
