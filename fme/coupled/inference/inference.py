@@ -171,6 +171,10 @@ class InferenceConfig:
             ``ckpt.tar``), run inference with the EMA weights in place of the
             stepper weights. Applies to a single coupled checkpoint and to each
             of two standalone component checkpoints.
+        ocean_forcings_from_data: Ocean inputs that the atmosphere outputs
+            (e.g. the surface wind stress) to read from the ocean forcing data
+            instead of taking them from the atmosphere; see
+            ``CoupledStepperConfig.prescribe_ocean_forcings_from_data``.
         seed: If set, seeds the random state threaded through the rollout so that
             stochastic modules (e.g. NoiseConditionedSFNO) produce a
             reproducible noise sequence, independent of
@@ -197,6 +201,7 @@ class InferenceConfig:
     atmosphere_stepper_override: StepperOverrideConfig | None = None
     use_ema_if_available: bool = True
     seed: int | None = None
+    ocean_forcings_from_data: list[str] = dataclasses.field(default_factory=list)
 
     def __post_init__(self):
         _validate_coupled_steps_config(
@@ -215,19 +220,23 @@ class InferenceConfig:
         )
 
     def load_stepper(self) -> CoupledStepper:
-        return load_stepper(
+        stepper = load_stepper(
             self.checkpoint_path,
             ocean_stepper_override=self.ocean_stepper_override,
             atmosphere_stepper_override=self.atmosphere_stepper_override,
             use_ema_if_available=self.use_ema_if_available,
         )
+        stepper.config.prescribe_ocean_forcings_from_data(self.ocean_forcings_from_data)
+        return stepper
 
     def load_stepper_config(self) -> CoupledStepperConfig:
-        return load_stepper_config(
+        stepper_config = load_stepper_config(
             self.checkpoint_path,
             ocean_stepper_override=self.ocean_stepper_override,
             atmosphere_stepper_override=self.atmosphere_stepper_override,
         )
+        stepper_config.prescribe_ocean_forcings_from_data(self.ocean_forcings_from_data)
+        return stepper_config
 
     def get_data_writer(
         self,

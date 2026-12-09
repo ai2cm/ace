@@ -523,6 +523,36 @@ class CoupledStepperConfig:
         """Ocean forcing variables that are outputs of the atmosphere."""
         return self._atmosphere_to_ocean_forcing_names
 
+    def prescribe_ocean_forcings_from_data(self, names: Iterable[str]) -> None:
+        """Take the named ocean forcings from the ocean forcing data instead of
+        from the atmosphere's output (inference-time experiments, e.g. a coupled
+        forecast whose ocean sees the observed surface wind stress).
+
+        The names must be ocean inputs that the atmosphere outputs. They become
+        exogenous ocean forcings: the ocean forcing dataset must carry them on
+        the ocean time axis, as in uncoupled ocean training, where the value at
+        a time is the mean over the ocean step ending at that time. The
+        atmosphere still predicts them; the ocean just does not see them.
+        """
+        names = [
+            name for name in names if name not in self._ocean_forcing_exogenous_names
+        ]
+        unknown = sorted(set(names).difference(self._atmosphere_to_ocean_forcing_names))
+        if unknown:
+            raise ValueError(
+                "Only ocean inputs that are atmosphere outputs can be prescribed "
+                f"from data, got {unknown}; atmosphere-to-ocean forcings are "
+                f"{sorted(self._atmosphere_to_ocean_forcing_names)}."
+            )
+        self._atmosphere_to_ocean_forcing_names = [
+            name
+            for name in self._atmosphere_to_ocean_forcing_names
+            if name not in names
+        ]
+        self._ocean_forcing_exogenous_names = sorted(
+            set(self._ocean_forcing_exogenous_names).union(names)
+        )
+
     @property
     def ocean_to_atmosphere_forcing_names(self) -> list[str]:
         """Atmosphere forcing variables that are outputs of the ocean."""

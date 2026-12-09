@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+import torch
 import xarray as xr
 import yaml
 
@@ -57,6 +58,7 @@ def _setup(
     empty_ocean_forcing: bool = False,
     atmosphere_times_offset: int = 0,
     atmosphere_builder: ModuleSelector | None = None,
+    ocean_builder: ModuleSelector | None = None,
     ocean_corrector: CorrectorSelector | None = None,
     seed_negative_ocean_variable: str | None = None,
     atmosphere_corrector: CorrectorSelector | None = None,
@@ -118,6 +120,7 @@ def _setup(
         ocean_timedelta=mock_data.ocean.timedelta,
         atmosphere_timedelta=mock_data.atmosphere.timedelta,
         atmosphere_builder=atmosphere_builder,
+        ocean_builder=ocean_builder,
         ocean_corrector=ocean_corrector,
         atmosphere_corrector=atmosphere_corrector,
     )
@@ -574,3 +577,97 @@ def test_inference_config_load_stepper_uses_ema_weights(
         config = dataclasses.replace(config, use_ema_if_available=use_ema_if_available)
 
     check(config.load_stepper(), expect_ema)
+
+
+class _SumOfInputs(torch.nn.Module):
+    """Every output channel is the sum of all input channels, so each ocean
+    input, forcings included, changes the prediction."""
+
+    def __init__(self, n_out: int):
+        super().__init__()
+        self._n_out = n_out
+
+    def forward(self, x):
+        return x.sum(dim=-3, keepdim=True).repeat_interleave(self._n_out, dim=-3)
+
+
+def test_inference_ocean_forcings_from_data(tmp_path: pathlib.Path):
+    """With ``ocean_forcings_from_data`` the ocean reads the named forcing from the
+    ocean forcing data; without it the atmosphere's output is used and the value
+    in the ocean file is ignored."""
+    config, mock_data, _ = _setup(
+        ocean_in_names=["o_prog", "sst", "mask_0", "a_diag"],
+        ocean_out_names=["o_prog", "sst", "o_diag"],
+        atmos_in_names=[
+            "a_prog",
+            "surface_temperature",
+            "forcing_var",
+            "ocean_fraction",
+        ],
+        atmos_out_names=["a_prog", "surface_temperature", "a_diag"],
+        tmp_path=tmp_path,
+        n_coupled_steps=2,
+        coupled_steps_in_memory=1,
+        n_initial_conditions=1,
+        ocean_builder=ModuleSelector(
+            type="prebuilt", config={"module": _SumOfInputs(n_out=3)}
+        ),
+    )
+    ocean_file = os.path.join(mock_data.ocean.data_dir, "data.nc")
+    with xr.open_dataset(ocean_file, decode_timedelta=False) as opened:
+        ocean_data = opened.load()
+
+    def run(name: str, value: float, from_data: list[str]) -> np.ndarray:
+        # a_diag is an atmosphere output the ocean reads; also put it in the
+        # ocean file, as a constant
+        ocean_data.assign(a_diag=xr.full_like(ocean_data["o_prog"], value)).to_netcdf(
+            ocean_file
+        )
+        run_dir = tmp_path / name
+        run_dir.mkdir()
+        run_config = dataclasses.replace(
+            config,
+            experiment_dir=str(run_dir),
+            seed=0,
+            ocean_forcings_from_data=from_data,
+        )
+        config_filename = run_dir / "config.yaml"
+        with open(config_filename, "w") as f:
+            yaml.dump(dataclasses.asdict(run_config), f)
+        with mock_wandb() as wandb:
+            wandb.configure(log_to_wandb=True, metrics_log_dir=str(run_dir / "metrics"))
+            main(yaml_config=str(config_filename))
+        with xr.open_dataset(
+            run_dir / "ocean" / "autoregressive_predictions.nc",
+            decode_timedelta=False,
+        ) as ds:
+            return ds["o_prog"].values
+
+    np.testing.assert_array_equal(run("coupled0", 0.0, []), run("coupled5", 5.0, []))
+    prescribed0 = run("prescribed0", 0.0, ["a_diag"])
+    prescribed5 = run("prescribed5", 5.0, ["a_diag"])
+    assert np.isfinite(prescribed0).any()
+    assert not np.allclose(prescribed0, prescribed5, equal_nan=True)
+
+
+def test_inference_ocean_forcings_from_data_rejects_non_atmosphere_output(
+    tmp_path: pathlib.Path,
+):
+    config, _, _ = _setup(
+        ocean_in_names=["o_prog", "sst", "mask_0", "a_diag"],
+        ocean_out_names=["o_prog", "sst", "o_diag"],
+        atmos_in_names=[
+            "a_prog",
+            "surface_temperature",
+            "forcing_var",
+            "ocean_fraction",
+        ],
+        atmos_out_names=["a_prog", "surface_temperature", "a_diag"],
+        tmp_path=tmp_path,
+        n_coupled_steps=2,
+        coupled_steps_in_memory=1,
+        n_initial_conditions=1,
+    )
+    config.ocean_forcings_from_data = ["o_diag"]
+    with pytest.raises(ValueError, match="atmosphere outputs"):
+        config.load_stepper_config()
