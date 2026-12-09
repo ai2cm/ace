@@ -390,10 +390,6 @@ if [[ -n "$FROZEN_LO_DATASET" ]]; then
     EXTRA_DATASET_FLAGS+=(--dataset $FROZEN_LO_DATASET:/frozen_lo)
 fi
 
-# docker/Dockerfile sets TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1 for all ACE images.
-# With FastGen v0.2.0's tf32_matmul=False that leaves torch's legacy and new
-# TF32 APIs disagreeing, and reading either one raises. Turn it off here so the
-# trainer's setting is the only one (fastgen_train checks this at startup).
 gantry run \
     "${DRY_RUN_FLAGS[@]}" \
     --name $JOB_NAME \
@@ -404,7 +400,6 @@ gantry run \
     --beaker-image $IMAGE \
     "${WANDB_USER_FLAGS[@]}" \
     --env WANDB_JOB_TYPE=distillation \
-    --env TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0 \
     "${TEACHER_ENV_FLAGS[@]}" \
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
     --dataset $TEACHER_DATASET:/checkpoints \

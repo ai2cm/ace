@@ -90,24 +90,45 @@ def test_fdistill_training_steps_with_ace_teacher():
             assert math.isfinite(float(value)), (iteration, name)
 
 
-@pytest.mark.parametrize("override, ok", [("1", False), ("0", True)])
-def test_tf32_override_conflict_detected_at_startup(override, ok):
-    # Process-wide torch state (read at startup from the env var), so run in
-    # a fresh interpreter.
-    code = (
+def _run_fresh_python(code: str, tf32_override: str) -> subprocess.CompletedProcess:
+    # TF32 state is process-wide and seeded from the env var at startup, so
+    # each case runs in a fresh interpreter.
+    env = {**os.environ, "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": tf32_override}
+    return subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True
+    )
+
+
+def test_tf32_conflict_check_names_the_problem():
+    result = _run_fresh_python(
         "import torch\n"
         "from fme.downscaling.distillation.fastgen_train import "
         "_check_tf32_matmul_consistent\n"
         "torch.backends.cuda.matmul.fp32_precision = 'ieee'\n"
-        "_check_tf32_matmul_consistent()\n"
+        "_check_tf32_matmul_consistent()\n",
+        tf32_override="1",
     )
-    env = {**os.environ, "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": override}
-    result = subprocess.run(
-        [sys.executable, "-c", code], env=env, capture_output=True, text=True
+    assert result.returncode != 0
+    assert "TF32 matmul settings conflict" in result.stderr
+
+
+@pytest.mark.parametrize("tf32_override", ["0", "1"])
+@pytest.mark.parametrize("tf32_matmul", [False, True])
+def test_set_cuda_backend_consistent_for_any_override(tf32_override, tf32_matmul):
+    # The real FastGen set_cuda_backend: whatever the Dockerfile's override,
+    # the legacy flag must read cleanly and match trainer.tf32_matmul.
+    result = _run_fresh_python(
+        "import torch\n"
+        "import fme.downscaling.distillation.configs.fdistill_kl_spike as spike\n"
+        "from fme.downscaling.distillation.fastgen_train import _set_cuda_backend\n"
+        "config = spike.create_config()\n"
+        f"config.trainer.tf32_matmul = {tf32_matmul}\n"
+        "_set_cuda_backend(config)\n"
+        "print(torch.backends.cuda.matmul.allow_tf32)\n",
+        tf32_override=tf32_override,
     )
-    assert (result.returncode == 0) == ok, result.stderr
-    if not ok:
-        assert "TF32 matmul settings conflict" in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == str(tf32_matmul)
 
 
 @pytest.mark.parametrize(

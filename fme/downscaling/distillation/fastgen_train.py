@@ -117,26 +117,43 @@ def _set_cuda_backend(config: BaseConfig) -> None:
         config.trainer.fp16_reduced_precision_reduction,
         torch_compile_enabled=config.model.torch_compile_mode is not None,
     )
+    _sync_legacy_tf32_matmul(config.trainer.tf32_matmul)
     _check_tf32_matmul_consistent()
 
 
-def _check_tf32_matmul_consistent() -> None:
-    """Fail at startup if torch's legacy and new TF32 matmul settings disagree.
+def _sync_legacy_tf32_matmul(tf32_matmul: bool) -> None:
+    """Set torch's legacy TF32 matmul flag to match the new-API setting.
 
-    ``TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`` (set in ``docker/Dockerfile``) turns
-    the legacy flag on at process start; ``set_cuda_backend`` then sets only
-    the new API.  If the two disagree, torch raises on every read of the flag,
-    which cuBLAS does on fp32 matmuls, so the run would crash later instead.
+    Without torch.compile, ``set_cuda_backend`` sets only the new API
+    (``matmul.fp32_precision``).  The legacy flag starts from
+    ``TORCH_ALLOW_TF32_CUBLAS_OVERRIDE`` (``docker/Dockerfile`` sets it to 1),
+    and when the two disagree torch raises on every read of the flag, which
+    cuBLAS does on fp32 matmuls.  The legacy setter updates both, so every
+    combination of the env var and ``trainer.tf32_matmul`` stays consistent.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r"Please use the new API settings to control TF32 behavior.*",
+            category=UserWarning,
+        )
+        torch.backends.cuda.matmul.allow_tf32 = tf32_matmul
+
+
+def _check_tf32_matmul_consistent() -> None:
+    """Fail at startup, not mid-run, if torch's TF32 matmul settings conflict.
+
+    Reading the legacy flag raises when the legacy and new APIs disagree
+    (see ``_sync_legacy_tf32_matmul``).
     """
     try:
         torch.backends.cuda.matmul.allow_tf32
     except RuntimeError as exc:
         raise RuntimeError(
-            "TF32 matmul settings conflict: TORCH_ALLOW_TF32_CUBLAS_OVERRIDE="
-            f"{os.environ.get('TORCH_ALLOW_TF32_CUBLAS_OVERRIDE')!r} enables "
-            "TF32 matmuls but trainer.tf32_matmul is False. Launch with "
-            "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0 (run.sh does) or set "
-            "trainer.tf32_matmul=True."
+            "TF32 matmul settings conflict between torch's legacy and new APIs "
+            "(TORCH_ALLOW_TF32_CUBLAS_OVERRIDE="
+            f"{os.environ.get('TORCH_ALLOW_TF32_CUBLAS_OVERRIDE')!r}). Set the "
+            "env var to match trainer.tf32_matmul (1 for True, 0 for False)."
         ) from exc
 
 
