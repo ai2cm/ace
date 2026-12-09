@@ -1244,6 +1244,12 @@ def _get_parser():
         help="also write all-NaN " + ", ".join(PLACEHOLDER_ATTRS) + " so configs "
         "that predict them keep their output channels",
     )
+    p.add_argument(
+        "--no_forcing",
+        action="store_true",
+        help="skip the ERA5 forcing fields (left all-fill): for dates the ERA5 "
+        "forcing store does not reach, e.g. ocean states for 2026 forecasts",
+    )
     return p
 
 
@@ -1296,7 +1302,9 @@ def main():
     )
 
     ds_2d = open_ocean(VARS_2D, out_times, args.product)
-    ds_forcing = open_forcing(forcing_times, inputs.forcing)
+    ds_forcing = (
+        xr.Dataset() if args.no_forcing else open_forcing(forcing_times, inputs.forcing)
+    )
 
     template = make_template(
         out_times,
@@ -1357,6 +1365,8 @@ def main():
                 zarr_format=3,
             )
         )
+        if args.no_forcing:
+            return
         (
             p
             | "forcing_DatasetToChunks"
