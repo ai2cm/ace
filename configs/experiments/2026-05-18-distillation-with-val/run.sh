@@ -26,11 +26,11 @@
 #                Expert 1 validates end-to-end through a frozen Lo student, so it
 #                requires --frozen-lo <dataset> (train Lo first). The sigma=200
 #                boundary is taken from the Hi student's own sigma_min.
-#   --frozen-lo: Beaker dataset id holding the trained Student-Lo checkpoint,
-#                mounted at /frozen_lo for expert-1 hi_cascade validation.
-#                Lo runs launched after 2026-12-09 write to AGENT_OUTPUT_DIR
-#                on Weka, not a results dataset; taking a Weka path here is a
-#                follow-up (single-model sweeps do not use it).
+#   --frozen-lo: the trained Student-Lo checkpoint folder for expert-1
+#                hi_cascade validation: either a Weka path (Lo runs write to
+#                their AGENT_OUTPUT_DIR, e.g.
+#                /climate-default/agents/<owner>/<experiment>/fastgen/<run>/student_checkpoints)
+#                or, for older runs, a Beaker dataset id mounted at /frozen_lo.
 #   --frozen-lo-path: filename of the Lo checkpoint within --frozen-lo
 #                (default best_student.ckpt).
 #   --student-steps: override ACE_STUDENT_STEPS (student denoising steps).
@@ -136,7 +136,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --frozen-lo)
-            FROZEN_LO_DATASET="${2:?--frozen-lo requires a Beaker dataset id}"
+            FROZEN_LO_DATASET="${2:?--frozen-lo requires a Weka path or Beaker dataset id}"
             shift 2
             ;;
         --frozen-lo-path)
@@ -284,7 +284,7 @@ if [[ "$MOE_TEACHER" == "true" ]]; then
                if [[ -z "$FROZEN_LO_DATASET" ]]; then
                    echo "expert 1 (Student-Hi) uses hi_cascade validation, which "\
                         "requires a frozen Lo student: pass --frozen-lo "\
-                        "<beaker-dataset-id> (the dataset holding the trained "\
+                        "<weka-dir|beaker-dataset-id> (holding the trained "\
                         "Student-Lo best_student.ckpt). Train Lo (expert 0) "\
                         "first." >&2
                    exit 1
@@ -301,11 +301,10 @@ if [[ "$MOE_TEACHER" == "true" ]]; then
         )
         if [[ "$EXPERT" == "1" ]]; then
             # hi_cascade cascades the trained Hi student through the frozen Lo
-            # mounted at /frozen_lo (see the --dataset flag below).  The segment
+            # (path passed with --frozen-lo-checkpoint below).  The segment
             # boundary (sigma=200) is taken from the Hi student's own sigma_min,
             # so ACE_FROZEN_LO_SIGMA_MIN only sets the low end of the Lo segment.
             TEACHER_ENV_FLAGS+=(
-                --env ACE_FROZEN_LO_CKPT=/frozen_lo/$FROZEN_LO_PATH
                 --env ACE_FROZEN_LO_STEPS=2
                 --env ACE_FROZEN_LO_SIGMA_MIN=0.005
             )
@@ -386,11 +385,21 @@ if [[ "$DENSITY_SELECTOR" == "true" ]]; then
     TEACHER_ENV_FLAGS+=(--env ACE_DENSITY_SELECTOR=1)
 fi
 
-# Frozen Lo student for hi_cascade validation (expert 1): mount the dataset
-# holding its best_student.ckpt at /frozen_lo.
+# Frozen Lo student for hi_cascade validation (expert 1).  A Weka folder is
+# passed on the command line, so the gantry proxy mounts it; a Beaker dataset
+# is mounted at /frozen_lo.
 EXTRA_DATASET_FLAGS=()
+FROZEN_LO_FLAG=()
 if [[ -n "$FROZEN_LO_DATASET" ]]; then
-    EXTRA_DATASET_FLAGS+=(--dataset $FROZEN_LO_DATASET:/frozen_lo)
+    if [[ "$FROZEN_LO_DATASET" == /climate-default/* ]]; then
+        FROZEN_LO_FLAG=(--frozen-lo-checkpoint "${FROZEN_LO_DATASET%/}/$FROZEN_LO_PATH")
+    elif [[ "$FROZEN_LO_DATASET" == /* ]]; then
+        echo "--frozen-lo: a path must be under /climate-default" >&2
+        exit 1
+    else
+        EXTRA_DATASET_FLAGS+=(--dataset $FROZEN_LO_DATASET:/frozen_lo)
+        FROZEN_LO_FLAG=(--frozen-lo-checkpoint "/frozen_lo/$FROZEN_LO_PATH")
+    fi
 fi
 
 gantry run \
@@ -415,6 +424,7 @@ gantry run \
     -- torchrun --nproc-per-node $NGPU -m fme.downscaling.distillation.fastgen_train \
         --config $CONFIG \
         $TEACHER_CKPT_FLAG \
+        "${FROZEN_LO_FLAG[@]}" \
         --teacher-num-steps $TEACHER_NUM_STEPS \
         --data-yaml $SCRIPT_PATH/data-config.yaml \
         --val-dataset $VAL_DATASET \
