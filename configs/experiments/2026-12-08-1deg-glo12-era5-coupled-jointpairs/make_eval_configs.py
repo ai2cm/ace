@@ -109,6 +109,8 @@ BASE = {
 }
 months25 = [f"2025-{m:02d}-01" for m in range(1, 7)]
 calib = [str(p) + "-01" for p in pd.period_range("2023-01", "2024-06", freq="M")]
+# One GPU holds about 8-12 one-degree samples at 2 coupled steps in memory (48 samples x 4 steps and 8 x 10 ran out of
+# memory on 80 and 178 GB cards), so the hindcast sets are split into one job per start (2025) or per 3 starts (calibration).
 SUITE = {
     "fullrecord-2022-2025": (
         260,
@@ -116,25 +118,28 @@ SUITE = {
         [STAMPS[0].strftime("%Y-%m-%dT%H:%M:%S")],
         "whole-record free rollout from 2022-06-03 (2025 is the holdout)",
     ),
-    "hindcast-2025-6mo-ens8": (
-        36,
-        4,
-        [first_stamp(m) for m in months25 for _ in range(8)],
-        "held-out 2025: 6 monthly starts x 8 noise members, 36 steps",
-    ),
     "hindcast-2025-jan-12mo-ens8": (
         70,
-        10,
+        2,
         [first_stamp("2025-01-01")] * 8,
         "held-out 2025: January start x 8 noise members, 70 steps",
     ),
-    "hindcast-calib-2023-2024": (
-        36,
-        4,
-        [first_stamp(m) for m in calib for _ in range(4)],
-        "in-sample drift calibration: 18 monthly starts x 4 members, 36 steps",
-    ),
 }
+for m in months25:
+    SUITE[f"hindcast-2025-6mo-ens8-m{m[5:7]}"] = (
+        36,
+        2,
+        [first_stamp(m)] * 8,
+        f"held-out 2025: the {m[:7]} start x 8 noise members, 36 steps",
+    )
+for k in range(0, len(calib), 3):
+    grp = calib[k : k + 3]
+    SUITE[f"hindcast-calib-2023-2024-g{k // 3 + 1}"] = (
+        36,
+        2,
+        [first_stamp(m) for m in grp for _ in range(4)],
+        f"in-sample drift calibration: starts {grp[0][:7]}..{grp[-1][:7]} x 4 members, 36 steps",
+    )
 for tag, (n, mem, times, what) in SUITE.items():
     last = pd.Timestamp(max(times)) + pd.Timedelta(days=5 * n)
     assert last <= STAMPS[-1], (tag, last)

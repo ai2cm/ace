@@ -9,7 +9,7 @@ MIN_RUNTIME="${MIN_RUNTIME:-1h}"
 PRIORITY="${PRIORITY:-high}"
 CLUSTERS="${CLUSTERS:-ai2/titan ai2/jupiter ai2/ceres}"
 TAGS=("$@")
-[ ${#TAGS[@]} -eq 0 ] && TAGS=(fullrecord-2022-2025 hindcast-2025-6mo-ens8 hindcast-2025-jan-12mo-ens8 hindcast-calib-2023-2024)
+[ ${#TAGS[@]} -eq 0 ] && mapfile -t TAGS < <(ls "$(dirname "${BASH_SOURCE[0]}")"/eval | sed -e "s/^coupled-evaluator-config-glo12-1deg-era5-//" -e "s/\.yaml$//")
 REPO_ROOT=$(git rev-parse --show-toplevel)
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT_PATH=${SCRIPT_DIR#$REPO_ROOT/}
