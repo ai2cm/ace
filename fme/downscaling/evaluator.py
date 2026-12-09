@@ -1,12 +1,12 @@
 import argparse
 import dataclasses
 import logging
+from collections.abc import Sequence
 
 import dacite
 import torch
-import yaml
 
-from fme.core.cli import prepare_directory
+from fme.core.cli import prepare_config, prepare_directory
 from fme.core.distributed import Distributed
 from fme.core.generics.trainer import count_parameters
 from fme.core.logging_utils import LoggingConfig
@@ -260,9 +260,8 @@ class EvaluatorConfig:
         return [default_evaluator] + event_evaluators
 
 
-def main(config_path: str):
-    with open(config_path) as f:
-        config = yaml.safe_load(f)
+def main(config_path: str, override: Sequence[str] | None = None):
+    config = prepare_config(config_path, override)
 
     evaluator_config: EvaluatorConfig = dacite.from_dict(
         data_class=EvaluatorConfig,
@@ -285,10 +284,16 @@ def main(config_path: str):
 def parse_args():
     parser = argparse.ArgumentParser(description="Downscaling evaluation script")
     parser.add_argument("config_path", type=str, help="Path to the config file")
+    parser.add_argument(
+        "--override",
+        nargs="*",
+        help="A dotlist of key=value pairs to override the config, e.g. "
+        "--override model.checkpoint_path=/path/to/student.ckpt.",
+    )
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
     with Distributed.context():
-        main(args.config_path)
+        main(args.config_path, args.override)
