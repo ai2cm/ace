@@ -29,7 +29,7 @@ class TestDiskLoggingIntegration:
     def test_metrics_written_to_disk_via_mock_wandb(self, tmp_path):
         log_dir = str(tmp_path / "metrics")
         with mock_wandb() as wandb:
-            wandb.configure(log_to_wandb=True, metrics_log_dir=log_dir)
+            wandb.init(log_to_wandb=True, metrics_log_dir=log_dir)
             wandb.log({"loss": 0.5, "lr": 1e-3}, step=0)
             wandb.log({"loss": 0.3, "lr": 1e-4}, step=1)
 
@@ -40,19 +40,19 @@ class TestDiskLoggingIntegration:
 
     def test_no_disk_logging_for_non_local_dir(self):
         with mock_wandb() as wandb:
-            wandb.configure(log_to_wandb=True, metrics_log_dir="memory://b/metrics")
+            wandb.init(log_to_wandb=True, metrics_log_dir="memory://b/metrics")
             wandb.log({"loss": 0.5}, step=0)
         assert not wandb._disk_logger.enabled
 
     def test_disk_logging_rerun_starts_fresh(self, tmp_path):
         log_dir = str(tmp_path / "metrics")
         with mock_wandb() as wandb:
-            wandb.configure(log_to_wandb=True, metrics_log_dir=log_dir)
+            wandb.init(log_to_wandb=True, metrics_log_dir=log_dir)
             wandb.log({"loss": 0.5}, step=0)
             wandb.log({"loss": 0.3}, step=1)
 
         with mock_wandb() as wandb:
-            wandb.configure(log_to_wandb=True, metrics_log_dir=log_dir)
+            wandb.init(log_to_wandb=True, metrics_log_dir=log_dir)
             wandb.log({"loss": 0.45}, step=0)
 
         assert read_metrics(log_dir) == [{"step": 0, "loss": 0.45}]
@@ -61,7 +61,7 @@ class TestDiskLoggingIntegration:
         """Disk logging works even when log_to_wandb is False."""
         log_dir = str(tmp_path / "metrics")
         with mock_wandb() as wandb:
-            wandb.configure(log_to_wandb=False, metrics_log_dir=log_dir)
+            wandb.init(log_to_wandb=False, metrics_log_dir=log_dir)
             wandb.log({"loss": 0.5}, step=0)
 
         records = read_metrics(log_dir)
@@ -74,7 +74,7 @@ def _log_previous_job(log_dir: str, records: list[tuple[dict, int]], mark_after:
     record at index ``mark_after``.
     """
     previous_job = WandB()
-    previous_job.configure(log_to_wandb=False, metrics_log_dir=log_dir)
+    previous_job.init(log_to_wandb=False, metrics_log_dir=log_dir)
     for i, (data, step) in enumerate(records):
         previous_job.log(data, step=step)
         if i == mark_after:
@@ -110,9 +110,13 @@ def _resume_wandb(
         lambda data, step, commit: logged.append((data, step, commit)),
     )
     wandb = WandB()
-    wandb.configure(log_to_wandb=True, metrics_log_dir=log_dir)
     try:
-        wandb.init(resumable=resumable, experiment_dir=str(tmp_path))
+        wandb.init(
+            log_to_wandb=True,
+            metrics_log_dir=log_dir,
+            resumable=resumable,
+            experiment_dir=str(tmp_path),
+        )
     finally:
         _close_disk_logger(wandb)
     return logged
@@ -204,7 +208,7 @@ def test_mark_checkpoint_does_not_use_logging_module(tmp_path, monkeypatch):
     # the mark is written on the termination listener's thread, where the
     # logging module can deadlock (see add_post_abort_callback)
     wandb = WandB()
-    wandb.configure(log_to_wandb=False, metrics_log_dir=str(tmp_path / "metrics"))
+    wandb.init(log_to_wandb=False, metrics_log_dir=str(tmp_path / "metrics"))
     wandb.log({"loss": 0.5}, step=0)
     mock_logging = unittest.mock.MagicMock()
     monkeypatch.setattr(fme.core.wandb, "logging", mock_logging)
@@ -219,6 +223,6 @@ def test_mark_checkpoint_does_not_use_logging_module(tmp_path, monkeypatch):
 
 def test_mark_checkpoint_without_disk_logging_is_a_no_op():
     wandb = WandB()
-    wandb.configure(log_to_wandb=False, metrics_log_dir="memory://b/metrics")
+    wandb.init(log_to_wandb=False, metrics_log_dir="memory://b/metrics")
     wandb.mark_checkpoint()
     assert not wandb._disk_logger.enabled
