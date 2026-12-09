@@ -66,7 +66,14 @@ FROM deps-only AS distillation
 COPY FastGen/ /tmp/fastgen/
 # FastGen >= v0.2.0 packages with find_namespace_packages(), so directories
 # without an __init__.py (e.g. fastgen/third_party/annotators/) are included.
-RUN uv pip install /tmp/fastgen/ --system && rm -rf /tmp/fastgen/
+# FastGen's requirements.txt pins numpy<2.0.0; installing it as-is downgrades
+# the base image's numpy and breaks pandas >= 3 (which needs numpy >= 2.0.2),
+# so fme fails on import. Override the pin; the distillation tests run on
+# numpy 2.x.
+RUN echo "numpy>=2.0.2" > /tmp/fastgen-overrides.txt \
+    && uv pip install /tmp/fastgen/ --system --override /tmp/fastgen-overrides.txt \
+    && python -c "import numpy, pandas, xarray, fastgen; assert int(numpy.__version__.split('.')[0]) >= 2, numpy.__version__" \
+    && rm -rf /tmp/fastgen/ /tmp/fastgen-overrides.txt
 
 ENTRYPOINT ["/bin/bash"]
 
