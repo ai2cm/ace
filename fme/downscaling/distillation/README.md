@@ -262,14 +262,21 @@ denoiser weights differ.
 
 ## Step 5 — Evaluate with tail metrics
 
-Load the student checkpoint with the existing evaluation pipeline and check
-the 99.9999th-percentile tail metric:
+Training writes ACE-format students to
+`student_checkpoints/best_student*.ckpt` under the run's `AGENT_OUTPUT_DIR`.
+Evaluate one on the 2023 holdout year against X-SHiELD 3 km ground truth with
+the eval launcher, which submits `fme.downscaling.evaluator` through the
+gantry proxy:
 
 ```bash
-python -m fme.downscaling.inference.inference \
-    --checkpoint student.ckpt \
-    --config configs/baselines/downscaling/eval-conus-25km-to-3km-augusta.yaml
+configs/experiments/2026-05-20-distilled-model-eval/run.sh student \
+    --student-ckpt /climate-default/agents/<owner>/<experiment>/fastgen/<run>/student_checkpoints/best_student_tail.ckpt \
+    --steps 2 --suffix <run-tag> [--dry-run]
 ```
+
+`--steps` must match the run's `ACE_STUDENT_STEPS`. The evaluator also takes
+`--override key=value ...` when run directly. Then check the
+99.9999th-percentile tail metric:
 
 Key metric to check in the evaluation output:
 `generation/histogram/prediction_frac_of_target/99.9999th-percentile`
