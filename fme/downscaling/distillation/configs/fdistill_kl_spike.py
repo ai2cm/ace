@@ -99,9 +99,10 @@ def create_config():
 
     config.model.pretrained_model_path = TEACHER_CKPT_PATH
 
-    # Optimizers at lr=1e-5 — paired with STUDENT_STEPS=1 above this gives
-    # fdistill the same training-input distribution as DMD2 (pure noise *
-    # sigma_max), where the 1e-5 LR has been observed to train stably.
+    # Optimizers at lr=1e-5 — chosen with STUDENT_STEPS=1 (the earlier
+    # default; now 2), which gives fdistill the same training-input
+    # distribution as DMD2 (pure noise * sigma_max), where the 1e-5 LR has
+    # been observed to train stably.
     config.model.net_optimizer.lr = 1e-5
     config.model.discriminator_optimizer.lr = 1e-5
     config.model.fake_score_optimizer.lr = 1e-5

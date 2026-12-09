@@ -18,6 +18,7 @@ from fme.downscaling.data import BatchData, BatchedLatLonCoordinates
 from fme.downscaling.distillation.fastgen_loader import AceConditionBuilder
 from fme.downscaling.distillation.fastgen_teacher import AceDiffusionTeacher
 from fme.downscaling.distillation.fastgen_train import (
+    _default_output_root_to_agent_dir,
     _instantiate_fastgen_model,
     _set_cuda_backend,
     _set_teacher_as_net,
@@ -146,3 +147,23 @@ def test_set_cuda_backend_passes_trainer_settings(monkeypatch):
             {"torch_compile_enabled": False},
         )
     ]
+
+
+@pytest.mark.parametrize(
+    "agent_dir, root, expected",
+    [
+        ("/weka/agents/x/exp", None, "/weka/agents/x/exp"),
+        ("/weka/agents/x/exp", "/explicit", "/explicit"),
+        (None, None, None),
+    ],
+)
+def test_output_root_defaults_to_agent_output_dir(
+    monkeypatch, agent_dir, root, expected
+):
+    for name, value in [("AGENT_OUTPUT_DIR", agent_dir), ("FASTGEN_OUTPUT_ROOT", root)]:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    _default_output_root_to_agent_dir()
+    assert os.environ.get("FASTGEN_OUTPUT_ROOT") == expected

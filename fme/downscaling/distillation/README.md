@@ -75,7 +75,7 @@ environment's versions:
 | `ACE_H_FINE` | no | Fine-grid height in pixels (default `512`) |
 | `ACE_W_FINE` | no | Fine-grid width in pixels (default `512`) |
 | `ACE_STUDENT_STEPS` | no | Student inference steps (default per config; see table above) |
-| `FASTGEN_OUTPUT_ROOT` | no | Root directory for checkpoints and the config snapshot (default: `./FASTGEN_OUTPUT`) |
+| `FASTGEN_OUTPUT_ROOT` | no | Root directory for checkpoints and the config snapshot (default: `$AGENT_OUTPUT_DIR` if set, else `./FASTGEN_OUTPUT`) |
 
 ```bash
 export ACE_TEACHER_CKPT=/path/to/conus-100km-25km-teacher.ckpt
@@ -120,9 +120,9 @@ To disable W&B without changing the config file:
 
 | Metric | Cadence | W&B key pattern |
 |---|---|---|
-| Per-loss averages (averaged across DDP ranks) | every 500 iters | `train/<loss_name>` |
-| Learning rate | every 500 iters | `optimizer/lr_<optimizer_name>` |
-| Student sample images vs. real targets | every 500 iters | `train_media/student/generation`, `train_media/data/real` |
+| Per-loss averages (averaged across DDP ranks) | every `trainer.logging_iter` (130 in `fdistill_kl_spike`) | `train/<loss_name>` |
+| Learning rate | every `trainer.logging_iter` | `optimizer/lr_<optimizer_name>` |
+| Student sample images vs. real targets | every `sample_logging_iter` (defaults to `logging_iter`) | `train_media/student/generation`, `train_media/data/real` |
 | Validation losses | every 1 000 iters | `val0/<loss_name>` |
 
 ---

@@ -29,7 +29,9 @@ Minimal example::
 
 Environment variables:
     ACE_TEACHER_CKPT  — fallback when ``--teacher-checkpoint`` is not set.
-    FASTGEN_OUTPUT_ROOT — where FastGen writes logs/checkpoints (FastGen default).
+    FASTGEN_OUTPUT_ROOT — where FastGen writes logs/checkpoints. Defaults to
+        $AGENT_OUTPUT_DIR when that is set (agent-VM gantry jobs), else
+        FastGen's own default.
 """
 
 from __future__ import annotations
@@ -767,6 +769,21 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
+def _default_output_root_to_agent_dir() -> None:
+    """Use ``$AGENT_OUTPUT_DIR`` as FastGen's output root unless one is set.
+
+    Agent-VM gantry jobs get a per-experiment ``AGENT_OUTPUT_DIR`` on Weka that
+    survives preemption and ``gantry resume``; ``/results`` does not.  Writing
+    the FastGen checkpoints, ``wandb_id.txt`` and the best-student sidecar
+    there lets a restarted job pick up its own state.  FastGen resolves
+    ``save_path`` from the environment on access, so this must run before
+    the config is used.
+    """
+    agent_dir = os.environ.get("AGENT_OUTPUT_DIR", "").strip()
+    if agent_dir and not os.environ.get("FASTGEN_OUTPUT_ROOT", "").strip():
+        os.environ["FASTGEN_OUTPUT_ROOT"] = agent_dir
+
+
 def main() -> None:
     warnings.filterwarnings("ignore", "Grad strides do not match bucket view strides")
 
@@ -776,6 +793,7 @@ def main() -> None:
 
     # Parse args first so that `--help` exits before any FastGen imports.
     args = _parse_args()
+    _default_output_root_to_agent_dir()
 
     # FastGen loads ACE checkpoints with weights_only=True, but ACE checkpoints
     # contain numpy C types that aren't in PyTorch's default allowlist. Patch

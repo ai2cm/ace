@@ -155,10 +155,9 @@ dataset.
 
 - `torch.load` is globally patched to `weights_only=False` (ACE checkpoints
   contain numpy scalars FastGen's allowlist rejects).
-- `fastgen.callbacks.wandb.to_wandb` was patched (FastGen v0.1.0) to render
-  each output channel as its own panel (FastGen asserted C==3 for sample
-  images).  v0.2.0 removed `to_wandb`; the patch now skips itself with a
-  logged warning until it is ported to the new `WandbCallback`.
+- `_install_wandb_media_patch` wraps v0.2.0's `WandbCallback._save_batch` so
+  each output channel of ACE's C != 3 sample tensors is logged as its own
+  per-channel-normalized grayscale panel (PIL cannot encode them as RGB).
 - EMA callbacks from the method defaults are stripped and replaced
   (`EMA_CONST_CALLBACKS` in the spike configs; `config.model.use_ema = []` is
   forced in `fastgen_train.py` since EMA objects don't exist for the injected
@@ -168,8 +167,12 @@ dataset.
 - `_CheckpointPruner` keeps only the most recent 20 raw `.pth` checkpoints.
 - `BestStudentCheckpointCallback` (when `--val-dataset`/`--val-data-yaml` are
   given) scores the student against the pre-generated teacher zarr and writes
-  ACE-format `student_checkpoints/best_student{,_tail}.ckpt`; for an MoE
+  ACE-format `student_checkpoints/best_student{,_tail,_spec}.ckpt` (plus
+  `best_student_density.ckpt` with `--density-selector` and combined
+  tail+spectral candidates), validating the student in eval mode; for an MoE
   teacher it receives the primary expert as the reference `DiffusionModel`.
+- `FASTGEN_OUTPUT_ROOT` defaults to `$AGENT_OUTPUT_DIR` when set, so gantry
+  jobs keep their checkpoints across preemption and `gantry resume`.
 
 ## Config override mechanics
 

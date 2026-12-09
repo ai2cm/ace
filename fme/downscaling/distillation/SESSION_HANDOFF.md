@@ -8,7 +8,7 @@
 > trust those.
 
 Branch: `experiment/fastgen-distill` — HEAD `e920ca7f4`, pushed/synced to origin.
-Env: conda `fme`. Cluster: Beaker `ai2/climate-titan`, wandb `ai2cm/fastgen`.
+Env: conda `fme`. Cluster: Beaker `ai2/titan` (via the agent-VM gantry proxy), wandb `ai2cm/fastgen`.
 
 ---
 

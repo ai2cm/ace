@@ -1,8 +1,10 @@
 #!/bin/bash
 # Distillation training with BestStudentCheckpointCallback enabled.
 #
-# Saves best_student.ckpt (ACE format, by validation CRPS) into /results so
-# it is captured as a Beaker dataset artifact alongside the raw .pth files.
+# Writes FastGen checkpoints and student_checkpoints/best_student*.ckpt (ACE
+# format) under the job's AGENT_OUTPUT_DIR on Weka
+# (/climate-default/agents/<owner>/<experiment>), which survives preemption and
+# `gantry resume`, so a restarted job continues from its own checkpoints.
 #
 # Usage: ./run.sh <method> [--suffix <variant>] [--moe-teacher] \
 #            [--expert <0|1>] [--student-steps <N>] \
@@ -402,7 +404,6 @@ gantry run \
     --beaker-image $IMAGE \
     "${WANDB_USER_FLAGS[@]}" \
     --env WANDB_JOB_TYPE=distillation \
-    --env FASTGEN_OUTPUT_ROOT=/results \
     --env TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0 \
     "${TEACHER_ENV_FLAGS[@]}" \
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
