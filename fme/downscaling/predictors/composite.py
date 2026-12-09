@@ -1,11 +1,17 @@
 import dataclasses
+import logging
 
 import torch
 
 from fme.core.coordinates import LatLonCoordinates
 from fme.core.typing_ import TensorDict
 from fme.downscaling.data import BatchData, PairedBatchData, scale_tuple
-from fme.downscaling.data.patching import Patch, get_patches
+from fme.downscaling.data.patching import (
+    HorizontalSlice,
+    Patch,
+    PatchAverager,
+    get_patches,
+)
 from fme.downscaling.models import DiffusionModel, ModelOutputs
 from fme.downscaling.predictors.serial_denoising import DenoisingMoEPredictor
 
@@ -14,6 +20,11 @@ from fme.downscaling.predictors.serial_denoising import DenoisingMoEPredictor
 class PatchPredictionConfig:
     """
     Configuration to enable predictions on multiple patches for evaluation.
+
+    When patch prediction is disabled, inputs larger than the model's training
+    patch size are generated on the full extent at once. Models using
+    upsampling with align_corners=True (including legacy checkpoints) require
+    patch prediction for inputs larger than the training patch size.
 
     Args:
         divide_generation: enables the patched prediction of the full
@@ -47,6 +58,12 @@ class PatchPredictionConfig:
         if self.divide_generation and self.composite_prediction:
             return True
         return False
+
+    def build(self, model: DiffusionModel | DenoisingMoEPredictor) -> "PatchPredictor":
+        return PatchPredictor(
+            model=model,
+            coarse_horizontal_overlap=self.coarse_horizontal_overlap,
+        )
 
 
 class PatchPredictor:
@@ -173,8 +190,26 @@ def check_input_shape_supported(
     model_coarse_shape: tuple[int, int],
     input_shape: tuple[int, int],
     patch: PatchPredictionConfig,
+    requires_training_patch_shape: bool,
     name: str = "",
 ) -> None:
+    """
+    Raise if the model cannot generate on inputs of ``input_shape``.
+
+    Inputs smaller than the model's training patch size are never supported.
+    Inputs larger than the training patch size are supported, but when
+    ``requires_training_patch_shape`` is True (upsampling with align_corners=True,
+    including legacy checkpoints), they must be generated with patch prediction.
+
+    Args:
+        model_coarse_shape: the coarse (lat, lon) training patch size of the
+            model.
+        input_shape: the coarse (lat, lon) extent of the input data.
+        patch: the patch prediction configuration.
+        requires_training_patch_shape: whether the model requires inputs
+            larger than its training patch size to be generated in patches.
+        name: optional name of the generation target, used in error messages.
+    """
     suffix = f" for {name}" if name else ""
     if model_coarse_shape == input_shape:
         return
@@ -190,15 +225,62 @@ def check_input_shape_supported(
             " to be at least as large as the model's input patch size "
             f"{model_coarse_shape}."
         )
-    # If data shape is larger than model input shape, currently require patch prediction
-    # as the models predict very biased results for out-of-sample input shapes.
-    if not patch.needs_patch_predictor:
+    # Models using upsampling with align_corners=True predict
+    # very biased results for input shapes other than the training patch size.
+    if requires_training_patch_shape and not patch.needs_patch_predictor:
         raise ValueError(
             f"Input datashape {input_shape}{suffix} is larger than the model input "
             f"patch size {model_coarse_shape} and patch prediction is not configured. "
-            "Generation for larger domains requires patch prediction configured with "
+            "Models using upsampling with align_corners=True require "
+            "patch prediction for larger domains, configured with "
             "composite_prediction=True and divide_generation=True."
         )
+
+
+def get_generation_model(
+    model: DiffusionModel | DenoisingMoEPredictor,
+    input_shape: tuple[int, int],
+    patch: PatchPredictionConfig,
+    name: str = "",
+) -> DiffusionModel | DenoisingMoEPredictor | PatchPredictor:
+    """
+    Validate that the model supports generating on inputs of ``input_shape``
+    and return the model to generate with either i) PatchPredictor wrapping the
+    model when patch prediction is configured and the input extent is larger
+    than the model's training patch size, otherwise ii) the model itself,
+    which generates on the full input extent at once. The extent the model
+    generates on (the patch extent or the full input extent) must also be
+    compatible with the model architecture (e.g. divisible by the number of
+    U-Net downsampling levels).
+
+    Args:
+        model: the model to generate with.
+        input_shape: the coarse (lat, lon) extent of the input data.
+        patch: the patch prediction configuration.
+        name: optional name of the generation target, used in log and
+            error messages.
+    """
+    check_input_shape_supported(
+        model.coarse_shape,
+        input_shape,
+        patch,
+        requires_training_patch_shape=model.requires_training_patch_shape,
+        name=name,
+    )
+    if input_shape == model.coarse_shape:
+        return model
+    suffix = f" for {name}" if name else ""
+    if patch.needs_patch_predictor:
+        patch_predictor = patch.build(model)
+        model.validate_input_shape(patch_predictor.coarse_shape)
+        logging.info(f"Using PatchPredictor{suffix}")
+        return patch_predictor
+    model.validate_input_shape(input_shape)
+    logging.info(
+        f"Generating on the full input extent {input_shape}{suffix}, which is "
+        f"larger than the model patch size {model.coarse_shape}"
+    )
+    return model
 
 
 def _get_full_extent_from_patches(patches: list[Patch]) -> tuple[int, int]:
@@ -208,36 +290,13 @@ def _get_full_extent_from_patches(patches: list[Patch]) -> tuple[int, int]:
     return y_max, x_max
 
 
-def _composite_patch_tensors(
-    predictions: list[torch.Tensor], patches: list[Patch]
-) -> TensorDict:
-    if len(predictions) != len(patches):
-        raise ValueError("The number of predictions must match the number of patches.")
-
-    y_size, x_size = _get_full_extent_from_patches(patches)
-    # list elements have shape (n_batch, n_generated_sample, patch_lat, patch_lon)
-    n_batch, n_gen_sample = predictions[0].shape[:2]
-    output_sum = torch.zeros(
-        n_batch, n_gen_sample, y_size, x_size, device=predictions[0].device
+def _trimmed_region(patch: Patch) -> HorizontalSlice:
+    """Region of the full domain covered by the patch's trimmed output."""
+    in_slice, out_slice = patch.input_slice, patch.output_slice
+    return HorizontalSlice(
+        y=slice(in_slice.y.start + (out_slice.y.start or 0), in_slice.y.stop),
+        x=slice(in_slice.x.start + (out_slice.x.start or 0), in_slice.x.stop),
     )
-    output_count = torch.zeros(
-        n_batch, n_gen_sample, y_size, x_size, device=predictions[0].device
-    )
-
-    for i, pred in enumerate(predictions):
-        in_slice = patches[i].input_slice
-        out_slice = patches[i].output_slice
-        # Adjust the input slice start if the output slice is trimmed
-        adjusted_in_slice_y = slice(
-            in_slice.y.start + (out_slice.y.start or 0), in_slice.y.stop
-        )
-        adjusted_in_slice_x = slice(
-            in_slice.x.start + (out_slice.x.start or 0), in_slice.x.stop
-        )
-        trimmed_pred = pred[..., out_slice.y, out_slice.x]
-        output_sum[..., adjusted_in_slice_y, adjusted_in_slice_x] += trimmed_pred
-        output_count[..., adjusted_in_slice_y, adjusted_in_slice_x] += 1
-    return output_sum / output_count
 
 
 def composite_patch_predictions(
@@ -248,9 +307,18 @@ def composite_patch_predictions(
     tensor with the full extent of the patches. The predictions are
     averaged in overlapping patch regions.
     """
-    combined_data = {}
-    predicted_vars = list(predictions[0].keys())
-    for var in predicted_vars:
-        var_predictions = [pred[var] for pred in predictions]
-        combined_data[var] = _composite_patch_tensors(var_predictions, patches)
-    return combined_data
+    if len(predictions) != len(patches):
+        raise ValueError("The number of predictions must match the number of patches.")
+    first = next(iter(predictions[0].values()))
+    average = PatchAverager(
+        [_trimmed_region(patch) for patch in patches],
+        _get_full_extent_from_patches(patches),
+        device=first.device,
+    )
+    return {
+        var: average(
+            pred[var][..., patch.output_slice.y, patch.output_slice.x]
+            for pred, patch in zip(predictions, patches)
+        )
+        for var in predictions[0]
+    }

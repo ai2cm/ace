@@ -1,5 +1,6 @@
 import argparse
 import dataclasses
+import tempfile
 from typing import Callable, List, Tuple
 
 import dacite
@@ -56,6 +57,7 @@ def main(
     project: str,
     entity: str,
     name: str,
+    metrics_log_dir: str,
 ):
     rmse_means = rmse_means.load()
     rmse_stdevs = rmse_stdevs.load()
@@ -79,6 +81,7 @@ def main(
 
     wandb.init(
         log_to_wandb=True,
+        metrics_log_dir=metrics_log_dir,
         name=name + "-plus-std",
         job_type="training",
         config=config,
@@ -99,6 +102,7 @@ def main(
 
     wandb.init(
         log_to_wandb=True,
+        metrics_log_dir=metrics_log_dir,
         name=name,
         job_type="training",
         config=config,
@@ -118,6 +122,7 @@ def main(
 
     wandb.init(
         log_to_wandb=True,
+        metrics_log_dir=metrics_log_dir,
         name=name + "-minus-std",
         job_type="training",
         config=config,
@@ -154,7 +159,8 @@ if __name__ == "__main__":
         )
 
     rmse_means, rmse_stdevs = data_config.get_datasets()
-    with Distributed.context():
+    # these runs are never resumed, so the on-disk metrics are not needed
+    with Distributed.context(), tempfile.TemporaryDirectory() as metrics_log_dir:
         main(
             rmse_means=rmse_means,
             rmse_stdevs=rmse_stdevs,
@@ -164,4 +170,5 @@ if __name__ == "__main__":
             project=args.project,
             entity=args.entity,
             name=args.name,
+            metrics_log_dir=metrics_log_dir,
         )

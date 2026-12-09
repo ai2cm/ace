@@ -1,13 +1,14 @@
+import dataclasses
 import logging
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
 import wandb
 
-from fme.core.disk_metric_logger import DiskMetricLogger
+from fme.core.disk_metric_logger import CheckpointMark, DiskMetricLogger
 from fme.core.distributed import Distributed
 
 WANDB_RUN_ID_FILE = "wandb_run_id"
@@ -111,12 +112,12 @@ class WandB:
     def __init__(self):
         self._enabled = False
         self._id = None
-        self._disk_logger: DiskMetricLogger | None = None
+        self._disk_logger = DiskMetricLogger(None)
 
     def init(
         self,
         log_to_wandb: bool,
-        metrics_log_dir: str | None = None,
+        metrics_log_dir: str,
         resumable: bool = False,
         experiment_dir: str | None = None,
         **kwargs,
@@ -124,11 +125,13 @@ class WandB:
         """
         Initialize wandb, potentially with resumption logic.
 
+        Must be called on all ranks, as it contains a barrier.
+
         Args:
             log_to_wandb: Whether to log to Weights & Biases. Only the root
                 rank logs, so this is ignored on other ranks.
-            metrics_log_dir: If given, the root rank also writes scalar
-                metrics to disk as JSONL in this directory.
+            metrics_log_dir: Directory to write scalar metrics to on disk, so
+                a resumed job can recover any that wandb lost.
             resumable: If True, attempt to resume the run in the experiment directory,
                 or start a new run there if no run is found.
             experiment_dir: The directory where the experiment is being run. Required if
@@ -137,8 +140,8 @@ class WandB:
         """
         dist = Distributed.get_instance()
         self._enabled = log_to_wandb and dist.is_root()
-        if metrics_log_dir is not None and dist.is_root():
-            self._disk_logger = DiskMetricLogger(metrics_log_dir)
+        self._disk_logger.close()
+        self._disk_logger = DiskMetricLogger(metrics_log_dir)
         if self._enabled:
             if resumable:
                 if experiment_dir is None:
@@ -157,6 +160,11 @@ class WandB:
                     id_ = wandb.run.id
                 logging.info(f"New non-resuming wandb run with id: {id_}.")
             self._id = id_
+        if resumable:
+            restore_disk_metrics(
+                self._disk_logger, self._first_unreceived_step, self._relog
+            )
+            Distributed.get_instance().barrier()
 
     def finish(self):
         """End the active run so the next `init` starts a new run rather than
@@ -181,10 +189,41 @@ class WandB:
             wandb.log(dict(data), step=step, commit=commit)
             if sleep is not None:
                 time.sleep(sleep)
-        if self._disk_logger is not None:
-            self._disk_logger.log(dict(data), step=step)
+        self._disk_logger.log(dict(data), step=step)
         dist = Distributed.get_instance()
         dist.barrier()
+
+    def mark_checkpoint(self):
+        """Write the checkpoint mark file, recording the current size of the
+        on-disk metrics file and the last step logged.
+
+        Call right after saving a checkpoint that training can resume from
+        to ensure correct resumption of WandB logging.
+        """
+        self._disk_logger.write_checkpoint_mark()
+
+    def _first_unreceived_step(self) -> int | None:
+        """The first step the wandb run has not received, or None if nothing
+        should be re-logged: this rank has no wandb run, the run is offline
+        (the previous job's offline files hold the metrics), or the run is new
+        rather than resumed (e.g. ``resume_wandb: false``), since a new run has
+        lost nothing.
+        """
+        if wandb.run is None:  # this rank does not log to wandb
+            return None
+        if wandb.run.offline:
+            logging.info(
+                "wandb is offline, so disk metrics are not re-logged: the "
+                "previous job's offline wandb files hold them"
+            )
+            return None
+        if not wandb.run.resumed:
+            return None
+        return wandb.run.step
+
+    def _relog(self, call: "WandBLogCall"):
+        """Send one re-logged call from the disk metrics to wandb."""
+        wandb.log(call.data, step=call.step, commit=call.commit)
 
     def Image(self, data_or_path, *args, **kwargs) -> Image:
         if isinstance(data_or_path, np.ndarray):
@@ -226,6 +265,102 @@ def scale_image(
     image_data = np.maximum(image_data, 0)
     image_data[np.isnan(image_data)] = 0
     return image_data
+
+
+@dataclasses.dataclass(frozen=True)
+class WandBLogCall:
+    """The arguments of one call to ``wandb.log``."""
+
+    data: dict[str, Any]
+    step: int
+    commit: bool
+
+
+def metrics_to_relog(
+    disk_logger: DiskMetricLogger, first_step: int, mark: CheckpointMark
+) -> list[WandBLogCall]:
+    """Build the ``wandb.log`` calls that fill the gap between what wandb
+    received before the previous job was killed and what that job logged to
+    disk.
+
+    For example, with these lines in the restored metrics file, a checkpoint
+    mark with ``last_step=30``, and wandb having received step 10 so that
+    ``first_step=11``::
+
+        {"step": 10, "batch_loss": 0.5}
+        {"step": 20, "batch_loss": 0.4}
+        {"step": 20, "val_loss": 0.3}
+        {"step": 30, "batch_loss": 0.2}
+
+    the result is::
+
+        [
+            WandBLogCall({"batch_loss": 0.4, "val_loss": 0.3}, step=20, commit=True),
+            WandBLogCall({"batch_loss": 0.2}, step=30, commit=False),
+        ]
+
+    Step 10 is dropped since wandb has it, the two step-20 lines are merged
+    into one call, and step 30 is left uncommitted since it is the mark's
+    ``last_step``.
+
+    Args:
+        disk_logger: The logger whose metrics file was restored.
+        first_step: The first step wandb does not have. On resume this is
+            ``wandb.run.step``. Earlier steps are skipped, since wandb rejects
+            logs at steps it already passed.
+        mark: The checkpoint mark written by
+            ``DiskMetricLogger.write_checkpoint_mark`` when the checkpoint
+            being resumed from was saved. Only ``mark.last_step`` is used:
+            the ``step`` passed to the last ``WandB.log`` call before that
+            checkpoint was saved, i.e. the step the resumed job starts
+            logging at again.
+
+    Returns:
+        One call per step from ``first_step`` on, in ascending order, each
+        holding every metric logged at that step. Every call has
+        ``commit=True`` except the one at ``mark.last_step``, the step the
+        resumed job starts logging at again (e.g. end-of-epoch metrics after
+        a checkpoint saved before validation). That call has
+        ``commit=False`` so wandb holds the step open and the resumed job's
+        logs merge into it instead of being rejected.
+    """
+    return [
+        WandBLogCall(data=data, step=step, commit=step != mark.last_step)
+        for step, data in disk_logger.metrics_by_step(first_step).items()
+    ]
+
+
+def restore_disk_metrics(
+    disk_logger: DiskMetricLogger,
+    first_unreceived_step: Callable[[], int | None],
+    log: Callable[[WandBLogCall], None],
+):
+    """Truncate the on-disk metrics file back to the checkpoint mark, then
+    re-log to wandb the scalars it never received (see ``metrics_to_relog``).
+
+    ``first_unreceived_step`` is called only if a mark exists, and returns the
+    first step the wandb run lacks, or None to skip the re-log. ``log`` sends
+    one re-logged call to wandb.
+    """
+    mark = disk_logger.restore_to_checkpoint_mark()
+    if mark is None:
+        return
+    first_step = first_unreceived_step()
+    if first_step is None:
+        return
+    logging.info(
+        f"Checking disk metrics for steps wandb lacks: wandb resumed at "
+        f"step {first_step}, checkpoint mark at step {mark.last_step}"
+    )
+    calls = metrics_to_relog(disk_logger, first_step, mark)
+    for call in calls:
+        log(call)
+    if calls:
+        epochs = [call.data["epoch"] for call in calls if "epoch" in call.data]
+        logging.info(
+            f"Recovered wandb logs for {len(calls)} steps from disk "
+            f"(steps {calls[0].step} to {calls[-1].step}, epochs {epochs})"
+        )
 
 
 def init_wandb_with_resumption(
