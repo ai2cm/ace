@@ -448,6 +448,16 @@ def _parse_args() -> argparse.Namespace:
         "Defaults to $ACE_TEACHER_CKPT.",
     )
     parser.add_argument(
+        "--teacher-fine-coords",
+        default=os.environ.get("ACE_TEACHER_FINE_COORDS") or None,
+        metavar="ZARR",
+        dest="teacher_fine_coords",
+        help="Fine-grid coordinates zarr for a --teacher-checkpoint that does "
+        "not store its fine coordinates (older checkpoints). Leave unset for "
+        "checkpoints that store them; setting both is an error. Defaults to "
+        "$ACE_TEACHER_FINE_COORDS.",
+    )
+    parser.add_argument(
         "--teacher-moe-checkpoint",
         default=os.environ.get("ACE_TEACHER_MOE_CKPT", ""),
         metavar="CKPT",
@@ -861,7 +871,7 @@ def main() -> None:
     else:
         ckpt_config = CheckpointModelConfig(
             checkpoint_path=args.teacher_checkpoint,
-            fine_coordinates_path="/climate-default/2026-02-23-X-SHiELD-AMIP-plus-4K-downscaling/3km.zarr",
+            fine_coordinates_path=args.teacher_fine_coords,
         )
         requirements = ckpt_config.data_requirements
         teacher_model = ckpt_config.build()

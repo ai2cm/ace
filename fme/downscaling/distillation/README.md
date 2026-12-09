@@ -66,6 +66,7 @@ environment's versions:
 | Variable | Required | Description |
 |---|---|---|
 | `ACE_TEACHER_CKPT` | **yes** | Path to the pre-trained CONUS 100 km→25 km teacher `.ckpt` |
+| `ACE_TEACHER_FINE_COORDS` | no | Fine-grid coordinates zarr (`--teacher-fine-coords`), only for teacher checkpoints that do not store fine coordinates; `run.sh` sets it for the current PRATEsfc teacher |
 | `WANDB_API_KEY` | **yes** | W&B API key (or store in `./credentials/wandb_api.txt`) |
 | `ACE_C_OUT` | no | Number of output channels; must match the teacher's `out_names` (default `1`) |
 | `ACE_NOISE_DIST` | no | Training t-distribution: `lognormal` (default) or `loguniform` (MoE teachers) |

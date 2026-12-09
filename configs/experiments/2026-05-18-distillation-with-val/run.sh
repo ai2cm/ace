@@ -311,7 +311,10 @@ else
     # Default single-model teacher, trained with sigma ~ lognormal(-1.2, 1.8)
     # on [0.002, 150] (the spike config defaults).
     TEACHER_DATASET=01KNM6H3JB1ZNS76HX17AAZRF7:checkpoints
-    TEACHER_CKPT_FLAG="--teacher-checkpoint /checkpoints/best_histogram_tail.ckpt"
+    # This checkpoint predates stored fine coordinates, so name the grid. Keep
+    # the path in the command line: the gantry proxy mounts only the Weka
+    # folders the command and its config files mention.
+    TEACHER_CKPT_FLAG="--teacher-checkpoint /checkpoints/best_histogram_tail.ckpt --teacher-fine-coords /climate-default/2026-02-23-X-SHiELD-AMIP-plus-4K-downscaling/3km.zarr"
     VAL_DATASET=/climate-default/2026-04-29-distillation-teacher-val-dataset/conus_val_2023.zarr
     TEACHER_NUM_STEPS=15
     TEACHER_ENV_FLAGS=()
