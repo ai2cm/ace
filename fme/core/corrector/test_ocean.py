@@ -1648,10 +1648,10 @@ def test_legacy_checkpoint_corrector_matches_pr_head(unaccounted_heating: float)
     reference - sum(a s m zos) / sum(a s m), m = mask_2d.
     """
     case = _partial_land_ohc_budget_case("total_area")
-    s = case.sea_surface_fraction
+    s = case.sea_surface_fraction.to(DEVICE)
     nlat, nlon = s.shape
     wet = s > 0
-    areacello = _areacello_m2(nlat, nlon)
+    areacello = _areacello_m2(nlat, nlon).to(DEVICE)
     dt = 5 * 86400.0
     reference_zos = -0.00013
     state = _ohc_case_dataset_info(
@@ -1682,32 +1682,40 @@ def test_legacy_checkpoint_corrector_matches_pr_head(unaccounted_heating: float)
 
     torch.manual_seed(1)
     land_fraction = 1 - s
-    sea_ice_in = torch.zeros(nlat, nlon, dtype=torch.float64)
+    sea_ice_in = torch.zeros(nlat, nlon, dtype=torch.float64, device=DEVICE)
     sea_ice_in[0] = 0.4 * wet[0]
-    sea_ice_gen = torch.rand(nlat, nlon, dtype=torch.float64) * 1.4 - 0.2
+    sea_ice_gen = (torch.rand(nlat, nlon, dtype=torch.float64) * 1.4 - 0.2).to(DEVICE)
     atmos_forcing = {
-        k: v.to("cpu", torch.float64)
+        k: v.to(DEVICE, torch.float64)
         for k, v in _make_atmos_forcing_data((nlat, nlon)).items()
     }
+
+    def on_device(data: TensorMapping) -> dict[str, torch.Tensor]:
+        return {k: v.to(DEVICE) for k, v in data.items()}
+
     forcing_data = {
-        **case.forcing_data,
+        **on_device(case.forcing_data),
         **atmos_forcing,
         "land_fraction": land_fraction,
     }
-    input_data = {
-        **case.input_data,
-        "sst": case.input_data["thetao_0"] + FREEZING_TEMPERATURE_KELVIN,
-        "ocean_sea_ice_fraction": sea_ice_in,
-        "land_fraction": land_fraction,
-    }
-    gen_data = {
-        **case.gen_data,
-        "sst": case.gen_data["thetao_0"] + FREEZING_TEMPERATURE_KELVIN,
-        "ocean_sea_ice_fraction": sea_ice_gen,
-        "sea_ice_volume": torch.randn(nlat, nlon, dtype=torch.float64),
-        "so_0": torch.randn(nlat, nlon, dtype=torch.float64),
-        "zos": torch.randn(nlat, nlon, dtype=torch.float64),
-    }
+    input_data = on_device(case.input_data)
+    input_data.update(
+        sst=input_data["thetao_0"] + FREEZING_TEMPERATURE_KELVIN,
+        ocean_sea_ice_fraction=sea_ice_in,
+        land_fraction=land_fraction,
+    )
+    gen_data = on_device(case.gen_data)
+    gen_data.update(
+        sst=gen_data["thetao_0"] + FREEZING_TEMPERATURE_KELVIN,
+        ocean_sea_ice_fraction=sea_ice_gen,
+        **on_device(
+            {
+                "sea_ice_volume": torch.randn(nlat, nlon, dtype=torch.float64),
+                "so_0": torch.randn(nlat, nlon, dtype=torch.float64),
+                "zos": torch.randn(nlat, nlon, dtype=torch.float64),
+            }
+        ),
+    )
     corrected = corrector(input_data, gen_data, forcing_data, None).corrected
 
     # surface flux: prescribed where the input ocean fraction is exactly 1
@@ -1720,7 +1728,7 @@ def test_legacy_checkpoint_corrector_matches_pr_head(unaccounted_heating: float)
     torch.testing.assert_close(corrected["hfds_total_area"], hfds_total_area)
 
     cprho = SPECIFIC_HEAT_OF_SEA_WATER_CM4 * DENSITY_OF_SEA_WATER_CM4
-    dz = torch.tensor([10.0, 90.0, 900.0], dtype=torch.float64)
+    dz = torch.tensor([10.0, 90.0, 900.0], dtype=torch.float64, device=DEVICE)
 
     def column_heat(data: TensorMapping) -> torch.Tensor:
         thetao = torch.stack([data[f"thetao_{k}"] for k in range(3)], -1)
