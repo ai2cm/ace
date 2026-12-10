@@ -6,13 +6,15 @@
 #            [--region <region>] [--suffix <suffix>] \
 #            [--priority <p>] [--min-runtime <t>] [--dry-run]
 #   model:    student | dmd2 | fdistill | fdistill-best-crps | hirov1 | all
-#             student: any student checkpoint on Weka, given by --student-ckpt.
-#             Training runs write them to their AGENT_OUTPUT_DIR, e.g.
-#             /climate-default/agents/<owner>/<experiment>/fastgen/<run>/student_checkpoints/best_student_tail.ckpt
-#             (your own /climate-default/agents/<owner> folder is mounted in
-#             every job). The other models are earlier students kept in Beaker
-#             datasets.
-#   --student-ckpt: checkpoint path for model=student.
+#             student: any student checkpoint, given by --student-ckpt. The
+#             other models are earlier students kept in Beaker datasets.
+#   --student-ckpt: checkpoint for model=student, either
+#             <dataset>:<path in dataset>  a Beaker dataset, such as a training
+#                 job's results dataset, mounted read-only at /student; e.g.
+#                 01KRYPVQ3Z5YWQWND9X680GBMD:dmd2_student.ckpt or
+#                 <id>:fastgen/<run>/student_checkpoints/best_student_tail.ckpt
+#             /climate-default/<path>  a checkpoint on Weka (the proxy mounts
+#                 the top-level folder named here).
 #   --steps:  student generation steps (default 2, from the config). Match the
 #             run's ACE_STUDENT_STEPS.
 #   --region: conus (default) | maritime-continent
@@ -135,22 +137,41 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$MODEL" == "student" && -z "$STUDENT_CKPT" ]]; then
-    echo "model=student requires --student-ckpt <path to .ckpt on Weka>" >&2
+    echo "model=student requires --student-ckpt <dataset>:<path> or /climate-default/<path>" >&2
     exit 1
 fi
 if [[ "$MODEL" != "student" && -n "$STUDENT_CKPT" ]]; then
     echo "--student-ckpt is only used with model=student" >&2
     exit 1
 fi
-if [[ -n "$STUDENT_CKPT" && "$STUDENT_CKPT" != /climate-default/* ]]; then
-    echo "--student-ckpt must be a /climate-default/... path on Weka" >&2
+# Resolve --student-ckpt to the path the job sees, plus a dataset mount when
+# it names a Beaker dataset. Weka paths are mounted by the proxy because they
+# appear on the command line.
+STUDENT_DATASET_FLAGS=()
+STUDENT_CKPT_PATH=""
+if [[ "$STUDENT_CKPT" == /climate-default/* ]]; then
+    STUDENT_CKPT_PATH="$STUDENT_CKPT"
+elif [[ "$STUDENT_CKPT" == /* ]]; then
+    echo "--student-ckpt: a path must be under /climate-default;" \
+         "for a Beaker dataset use <dataset>:<path in dataset>" >&2
     exit 1
+elif [[ -n "$STUDENT_CKPT" ]]; then
+    student_dataset="${STUDENT_CKPT%%:*}"
+    student_path="${STUDENT_CKPT#*:}"
+    student_path="${student_path#/}"
+    if [[ "$STUDENT_CKPT" != *:* || -z "$student_dataset" || -z "$student_path" ]]; then
+        echo "--student-ckpt: expected <dataset>:<path in dataset> or" \
+             "/climate-default/<path>, got '$STUDENT_CKPT'" >&2
+        exit 1
+    fi
+    STUDENT_DATASET_FLAGS=(--dataset "$student_dataset:/student")
+    STUDENT_CKPT_PATH="/student/$student_path"
 fi
 
 OVERRIDES=()
-if [[ -n "$STUDENT_CKPT" || -n "$STEPS" ]]; then
+if [[ -n "$STUDENT_CKPT_PATH" || -n "$STEPS" ]]; then
     OVERRIDES=(--override)
-    [[ -n "$STUDENT_CKPT" ]] && OVERRIDES+=("model.checkpoint_path=$STUDENT_CKPT")
+    [[ -n "$STUDENT_CKPT_PATH" ]] && OVERRIDES+=("model.checkpoint_path=$STUDENT_CKPT_PATH")
     [[ -n "$STEPS" ]] && OVERRIDES+=("model.model_updates.num_diffusion_generation_steps=$STEPS")
 fi
 
@@ -175,7 +196,7 @@ case "$MODEL" in
     student)
         # The f-distill config with its checkpoint replaced; the student's
         # sampler settings (fastgen, --steps) come from the config.
-        run_eval student "$CONFIG_FDISTILL"
+        run_eval student "$CONFIG_FDISTILL" "${STUDENT_DATASET_FLAGS[@]}"
         ;;
     dmd2)
         [[ "$REGION" != "conus" ]] && { echo "dmd2 supports --region conus only" >&2; exit 1; }

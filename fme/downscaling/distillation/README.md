@@ -263,14 +263,16 @@ denoiser weights differ.
 ## Step 5 — Evaluate with tail metrics
 
 Training writes ACE-format students to
-`student_checkpoints/best_student*.ckpt` under the run's `AGENT_OUTPUT_DIR`.
+`fastgen/<run>/student_checkpoints/best_student*.ckpt` under its output root.
 Evaluate one on the 2023 holdout year against X-SHiELD 3 km ground truth with
 the eval launcher, which submits `fme.downscaling.evaluator` through the
-gantry proxy:
+gantry proxy. `--student-ckpt` takes either `<dataset>:<path in dataset>` for
+a Beaker dataset, such as the training job's results dataset, or a
+`/climate-default/...` path on Weka:
 
 ```bash
 configs/experiments/2026-05-20-distilled-model-eval/run.sh student \
-    --student-ckpt /climate-default/agents/<owner>/<experiment>/fastgen/<run>/student_checkpoints/best_student_tail.ckpt \
+    --student-ckpt <results-dataset-id>:fastgen/<run>/student_checkpoints/best_student_tail.ckpt \
     --steps 2 --suffix <run-tag> [--dry-run]
 ```
 
