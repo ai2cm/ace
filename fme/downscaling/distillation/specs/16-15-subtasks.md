@@ -224,3 +224,21 @@ nothing reads student checkpoints from a Beaker results dataset any more.
 
 **Done when:** a dry-run of the eval launcher for one sweep run mounts its
 student checkpoint folder, and one eval job completes.
+
+**Status (2026-12-10): done.**
+- The eval launcher has a `student` mode. `--student-ckpt` takes a
+  `/climate-default/...` path, which reaches the evaluator as
+  `--override model.checkpoint_path=...`, so the proxy mounts that folder.
+  `--steps` overrides the generation steps.
+- `--frozen-lo` in the training launcher accepts a Weka folder or a dataset
+  ID.
+- The pruner keeps 5 raw `.pth` files by default, configurable with
+  `--keep-checkpoints` or `$ACE_KEEP_CHECKPOINTS`.
+- Eval job: Beaker `01M9EJADKD30HRXTT87TRDTS6A`, exit 0, W&B
+  `ai2cm/andrep-downscaling/runs/gi8klgxg`. It scored the T4 resume run's
+  `best_student_tail.ckpt` with 2 steps on CONUS 2023. PRATEsfc results:
+  - relative CRPS vs bicubic 0.732
+  - 99.99th-percentile prediction/target 0.902
+  - spectrum mean |norm bias| 0.680
+
+  These numbers check the pipeline only. That run trained for 520 steps.
