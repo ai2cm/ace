@@ -21,10 +21,11 @@ SCRIPT_PATH=${SCRIPT_DIR#$REPO_ROOT/}
 BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
 cd "$REPO_ROOT"
 OTAG="${OTAG:-samudrace2-o2a2}"
-JOB="samudra-ufs1deg-era5-${OTAG}-jointpairs-helical${TAG:+-$TAG}"
-CFG="${SCRIPT_PATH}/ufs1deg-era5-samudrace2-jointpairs${EXISTING_RESULTS_DS:+-resume}.yaml"
+VARIANT="${VARIANT:-}"   # ufssst: uncoupled atmosphere batches over the replay SST (make_joint_config.py <constant> ufssst)
+JOB="samudra-ufs1deg-era5-${OTAG}-jointpairs-helical${VARIANT:+-$VARIANT}${TAG:+-$TAG}"
+CFG="${SCRIPT_PATH}/ufs1deg-era5-samudrace2-jointpairs${VARIANT:+-$VARIANT}${EXISTING_RESULTS_DS:+-resume}.yaml"
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
-  --description "1deg UFS + ERA5 coupled FT, SamudrACE2 joint-pairs recipe with helical schedules (ocean / joint pairs / uncoupled ERA5 atmosphere), atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
+  --description "1deg UFS + ERA5 coupled FT, SamudrACE2 joint-pairs recipe with helical schedules (ocean / joint pairs / uncoupled atmosphere${VARIANT:+ over replay SST}), atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
   --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
   --workspace ai2/ace --priority "$PRIORITY" --min-runtime "$MIN_RUNTIME" \
   $(for C in $CLUSTERS; do printf -- "--cluster %s " "$C"; done) \
