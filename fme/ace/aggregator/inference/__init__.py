@@ -1,6 +1,7 @@
 from ..one_step.ensemble import EnsembleMetricConfig
 from ..one_step.reduced import StepMeanMetricConfig
 from .annual import AnnualMetricConfig
+from .annual_emd_norm import AnnualEmdNormMetricConfig
 from .enso.dynamic_index import EnsoIndexMetricConfig
 from .enso.enso_coefficient import EnsoCoefficientMetricConfig
 from .histogram import HistogramMetricConfig

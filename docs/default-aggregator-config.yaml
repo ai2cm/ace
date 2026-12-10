@@ -88,6 +88,11 @@ aggregator:
     strict: false
     report_crps: true
     report_rmse: true
+  annual_emd_norm:
+    variables: null
+    name: annual_emd_norm
+    enabled: false
+    strict: true
   enso_index:
     name: enso_index
     enabled: true

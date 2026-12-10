@@ -28,6 +28,7 @@ from fme.core.wandb import Table, WandB
 from ..one_step.ensemble import EnsembleMetricConfig, SelectStepEnsembleAggregator
 from ..one_step.reduced import StepMeanMetricConfig
 from .annual import AnnualMetricConfig, GlobalMeanAnnualAggregator
+from .annual_emd_norm import AnnualEmdNormMetricConfig
 from .build_context import MetricBuildContext, MetricNotSupportedError
 from .data import InferenceBatchData, MetricBuildResult, SubAggregator, TimeSeriesLogs
 from .enso import RegionalIndexAggregator
@@ -69,6 +70,7 @@ MetricConfig = (
     | IpoIndexMetricConfig
     | TrendMetricConfig
     | NearZeroFractionMetricConfig
+    | AnnualEmdNormMetricConfig
 )
 
 
@@ -191,7 +193,7 @@ class InferenceEvaluatorAggregatorConfig:
     Each metric is a named field with its own typed configuration and an
     ``enabled`` flag.  Defaults match the standard metric set: metrics that
     are always desired are enabled, while optional ones (``histogram``,
-    ``video``, ``seasonal``) are disabled.
+    ``video``, ``seasonal``, ``annual_emd_norm``) are disabled.
 
     Metrics whose runtime requirements are not met (e.g. ``enso_index``
     on a non-lat/lon grid) are skipped with a warning when ``strict``
@@ -214,6 +216,8 @@ class InferenceEvaluatorAggregatorConfig:
         histogram: Distribution histogram metrics.  Disabled by default.
         seasonal: Seasonal-mean metrics.  Disabled by default.
         annual: Annual-mean metrics.
+        annual_emd_norm: Earth mover's distance between the prediction and
+            target histograms of each year.  Disabled by default.
         enso_index: ENSO index metrics.
         enso_coefficient: ENSO regression coefficient metrics.
         ipo_index: Interdecadal Pacific Oscillation index metrics.
@@ -268,6 +272,9 @@ class InferenceEvaluatorAggregatorConfig:
         default_factory=SeasonalMetricConfig
     )
     annual: AnnualMetricConfig = dataclasses.field(default_factory=AnnualMetricConfig)
+    annual_emd_norm: AnnualEmdNormMetricConfig = dataclasses.field(
+        default_factory=AnnualEmdNormMetricConfig
+    )
     enso_index: EnsoIndexMetricConfig = dataclasses.field(
         default_factory=EnsoIndexMetricConfig
     )
@@ -321,6 +328,7 @@ class InferenceEvaluatorAggregatorConfig:
             self.histogram,
             self.seasonal,
             self.annual,
+            self.annual_emd_norm,
             self.enso_index,
             self.enso_coefficient,
             self.ipo_index,

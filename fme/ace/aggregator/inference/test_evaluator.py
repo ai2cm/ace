@@ -8,6 +8,7 @@ import torch
 import xarray as xr
 
 from fme.ace.aggregator.inference import (
+    AnnualEmdNormMetricConfig,
     AnnualMetricConfig,
     EnsembleMetricConfig,
     EnsoCoefficientMetricConfig,
@@ -764,6 +765,37 @@ def test_hierarchical_enable_histogram():
     )
     assert "histogram" in agg._aggregators
     assert "mean" in agg._aggregators
+
+
+@pytest.mark.parametrize("n_time, expect_built", [(100, True), (24, False)])
+def test_hierarchical_enable_annual_emd_norm(n_time: int, expect_built: bool):
+    """annual_emd_norm is built when enabled, and raises on too short a run."""
+    ds_info = DatasetInfo(
+        horizontal_coordinates=LatLonCoordinates(
+            lon=torch.arange(4), lat=torch.arange(4)
+        ),
+        timestep=datetime.timedelta(days=10),
+    )
+    config = InferenceEvaluatorAggregatorConfig(
+        annual_emd_norm=AnnualEmdNormMetricConfig(enabled=True),
+        enso_coefficient=EnsoCoefficientMetricConfig(enabled=False),
+    )
+
+    def build():
+        return config.build(
+            dataset_info=ds_info,
+            n_ic_steps=1,
+            n_forward_steps=n_time - 1,
+            initial_time=get_zero_time(shape=[2, 0], dims=["sample", "time"]),
+            normalize=lambda x, apply_mean=True: dict(x),
+            save_diagnostics=False,
+        )
+
+    if expect_built:
+        assert "annual_emd_norm" in build()._aggregators
+    else:
+        with pytest.raises(MetricNotSupportedError):
+            build()
 
 
 def test_hierarchical_disable_default():
