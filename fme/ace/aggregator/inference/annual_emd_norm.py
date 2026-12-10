@@ -103,9 +103,10 @@ class AnnualEmdNormAggregator:
     def record_batch(self, data: InferenceBatchData):
         years = data.time.dt.year.values
         if self._empty_data is None:
+            # new tensors, as views would keep the memory of the batch
             self._empty_data = (
-                {k: v[:0, 0] for k, v in data.target.items()},
-                {k: v[:0, 0] for k, v in data.prediction.items()},
+                {k: v.new_empty((0, *v.shape[2:])) for k, v in data.target.items()},
+                {k: v.new_empty((0, *v.shape[2:])) for k, v in data.prediction.items()},
             )
         for year in np.unique(years):
             in_year = years == year

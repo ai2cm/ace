@@ -263,9 +263,12 @@ def test_config_builds_aggregator_filtered_to_variables():
 def _get_process_data(rank: int) -> InferenceBatchData:
     """
     Data of one process, which starts in a different year in each process so
-    that each has a year the others have no data for.
+    that each has a year the others have no data for. The first process
+    starts in the middle of a year, so that its last year is a partial year
+    which is a full year in the next process.
     """
-    return _get_data([_year_start(2000 + rank)] * 2, n_time=3 * 365, seed=rank)
+    start = _year_start(2000 + rank, month=7 if rank == 0 else 1)
+    return _get_data([start] * 2, n_time=3 * 365, seed=rank)
 
 
 @pytest.mark.parallel
@@ -299,9 +302,13 @@ def test_values_across_processes_match_single_process():
         expected_ds = expected_aggregator.get_dataset()
         expected_logs = expected_aggregator.get_logs("")
     if dist.is_root():
+        # 2000 and 2003 are partial years of the first process
+        last_year = 2002 if n_ranks <= 2 else 2001 + n_ranks
         np.testing.assert_array_equal(
-            expected_ds["year"].values, np.arange(2000, 2000 + n_ranks + 2)
+            expected_ds["year"].values, np.arange(2001, last_year + 1)
         )
+        if n_ranks > 2:
+            assert np.isnan(ds["a"].sel(year=2003))
         xr.testing.assert_allclose(ds, expected_ds)
         for name in ("a", "b", "channel_mean"):
             assert logs[f"mean/{name}"] == pytest.approx(expected_logs[f"mean/{name}"])
