@@ -609,6 +609,7 @@ class TrainConfig:
     def build_trainer(self) -> Trainer:
         logging.info("Initializing training data loader")
         train_data = self._get_train_data()
+        train_data.dataset_info.log_area_weighting(source="training dataset")
 
         variable_metadata = (
             get_derived_variable_metadata() | train_data.variable_metadata

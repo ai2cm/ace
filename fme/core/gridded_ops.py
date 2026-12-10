@@ -6,6 +6,12 @@ import torch
 from torch import nn
 
 from fme.core import metrics
+from fme.core.area_weights_provider import (
+    AreaWeightsProviderABC,
+    NullAreaWeightsProvider,
+    area_weighting_label,
+)
+from fme.core.constants import SPHERE_AREA_M2
 from fme.core.cuhpx.sht import SHT as CuHpxSHT
 from fme.core.cuhpx.sht import iSHT as CuHpxiSHT
 from fme.core.device import get_device
@@ -41,6 +47,17 @@ class GriddedOperations(abc.ABC):
     @property
     @abc.abstractmethod
     def zonal_mean(self) -> Callable[[torch.Tensor], torch.Tensor] | None: ...
+
+    def reduction_area_m2(self, name: str | None = None) -> float:
+        """Area in m2 that the area-weighted mean of ``name`` is taken over."""
+        raise NotImplementedError(
+            f"{type(self).__name__} does not report a reduction area."
+        )
+
+    @property
+    def area_weighting(self) -> str | None:
+        """Label of how area-weighted reductions weight cells, if known."""
+        return None
 
     @abc.abstractmethod
     def area_weighted_sum(
@@ -281,6 +298,9 @@ def _spatial_mask_area_weights(
     return area_weights * mask
 
 
+LATITUDE_WEIGHT_KEY = "latitude"
+
+
 class LatLonOperations(GriddedOperations):
     HORIZONTAL_DIMS = (-2, -1)
 
@@ -289,15 +309,41 @@ class LatLonOperations(GriddedOperations):
         area_weights: torch.Tensor,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
         grid: str = "legendre-gauss",
+        area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider,
     ):
+        """
+        Args:
+            area_weights: Latitude weights, longitudinally uniform.
+            spatial_mask_provider: Masks applied per variable name.
+            grid: Grid type for spectral operations.
+            area_weights_provider: If it holds weights, they replace
+                ``area_weights`` in area-weighted reductions.
+        """
         self._validate_area_weights(area_weights)
         self._cpu_area_global = area_weights.to("cpu", copy=True)
         dist = Distributed.get_instance()
         nlat, nlon = area_weights.shape[-2], area_weights.shape[-1]
         h_slice, w_slice = dist.get_local_slices((nlat, nlon))
-        local_weights = self._cpu_area_global[..., h_slice, w_slice]
-        self._device_area = local_weights.to(get_device(), copy=True)
-        self._cpu_area = local_weights.to("cpu", copy=True)
+        self._area_weights_provider = area_weights_provider
+        if area_weights_provider.is_null:
+            global_weights = {LATITUDE_WEIGHT_KEY: self._cpu_area_global}
+        else:
+            global_weights = {}
+            for key, weights in area_weights_provider.weights_by_key().items():
+                if tuple(weights.shape) != (nlat, nlon):
+                    raise ValueError(
+                        f"Area weights provider shape {tuple(weights.shape)} "
+                        f"does not match grid shape {(nlat, nlon)}."
+                    )
+                global_weights[key] = weights.to("cpu", copy=True)
+        self._cpu_area = {
+            key: weights[..., h_slice, w_slice].contiguous()
+            for key, weights in global_weights.items()
+        }
+        self._device_area = {
+            key: weights.to(get_device(), copy=True)
+            for key, weights in self._cpu_area.items()
+        }
         self._device_mask_provider = spatial_mask_provider.to(get_device())
         self._cpu_mask_provider = spatial_mask_provider.to("cpu")
         self._grid = grid
@@ -320,11 +366,12 @@ class LatLonOperations(GriddedOperations):
         name: str | None = None,
         regional_weights: torch.Tensor | None = None,
     ):
+        key = self._weight_key(name)
         if data.device == torch.device("cpu"):
-            area_weights = self._cpu_area
+            area_weights = self._cpu_area[key]
             spatial_mask_provider = self._cpu_mask_provider
         else:
-            area_weights = self._device_area
+            area_weights = self._device_area[key]
             spatial_mask_provider = self._device_mask_provider
         area_weights = _spatial_mask_area_weights(
             area_weights, spatial_mask_provider, name
@@ -334,6 +381,25 @@ class LatLonOperations(GriddedOperations):
         if regional_weights.device.type != data.device.type:
             regional_weights = regional_weights.to(data.device)
         return regional_weights * area_weights
+
+    def _weight_key(self, name: str | None) -> str:
+        if self._area_weights_provider.is_null:
+            return LATITUDE_WEIGHT_KEY
+        return self._area_weights_provider.weight_key(name)
+
+    @property
+    def area_weighting(self) -> str:
+        return area_weighting_label(self._area_weights_provider)
+
+    def reduction_area_m2(self, name: str | None = None) -> float:
+        """Area in m2 that the area-weighted mean of ``name`` is taken over:
+        SPHERE_AREA_M2 times the global sum of its masked weights.
+        """
+        area_weights = self._cpu_area[self._weight_key(name)]
+        masked = _spatial_mask_area_weights(area_weights, self._cpu_mask_provider, name)
+        local_sum = masked.sum(dim=self.HORIZONTAL_DIMS)
+        global_sum = Distributed.get_instance().spatial_reduce_sum(local_sum)
+        return float(global_sum.item()) * SPHERE_AREA_M2
 
     def area_weighted_sum(
         self,

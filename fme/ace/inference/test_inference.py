@@ -32,7 +32,13 @@ from fme.ace.registry import ModuleSelector
 from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNOBuilder
 from fme.ace.requirements import InitialConditionRequirements
 from fme.ace.stepper import StepperConfig
-from fme.ace.testing import DimSizes, FV3GFSData
+from fme.ace.testing import DimSizes, FV3GFSData, add_ocean_area_statics
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    checkpoint_null_reason,
+)
 from fme.core.coordinates import (
     DimSize,
     HybridSigmaPressureCoordinate,
@@ -66,6 +72,7 @@ def save_stepper(
     horizontal_coords: dict[str, xr.DataArray],
     nz_interface: int,
     timestep: datetime.timedelta = TIMESTEP,
+    area_weights_provider: AreaWeightsProviderABC | None = None,
 ):
     all_names = list(set(in_names).union(out_names))
     config = StepperConfig(
@@ -109,6 +116,7 @@ def save_stepper(
                 long_name="a prognostic variable",
             ),
         },
+        area_weights_provider=area_weights_provider,
     )
     stepper = config.get_stepper(
         dataset_info=dataset_info,
@@ -285,6 +293,116 @@ def test_inference_entrypoint_seed_reproducible(tmp_path: pathlib.Path):
 
     np.testing.assert_array_equal(seed0_a, seed0_b)
     assert not np.allclose(seed0_a, seed1)
+
+
+@pytest.mark.parametrize("checkpoint_has_provider", [False, True])
+def test_inference_area_weights_come_from_checkpoint(
+    tmp_path: pathlib.Path,
+    checkpoint_has_provider: bool,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Reductions use the checkpoint's area weights; a checkpoint without them
+    gets latitude weights even when the forcing store holds areacello and
+    sea_surface_fraction."""
+    in_names = ["prog", "sst", "forcing_var", "DSWRFtoa"]
+    out_names = ["prog", "sst", "ULWRFtoa", "USWRFtoa"]
+    nlat, nlon = 8, 16
+    rng = np.random.default_rng(0)
+    areacello = 1e10 * (0.5 + rng.random((nlat, nlon)))
+    sea_surface_fraction = rng.random((nlat, nlon))
+    sea_surface_fraction[:, 0] = 0.0
+    data = FV3GFSData(
+        path=tmp_path,
+        names=["forcing_var", "DSWRFtoa", "sst", "ocean_fraction"],
+        dim_sizes=DimSizes(
+            n_time=4,
+            horizontal=[DimSize("lat", nlat), DimSize("lon", nlon)],
+            nz_interface=4,
+        ),
+        timestep_days=0.25,
+        save_vertical_coordinate=False,
+    )
+    if not checkpoint_has_provider:
+        add_ocean_area_statics(data.data_filename, areacello, sea_surface_fraction)
+    stepper_path = tmp_path / "stepper"
+    save_stepper(
+        stepper_path,
+        in_names=in_names,
+        out_names=out_names,
+        mean=0.0,
+        std=1.0,
+        horizontal_coords=data.horizontal_coords,
+        nz_interface=4,
+        area_weights_provider=(
+            AreaWeightsProvider(
+                torch.as_tensor(areacello), torch.as_tensor(sea_surface_fraction)
+            )
+            if checkpoint_has_provider
+            else None
+        ),
+    )
+    dims = ["sample", "lat", "lon"]
+    initial_condition = xr.Dataset(
+        {
+            name: xr.DataArray(
+                np.random.rand(1, nlat, nlon).astype(np.float32), dims=dims
+            )
+            for name in ["prog", "sst", "DSWRFtoa"]
+        }
+    )
+    initial_condition["time"] = xr.DataArray(
+        [cftime.DatetimeProlepticGregorian(2000, 1, 1, 6)], dims=["time"]
+    )
+    ic_path = tmp_path / "init_data" / "ic.nc"
+    ic_path.parent.mkdir()
+    initial_condition.to_netcdf(ic_path, mode="w")
+    config = InferenceConfig(
+        experiment_dir=str(tmp_path),
+        n_forward_steps=2,
+        forward_steps_in_memory=1,
+        checkpoint_path=str(stepper_path),
+        logging=LoggingConfig(
+            log_to_screen=False, log_to_file=False, log_to_wandb=True
+        ),
+        initial_condition=InitialConditionConfig(path=str(ic_path)),
+        forcing_loader=ForcingDataLoaderConfig(
+            dataset=data.inference_data_loader_config.dataset,
+            num_data_workers=0,
+        ),
+        data_writer=DataWriterConfig(
+            save_monthly_files=False,
+            save_prediction_files=False,
+            files=[FileWriterConfig("autoregressive")],
+        ),
+    )
+    config_filename = tmp_path / "config.yaml"
+    with open(config_filename, "w") as f:
+        yaml.dump(dataclasses.asdict(config), f)
+    logged: list = []
+    monkeypatch.setattr(
+        "fme.core.dataset_info.log_area_weighting",
+        lambda *args: logged.append(args),
+    )
+    with mock_wandb() as wandb:
+        wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
+        main(yaml_config=str(config_filename))
+        first_log = wandb.get_logs()[0]
+    [(logged_provider, null_reason, source, realm)] = logged
+    assert (source, realm) == ("checkpoint", None)
+    assert logged_provider.is_null != checkpoint_has_provider
+    if not checkpoint_has_provider:
+        assert null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
+
+    if checkpoint_has_provider:
+        assert first_log["inference/mean/area_weighting/per_name"] == 1.0
+        np.testing.assert_allclose(
+            first_log["inference/mean/reduction_area_m2/prog"],
+            (areacello * sea_surface_fraction).sum(),
+            rtol=1e-5,
+        )
+    else:
+        assert first_log["inference/mean/area_weighting/cos_lat"] == 1.0
+        assert "inference/mean/area_weighting/per_name" not in first_log
 
 
 @pytest.mark.parametrize("n_ensemble_per_ic", [1, 2])

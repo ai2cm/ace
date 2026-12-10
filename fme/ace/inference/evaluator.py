@@ -405,7 +405,13 @@ def run_evaluator_from_config(config: InferenceEvaluatorConfig):
             stepper_metadata=stepper.training_variable_metadata,
             stepper_all_names=stepper_config.all_names,
         )
-        dataset_info = data.dataset_info.update_variable_metadata(variable_metadata)
+        dataset_info = data.dataset_info.update_variable_metadata(
+            variable_metadata
+        ).with_area_weights_provider(
+            stepper.training_dataset_info.area_weights_provider,
+            stepper.training_dataset_info.area_weights_null_reason,
+        )
+        dataset_info.log_area_weighting(source="checkpoint")
 
     if config.validation is not None:
         timer.stop_outer("inference")

@@ -5,6 +5,17 @@ from typing import Any
 
 import torch
 
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    PER_CELL_AREA_NAMES,
+    PER_CELL_AREA_PREFIXES,
+    AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    LegacyAreaWeightsProvider,
+    NullAreaWeightsProvider,
+    checkpoint_null_reason,
+    log_area_weighting,
+)
 from fme.core.atmosphere_data import HasAtmosphereVerticalIntegral
 from fme.core.coordinates import (
     HorizontalCoordinates,
@@ -50,6 +61,8 @@ class DatasetInfo:
         gridded_operations: GriddedOperations | None = None,
         img_shape: tuple[int, int] | None = None,
         all_labels: set[str] | None = None,
+        area_weights_provider: AreaWeightsProviderABC | None = None,
+        area_weights_null_reason: str | None = None,
     ):
         self._horizontal_coordinates = horizontal_coordinates
         self._vertical_coordinate = vertical_coordinate
@@ -59,6 +72,12 @@ class DatasetInfo:
         if all_labels is None:
             all_labels = set()
         self._all_labels = all_labels
+        if area_weights_provider is None or area_weights_provider.is_null:
+            self._area_weights_provider: AreaWeightsProviderABC | None = None
+            self._area_weights_null_reason = area_weights_null_reason
+        else:
+            self._area_weights_provider = area_weights_provider
+            self._area_weights_null_reason = None
 
         # The gridded_operations and img_shape arguments are only provided for backwards
         # compatibility with older serialized states that have these attributes instead
@@ -81,6 +100,7 @@ class DatasetInfo:
             and self._horizontal_coordinates == other._horizontal_coordinates
             and self._vertical_coordinate == other._vertical_coordinate
             and self._spatial_mask_provider == other._spatial_mask_provider
+            and self._area_weights_provider == other._area_weights_provider
             and self._timestep == other._timestep
             and self._variable_metadata == other._variable_metadata
         )
@@ -92,6 +112,7 @@ class DatasetInfo:
             f"vertical_coordinate={self._vertical_coordinate}, "
             f"timestep={self._timestep}), "
             f"spatial_mask_provider={self._spatial_mask_provider}, "
+            f"area_weights_provider={self._area_weights_provider}, "
             f"variable_metadata={self._variable_metadata}, "
             f"all_labels={self._all_labels})"
         )
@@ -164,6 +185,16 @@ class DatasetInfo:
 
     @property
     def gridded_operations(self) -> GriddedOperations:
+        return self.get_gridded_operations()
+
+    def get_gridded_operations(
+        self, use_area_weights_provider: bool = True
+    ) -> GriddedOperations:
+        """
+        Args:
+            use_area_weights_provider: If False, area-weighted reductions use
+                latitude weights even when an area weights provider is present.
+        """
         if self._gridded_operations is not None:
             return self._gridded_operations
         if self._horizontal_coordinates is None:
@@ -172,8 +203,12 @@ class DatasetInfo:
             mp: SpatialMaskProviderABC = NullSpatialMaskProvider
         else:
             mp = self._spatial_mask_provider
+        if use_area_weights_provider:
+            awp = self.area_weights_provider
+        else:
+            awp = NullAreaWeightsProvider
         return self._horizontal_coordinates.get_gridded_operations(
-            spatial_mask_provider=mp
+            spatial_mask_provider=mp, area_weights_provider=awp
         )
 
     @property
@@ -223,6 +258,22 @@ class DatasetInfo:
         return self._spatial_mask_provider
 
     @property
+    def area_weights_provider(self) -> AreaWeightsProviderABC:
+        if self._area_weights_provider is None:
+            return NullAreaWeightsProvider
+        return self._area_weights_provider
+
+    @property
+    def area_weights_null_reason(self) -> str | None:
+        """Why the area weights are latitude weights, if they are."""
+        return self._area_weights_null_reason
+
+    def log_area_weighting(self, source: str, realm: str | None = None) -> None:
+        log_area_weighting(
+            self.area_weights_provider, self._area_weights_null_reason, source, realm
+        )
+
+    @property
     def timestep(self) -> datetime.timedelta:
         if self._timestep is None:
             raise MissingDatasetInfo("timestep")
@@ -249,6 +300,30 @@ class DatasetInfo:
             gridded_operations=self._gridded_operations,
             img_shape=self._img_shape,
             all_labels=self._all_labels,
+            area_weights_provider=self._area_weights_provider,
+            area_weights_null_reason=self._area_weights_null_reason,
+        )
+
+    def with_area_weights_provider(
+        self,
+        area_weights_provider: AreaWeightsProviderABC,
+        area_weights_null_reason: str | None = None,
+    ) -> "DatasetInfo":
+        """
+        Return a new DatasetInfo with the area weights provider, and the
+        reason it is null, replaced.
+        """
+        return DatasetInfo(
+            horizontal_coordinates=self._horizontal_coordinates,
+            vertical_coordinate=self._vertical_coordinate,
+            spatial_mask_provider=self._spatial_mask_provider,
+            timestep=self._timestep,
+            variable_metadata=self._variable_metadata,
+            gridded_operations=self._gridded_operations,
+            img_shape=self._img_shape,
+            all_labels=self._all_labels,
+            area_weights_provider=area_weights_provider,
+            area_weights_null_reason=area_weights_null_reason,
         )
 
     def get_state(self) -> dict[str, Any]:
@@ -285,6 +360,7 @@ class DatasetInfo:
             "gridded_operations": gridded_operations,
             "img_shape": img_shape,
             "all_labels": list(self._all_labels),
+            CHECKPOINT_KEY: self.area_weights_provider.get_state(),
         }
 
     @classmethod
@@ -327,6 +403,21 @@ class DatasetInfo:
             )
         else:
             spatial_mask_provider = None
+        area_weights_state = state.get(CHECKPOINT_KEY)
+        if area_weights_state is None:
+            area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider
+        elif "areacello" in area_weights_state:
+            area_weights_provider = AreaWeightsProvider.from_state(area_weights_state)
+        else:
+            logging.warning(
+                "Restoring area weights that apply areacello * sea_surface_fraction "
+                "to every variable; means of variables per unit total cell area "
+                f"count the sea surface fraction twice: {sorted(PER_CELL_AREA_NAMES)} "
+                f"and names starting with {PER_CELL_AREA_PREFIXES}."
+            )
+            area_weights_provider = LegacyAreaWeightsProvider.from_state(
+                area_weights_state
+            )
         if state.get("timestep") is not None:
             timestep = decode_timestep(state["timestep"])
         else:
@@ -341,6 +432,8 @@ class DatasetInfo:
             gridded_operations=gridded_ops,
             img_shape=img_shape,
             all_labels=set(state.get("all_labels", [])),
+            area_weights_provider=area_weights_provider,
+            area_weights_null_reason=checkpoint_null_reason(state),
         )
 
 

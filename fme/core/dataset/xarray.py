@@ -19,6 +19,12 @@ import torch
 import xarray as xr
 from xarray.coding.times import CFDatetimeCoder
 
+from fme.core.area_weights_provider import (
+    AREA_WEIGHT_NAMES,
+    AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    NullAreaWeightsProvider,
+)
 from fme.core.coordinates import (
     DepthCoordinate,
     HorizontalCoordinates,
@@ -361,6 +367,47 @@ def _get_spatial_mask_provider(
     return spatial_mask_provider
 
 
+def _get_area_weights_provider(
+    ds: xr.Dataset, dtype: torch.dtype | None, horizontal_shape: tuple[int, ...]
+) -> AreaWeightsProviderABC:
+    """Get the ocean area weights provider from a dataset.
+
+    Active only when the dataset holds both "areacello" and
+    "sea_surface_fraction"; otherwise NullAreaWeightsProvider.
+
+    Args:
+        ds: Dataset to get the cell area and sea surface fraction from.
+        dtype: Data type of the returned weights. If None, the dtype is not
+            changed from the original in ds.
+        horizontal_shape: Shape of the dataset's horizontal grid.
+    """
+    if not all(name in ds.data_vars for name in AREA_WEIGHT_NAMES):
+        return NullAreaWeightsProvider
+    tensors = {}
+    for name in AREA_WEIGHT_NAMES:
+        if "time" in ds[name].dims:
+            raise ValueError(f"'{name}' must be time-independent.")
+        if tuple(ds[name].shape) != tuple(horizontal_shape):
+            raise ValueError(
+                f"'{name}' has shape {tuple(ds[name].shape)}, expected the "
+                f"horizontal grid shape {tuple(horizontal_shape)}."
+            )
+        tensors[name] = torch.as_tensor(ds[name].values, dtype=torch.float64)
+    sea_surface_fraction = tensors["sea_surface_fraction"]
+    if not torch.isfinite(sea_surface_fraction).all():
+        raise ValueError("'sea_surface_fraction' has non-finite values.")
+    # cells with no ocean have zero weight, so their areacello is not needed
+    areacello = torch.where(sea_surface_fraction > 0, tensors["areacello"], 0.0)
+    if not torch.isfinite(areacello).all():
+        raise ValueError(
+            "'areacello' has non-finite values where sea_surface_fraction > 0."
+        )
+    if dtype is not None:
+        areacello = areacello.to(dtype)
+        sea_surface_fraction = sea_surface_fraction.to(dtype)
+    return AreaWeightsProvider(areacello, sea_surface_fraction)
+
+
 @dataclasses.dataclass
 class OverwriteConfig:
     """Configuration to overwrite field values in XarrayDataset.
@@ -585,6 +632,12 @@ class XarrayDataset(DatasetABC):
             self._static_derived_data,
             _loaded_horizontal_dims,
         ) = self.configure_horizontal_coordinates(first_dataset)
+        self._area_weights_provider = _get_area_weights_provider(
+            first_dataset, self.dtype, self._horizontal_coordinates.shape
+        )
+        self._area_weights_missing = tuple(
+            name for name in AREA_WEIGHT_NAMES if name not in first_dataset.data_vars
+        )
         (
             self._time_dependent_names,
             self._time_invariant_names,
@@ -726,6 +779,8 @@ class XarrayDataset(DatasetABC):
             self.timestep,
             self._is_remote,
             self._labels,
+            area_weights_provider=self._area_weights_provider,
+            area_weights_missing=self._area_weights_missing,
         )
 
     @property

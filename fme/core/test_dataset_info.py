@@ -5,6 +5,12 @@ from typing import Any
 import pytest
 import torch
 
+from fme.core.area_weights_provider import (
+    AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    LegacyAreaWeightsProvider,
+    NullAreaWeightsProvider,
+)
 from fme.core.coordinates import (
     DepthCoordinate,
     HybridSigmaPressureCoordinate,
@@ -471,3 +477,148 @@ class TestOceanVerticalCoordinate:
         info = DatasetInfo(vertical_coordinate=_make_hybrid_sigma_pressure_coordinate())
         with pytest.raises(RuntimeError, match="ocean vertical coordinate"):
             info.ocean_vertical_coordinate
+
+
+def _area_weights_dataset_info(
+    area_weights_provider: AreaWeightsProviderABC | None,
+) -> DatasetInfo:
+    return DatasetInfo(
+        horizontal_coordinates=LatLonCoordinates(
+            lat=torch.linspace(-60.0, 60.0, 4, device=get_device()),
+            lon=torch.arange(8, device=get_device()) * 45.0,
+        ),
+        timestep=datetime.timedelta(hours=1),
+        area_weights_provider=area_weights_provider,
+    )
+
+
+def _area_weights_provider(seed: int = 0) -> AreaWeightsProvider:
+    torch.manual_seed(seed)
+    return AreaWeightsProvider(
+        torch.rand(4, 8, device=get_device()), torch.rand(4, 8, device=get_device())
+    )
+
+
+def test_dataset_info_area_weights_provider_round_trip():
+    dataset_info = _area_weights_dataset_info(_area_weights_provider())
+    reloaded = DatasetInfo.from_state(dataset_info.get_state())
+    assert reloaded == dataset_info
+    assert reloaded != _area_weights_dataset_info(None)
+    x = torch.randn(2, 4, 8, device=get_device())
+    torch.testing.assert_close(
+        reloaded.gridded_operations.area_weighted_mean(x),
+        dataset_info.gridded_operations.area_weighted_mean(x),
+    )
+
+
+def test_dataset_info_state_without_area_weights_provider_loads_unchanged():
+    dataset_info = _area_weights_dataset_info(None)
+    state = dataset_info.get_state()
+    assert state["area_weights_provider"] is None
+    del state["area_weights_provider"]  # as in checkpoints from before the key
+    reloaded = DatasetInfo.from_state(state)
+    assert reloaded == dataset_info
+    assert reloaded.area_weights_provider is NullAreaWeightsProvider
+    x = torch.randn(2, 4, 8, device=get_device())
+    latitude_ops = reloaded.horizontal_coordinates.get_gridded_operations()
+    torch.testing.assert_close(
+        reloaded.gridded_operations.area_weighted_mean(x),
+        latitude_ops.area_weighted_mean(x),
+    )
+
+
+def test_dataset_info_null_area_weights_provider_stored_as_none():
+    assert _area_weights_dataset_info(
+        NullAreaWeightsProvider
+    ) == _area_weights_dataset_info(None)
+
+
+def test_get_gridded_operations_without_area_weights_provider():
+    dataset_info = _area_weights_dataset_info(_area_weights_provider())
+    x = torch.randn(2, 4, 8, device=get_device())
+    latitude_ops = dataset_info.horizontal_coordinates.get_gridded_operations()
+    latitude_mean = latitude_ops.area_weighted_mean(x)
+    torch.testing.assert_close(
+        dataset_info.get_gridded_operations(
+            use_area_weights_provider=False
+        ).area_weighted_mean(x),
+        latitude_mean,
+    )
+    assert not torch.allclose(
+        dataset_info.gridded_operations.area_weighted_mean(x), latitude_mean
+    )
+
+
+def test_assert_compatible_with_ignores_area_weights_provider():
+    info_a = _area_weights_dataset_info(_area_weights_provider(0))
+    info_a.assert_compatible_with(_area_weights_dataset_info(_area_weights_provider(1)))
+    info_a.assert_compatible_with(_area_weights_dataset_info(None))
+
+
+@pytest.mark.parametrize(
+    "state, expected_type",
+    [
+        (None, type(NullAreaWeightsProvider)),
+        ({"area_weights": torch.rand(4, 8)}, LegacyAreaWeightsProvider),
+        (
+            {"areacello": torch.rand(4, 8), "sea_surface_fraction": torch.rand(4, 8)},
+            AreaWeightsProvider,
+        ),
+    ],
+)
+def test_from_state_restores_provider_by_format(caplog, state, expected_type):
+    dataset_info_state = _area_weights_dataset_info(None).get_state()
+    dataset_info_state["area_weights_provider"] = state
+    with caplog.at_level(logging.WARNING):
+        reloaded = DatasetInfo.from_state(dataset_info_state)
+    assert type(reloaded.area_weights_provider) is expected_type
+    warned = "hfds_total_area" in caplog.text
+    assert warned == (expected_type is LegacyAreaWeightsProvider)
+
+
+def test_with_area_weights_provider():
+    provider = _area_weights_provider()
+    dataset_info = _area_weights_dataset_info(None)
+    replaced = dataset_info.with_area_weights_provider(provider)
+    assert replaced.area_weights_provider == provider
+    assert replaced == _area_weights_dataset_info(provider)
+    assert dataset_info.area_weights_provider is NullAreaWeightsProvider
+
+
+@pytest.mark.parametrize(
+    "state_edit, expected_reason",
+    [
+        ("delete", "the checkpoint has no area_weights_provider"),
+        ("none", "the checkpoint's area_weights_provider is None"),
+        ("keep", None),
+    ],
+)
+def test_from_state_area_weights_null_reason(caplog, state_edit, expected_reason):
+    provider = None if state_edit != "keep" else _area_weights_provider()
+    state = _area_weights_dataset_info(provider).get_state()
+    if state_edit == "delete":
+        del state["area_weights_provider"]
+    reloaded = DatasetInfo.from_state(state)
+    assert reloaded.area_weights_null_reason == expected_reason
+    carried = reloaded.update_variable_metadata({})
+    assert carried.area_weights_null_reason == expected_reason
+    with caplog.at_level(logging.INFO):
+        carried.log_area_weighting(source="checkpoint", realm="ocean")
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Area")]
+    if expected_reason is None:
+        assert "area_weighting=per_name" in record.getMessage()
+    else:
+        assert record.getMessage().endswith(f"because {expected_reason}.")
+
+
+def test_with_area_weights_provider_null_reason():
+    dataset_info = _area_weights_dataset_info(_area_weights_provider())
+    replaced = dataset_info.with_area_weights_provider(
+        NullAreaWeightsProvider, "some reason"
+    )
+    assert replaced.area_weights_null_reason == "some reason"
+    assert replaced == _area_weights_dataset_info(None)
+    restored = replaced.with_area_weights_provider(
+        _area_weights_provider(), "some reason"
+    )
+    assert restored.area_weights_null_reason is None

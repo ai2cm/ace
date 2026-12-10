@@ -514,7 +514,10 @@ def run_evaluator_from_config(config: InferenceEvaluatorConfig):
     batch = next(iter(data.loader))
     initial_time = batch.ocean_data.time.isel(time=0)
     variable_metadata = get_derived_variable_metadata() | data.variable_metadata
-    dataset_info = data.dataset_info.update_variable_metadata(variable_metadata)
+    dataset_info = data.dataset_info.update_variable_metadata(
+        variable_metadata
+    ).with_area_weights_providers(stepper.training_dataset_info)
+    dataset_info.log_area_weighting(source="checkpoint")
     n_timesteps_ocean = config.n_coupled_steps + stepper.ocean.n_ic_timesteps
     n_timesteps_atmosphere = (
         config.n_coupled_steps * stepper.n_inner_steps

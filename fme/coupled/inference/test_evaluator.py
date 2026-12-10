@@ -16,6 +16,12 @@ from fme.ace.inference.data_writer.main import DataWriterConfig
 from fme.ace.stepper import StepperOverrideConfig
 from fme.ace.stepper import load_stepper as load_single_stepper
 from fme.ace.stepper.derived_forcings import DerivedForcingsConfig
+from fme.ace.testing import add_ocean_area_statics
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    AreaWeightsProvider,
+    checkpoint_null_reason,
+)
 from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.logging_utils import LoggingConfig
@@ -559,6 +565,97 @@ def test_evaluator_inference(
         expected_derived_names=expected_derived_names,
         mock_data=mock_data,
     )
+
+
+def ocean_area_statics(
+    shape: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray, AreaWeightsProvider]:
+    """areacello, sea_surface_fraction (zero in the first longitude column)
+    and the provider built from them."""
+    rng = np.random.default_rng(0)
+    areacello = 1e10 * (0.5 + rng.random(shape))
+    sea_surface_fraction = rng.random(shape)
+    sea_surface_fraction[:, 0] = 0.0
+    provider = AreaWeightsProvider(
+        torch.as_tensor(areacello), torch.as_tensor(sea_surface_fraction)
+    )
+    return areacello, sea_surface_fraction, provider
+
+
+@pytest.mark.parametrize("checkpoint_has_provider", [False, True])
+def test_evaluator_area_weights_come_from_checkpoint(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    checkpoint_has_provider: bool,
+):
+    """Aggregators use the checkpoint's ocean area weights; a checkpoint
+    without them gets latitude weights even when the ocean store holds
+    areacello and sea_surface_fraction."""
+    ocean_in_names = ["o_prog", "sst", "mask_0", "a_diag"]
+    ocean_out_names = ["o_prog", "sst", "o_diag"]
+    atmos_in_names = ["a_prog", "surface_temperature", "ocean_fraction"]
+    atmos_out_names = ["a_prog", "surface_temperature", "a_diag"]
+    dataset_info, mock_data = _create_dataset_info_for_stepper(
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        n_coupled_steps=1,
+        n_initial_conditions=1,
+        data_dir=tmp_path / "stepper_data",
+    )
+    areacello, sea_surface_fraction, provider = ocean_area_statics(
+        tuple(mock_data.img_shape)
+    )
+    if checkpoint_has_provider:
+        dataset_info = CoupledDatasetInfo(
+            ocean=dataset_info.ocean.with_area_weights_provider(provider),
+            atmosphere=dataset_info.atmosphere,
+        )
+    else:
+        add_ocean_area_statics(
+            os.path.join(mock_data.ocean.data_dir, "data.nc"),
+            areacello,
+            sea_surface_fraction,
+        )
+    checkpoint_path = save_coupled_stepper(
+        tmp_path,
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        dataset_info=dataset_info,
+        ocean_timedelta=mock_data.ocean.timedelta,
+        atmosphere_timedelta=mock_data.atmosphere.timedelta,
+    )
+    logged: dict[str | None, list] = {}
+    monkeypatch.setattr(
+        "fme.core.dataset_info.log_area_weighting",
+        lambda provider, null_reason, source, realm=None: logged.setdefault(
+            realm, []
+        ).append((provider, null_reason, source)),
+    )
+    inference_helper(
+        tmp_path=tmp_path,
+        ocean_in_names=ocean_in_names,
+        ocean_out_names=ocean_out_names,
+        atmos_in_names=atmos_in_names,
+        atmos_out_names=atmos_out_names,
+        n_coupled_steps=1,
+        coupled_steps_in_memory=1,
+        n_initial_conditions=1,
+        checkpoint_path=checkpoint_path,
+        mock_data=mock_data,
+    )
+    assert set(logged) == {"atmosphere", "ocean"}
+    assert len(logged["atmosphere"]) == 1
+    [(ocean_provider, ocean_null_reason, source)] = logged["ocean"]
+    assert source == "checkpoint"
+    if checkpoint_has_provider:
+        assert ocean_provider == provider
+    else:
+        assert ocean_provider.is_null
+        assert ocean_null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 
 
 def test_inference_backwards_compatibility(tmp_path: pathlib.Path):

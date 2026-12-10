@@ -9,6 +9,7 @@ from fme.ace.data_loading.augmentation import BatchModifierABC, NullModifier
 from fme.ace.data_loading.batch_data import BatchData, PrognosticState
 from fme.ace.data_loading.dataloader import DataLoaderABC
 from fme.ace.requirements import PrognosticStateDataRequirements
+from fme.core.area_weights_provider import store_null_reason
 from fme.core.coordinates import HorizontalCoordinates, VerticalCoordinate
 from fme.core.dataset.data_typing import VariableMetadata
 from fme.core.dataset.properties import DatasetProperties
@@ -89,6 +90,10 @@ class GriddedData(GriddedDataABC[BatchData]):
             horizontal_coordinates=self._global_properties.horizontal_coordinates,
             vertical_coordinate=self._global_properties.vertical_coordinate,
             spatial_mask_provider=self._global_properties.spatial_mask_provider,
+            area_weights_provider=self._global_properties.area_weights_provider,
+            area_weights_null_reason=store_null_reason(
+                self._global_properties.area_weights_missing
+            ),
             timestep=self._timestep,
             variable_metadata=self._global_properties.variable_metadata,
             all_labels=self._global_properties.all_labels,
@@ -207,6 +212,7 @@ class InferenceGriddedData(InferenceDataABC[PrognosticState, BatchData]):
             horizontal_coordinates=self._global_properties.horizontal_coordinates,
             vertical_coordinate=self._global_properties.vertical_coordinate,
             spatial_mask_provider=self._global_properties.spatial_mask_provider,
+            area_weights_provider=self._global_properties.area_weights_provider,
             timestep=self.timestep,
             all_labels=self._global_properties.all_labels,
         )

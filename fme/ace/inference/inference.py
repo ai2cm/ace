@@ -444,7 +444,13 @@ def run_inference_from_config(config: InferenceConfig):
             stepper_metadata=stepper.training_variable_metadata,
             stepper_all_names=stepper_config.all_names,
         )
-        dataset_info = data.dataset_info.update_variable_metadata(variable_metadata)
+        dataset_info = data.dataset_info.update_variable_metadata(
+            variable_metadata
+        ).with_area_weights_provider(
+            stepper.training_dataset_info.area_weights_provider,
+            stepper.training_dataset_info.area_weights_null_reason,
+        )
+        dataset_info.log_area_weighting(source="checkpoint")
         aggregator = config.aggregator.build(
             dataset_info=dataset_info,
             n_timesteps=config.n_forward_steps + stepper.n_ic_timesteps,

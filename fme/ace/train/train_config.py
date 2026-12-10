@@ -30,6 +30,7 @@ from fme.ace.stepper.single_module import (
     StepperConfig,
     TrainStepperConfig,
 )
+from fme.core.area_weights_provider import AreaWeightsProviderABC
 from fme.core.cli import ResumeResultsConfig
 from fme.core.cloud import is_local
 from fme.core.dataset.data_typing import VariableMetadata
@@ -644,6 +645,7 @@ class TrainConfig:
     def _get_inference_data(
         self,
         variable_metadata: Mapping[str, VariableMetadata],
+        area_weights_provider: AreaWeightsProviderABC,
     ) -> list[tuple[InlineInferenceConfig, InferenceGriddedData, DatasetInfo, str]]:
         names = self.inference_names
         entries: list[
@@ -661,7 +663,9 @@ class TrainConfig:
                     self.stepper_config.get_prognostic_state_data_requirements()
                 ),
             )
-            dataset_info = data.dataset_info.update_variable_metadata(variable_metadata)
+            dataset_info = data.dataset_info.update_variable_metadata(
+                variable_metadata
+            ).with_area_weights_provider(area_weights_provider)
             entries.append((entry, data, dataset_info, name))
         return entries
 
@@ -709,6 +713,7 @@ class TrainConfig:
         # convenience.
         logging.info("Initializing training data loader")
         train_data = self._get_train_data()
+        train_data.dataset_info.log_area_weighting(source="training dataset")
 
         variable_metadata = (
             get_derived_variable_metadata() | train_data.variable_metadata
@@ -727,7 +732,9 @@ class TrainConfig:
             logging.info("Initializing inline inference data loaders")
         else:
             logging.info("Skipping inline inference")
-        inference_entries = self._get_inference_data(variable_metadata)
+        inference_entries = self._get_inference_data(
+            variable_metadata, train_data.dataset_info.area_weights_provider
+        )
         inference_epochs = self.get_inference_epochs()
         inference_epoch_sets = self.get_inference_epoch_sets()
 

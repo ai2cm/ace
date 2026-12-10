@@ -1,9 +1,11 @@
 import dataclasses
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import dacite
 import pytest
+import torch
 
 from fme.ace.aggregator.inference.main import InferenceEvaluatorAggregatorConfig
 from fme.ace.aggregator.inference.time_mean import TimeMeanMetricConfig
@@ -26,7 +28,15 @@ from fme.ace.train.train_config import (
     _get_inference_callback,
     _get_validation_callback,
 )
+from fme.core.area_weights_provider import (
+    AreaWeightsProvider,
+    AreaWeightsProviderABC,
+    NullAreaWeightsProvider,
+    store_null_reason,
+)
+from fme.core.coordinates import LatLonCoordinates, NullVerticalCoordinate
 from fme.core.dataset.xarray import XarrayDataConfig
+from fme.core.dataset_info import DatasetInfo
 from fme.core.generics.aggregator import AggregatorSummary, InferenceSummary
 from fme.core.logging_utils import LoggingConfig
 from fme.core.optimization import OptimizationConfig
@@ -621,3 +631,85 @@ class TestGetInferenceCallback:
                 entries,
                 [InferenceSummary(logs={"a/other_metric": 1.0}, loss=None)],
             )
+
+
+def _area_weights_provider(seed: int) -> AreaWeightsProvider:
+    generator = torch.Generator().manual_seed(seed)
+    areacello = 1e10 * (0.5 + torch.rand(4, 8, generator=generator))
+    return AreaWeightsProvider(areacello, torch.rand(4, 8, generator=generator))
+
+
+@pytest.mark.parametrize(
+    "training_provider",
+    [NullAreaWeightsProvider, _area_weights_provider(1)],
+    ids=["null", "provider"],
+)
+def test_inline_inference_uses_training_area_weights(
+    tmp_path, training_provider: AreaWeightsProviderABC
+):
+    """The inline-inference aggregator's dataset info carries the training
+    store's area weights, not those of the inference store."""
+    config = _make_train_config(tmp_path, inference=_make_inference_config())
+    inference_store_info = DatasetInfo(
+        horizontal_coordinates=LatLonCoordinates(
+            lat=torch.linspace(-80, 80, 4), lon=torch.arange(8) * 45.0
+        ),
+        vertical_coordinate=NullVerticalCoordinate(),
+        area_weights_provider=_area_weights_provider(2),
+    )
+    inference_data = MagicMock()
+    inference_data.dataset_info = inference_store_info
+    with patch.object(
+        InlineInferenceConfig, "get_inference_data", return_value=inference_data
+    ):
+        ((_, _, dataset_info, _),) = config._get_inference_data({}, training_provider)
+    if training_provider.is_null:
+        assert dataset_info.area_weights_provider.is_null
+    else:
+        assert dataset_info.area_weights_provider == training_provider
+
+
+class _StopBuild(Exception):
+    pass
+
+
+def test_build_trainer_passes_training_area_weights_to_inline_inference(tmp_path):
+    config = _make_train_config(tmp_path, inference=_make_inference_config())
+    training_provider = _area_weights_provider(1)
+    train_data = MagicMock()
+    train_data.variable_metadata = {}
+    train_data.dataset_info.area_weights_provider = training_provider
+    with (
+        patch.object(TrainConfig, "_get_train_data", return_value=train_data),
+        patch.object(TrainConfig, "_get_validation_data", return_value=[]),
+        patch.object(
+            TrainConfig, "_get_inference_data", side_effect=_StopBuild
+        ) as get_inference_data,
+    ):
+        with pytest.raises(_StopBuild):
+            config.build_trainer()
+    assert get_inference_data.call_args.args[1] is training_provider
+
+
+def test_build_trainer_logs_training_area_weights(tmp_path, caplog):
+    config = _make_train_config(tmp_path, inference=_make_inference_config())
+    train_data = MagicMock()
+    train_data.variable_metadata = {}
+    train_data.dataset_info = DatasetInfo(
+        area_weights_null_reason=store_null_reason(("areacello",))
+    )
+    with (
+        patch.object(TrainConfig, "_get_train_data", return_value=train_data),
+        patch.object(TrainConfig, "_get_validation_data", return_value=[]),
+        patch.object(TrainConfig, "_get_inference_data", side_effect=_StopBuild),
+        caplog.at_level(logging.INFO),
+    ):
+        with pytest.raises(_StopBuild):
+            config.build_trainer()
+    area_lines = [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("Area")
+    ]
+    assert area_lines == [
+        "Area weights (from training dataset): area_weighting=cos_lat, "
+        "cos(lat), because the dataset lacks areacello."
+    ]
