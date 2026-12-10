@@ -12,15 +12,20 @@ loader:
     - data_path: /era5frac
       file_pattern: 2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
       engine: zarr
+      subset: &id001
+        start_time: '2009-01-01T00:00:00'
+        stop_time: '2010-03-31T18:00:00'
     - data_path: /climate-default
       file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
       engine: zarr
       overwrite:
         multiply_scalar:
           PRMSL: 0.01
+      subset: *id001
     - data_path: /climate-default
       file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
       engine: zarr
+      subset: *id001
   start_indices:
     times:
     - '2009-01-01T18:00:00'

@@ -27,7 +27,15 @@ n = 0
 for y in YEARS:
     for k in SEEDS:
         c = yaml.safe_load((HERE / COUPLED.format(y=y, k=k)).read_text())
-        merge = list(c["loader"]["dataset"]["atmosphere"]["merge"])
+        # merged stores must share their sample times: cut each to the year of the starts plus the 50 days after
+        window = {
+            "start_time": f"{y}-01-01T00:00:00",
+            "stop_time": f"{y + 1}-03-31T18:00:00",
+        }
+        merge = [
+            dict(m, subset=window)
+            for m in c["loader"]["dataset"]["atmosphere"]["merge"]
+        ]
         if SST_STORE:  # first store in the merge sets the variable
             merge = [
                 {"data_path": "/sst", "file_pattern": SST_STORE, "engine": "zarr"}
