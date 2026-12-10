@@ -1,7 +1,7 @@
 import math
 from collections import namedtuple
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, final
 
 import matplotlib.figure
 import matplotlib.pyplot as plt
@@ -478,6 +478,46 @@ class ComparedDynamicHistograms:
 
         return return_dict
 
+    @final
+    def get_emd_norm(self) -> dict[str, float]:
+        """
+        Get the earth mover's distance between the prediction and target
+        histograms of each variable, divided by the mean absolute deviation
+        of the target from its median.
+
+        The normalization is the earth mover's distance from the target of
+        a prediction which is always the target's median, so a value of
+        one is as far from the target as that constant prediction.
+
+        Variables with no finite target values are omitted. The value is NaN
+        for a variable with target values but no finite prediction values.
+        Non-finite values are otherwise ignored, so a prediction with only
+        some non-finite values gives a finite value.
+
+        Values are taken to be uniformly distributed within each bin, so
+        differences between the target and prediction within a bin are not
+        seen. The value is too small when the bins are wide compared to the
+        differences, for example if an extreme value in the prediction
+        widens the bins until most of the target values are in one bin.
+        If all target values are equal the normalization is a quarter of the
+        bin width, so the value can be very large.
+        """
+        if self._histograms is None:
+            raise ValueError("No data has been added to the histogram")
+        i_target, i_prediction = _SOURCES.index("target"), _SOURCES.index("prediction")
+        emd_norm = {}
+        for name, histogram in self._histograms.items():
+            target_counts = histogram.counts[i_target]
+            if np.sum(target_counts) == 0:
+                continue
+            bin_edges = histogram.get_bin_edges()
+            deviation = mean_absolute_deviation_from_median(target_counts, bin_edges)
+            distance = earth_movers_distance(
+                histogram.counts[i_prediction], target_counts, bin_edges
+            )
+            emd_norm[name] = distance / deviation
+        return emd_norm
+
     def get_dataset(self) -> xr.Dataset:
         if self._histograms is None:
             raise ValueError("No data has been added to the histogram")
@@ -585,6 +625,85 @@ class ComparedDynamicTailsHistograms(ComparedDynamicHistograms):
                 return_metrics[key] / value
             )
         return return_metrics
+
+
+def earth_movers_distance(
+    counts_a: np.ndarray, counts_b: np.ndarray, bin_edges: np.ndarray
+) -> float:
+    """
+    Earth mover's (Wasserstein-1) distance between two histograms on the same
+    bins, which is the area between their cumulative distribution functions.
+
+    Each histogram is normalized to a total probability of one, and its
+    probability is taken to be uniformly distributed within each bin. This
+    conserves the probability in every bin, and makes each cumulative
+    distribution function linear within a bin, so the area between them is
+    computed exactly.
+
+    Args:
+        counts_a: counts in each bin of the first histogram.
+        counts_b: counts in each bin of the second histogram.
+        bin_edges: edges of the bins, one longer than the counts.
+
+    Returns:
+        The distance, in the units of the bin edges. NaN if either histogram
+        has no counts.
+    """
+    total_a, total_b = np.sum(counts_a), np.sum(counts_b)
+    if total_a == 0 or total_b == 0:
+        return float("nan")
+    # difference of the cumulative distribution functions at each bin edge,
+    # which varies linearly between edges
+    difference = np.concatenate(
+        [[0.0], np.cumsum(counts_a) / total_a - np.cumsum(counts_b) / total_b]
+    )
+    left, right = np.abs(difference[:-1]), np.abs(difference[1:])
+    changes_sign = difference[:-1] * difference[1:] < 0
+    # mean of the absolute value of a line across a bin, which where the line
+    # crosses zero is the area of two triangles
+    mean_abs_difference = np.where(
+        changes_sign,
+        (left**2 + right**2) / (2 * np.where(changes_sign, left + right, 1.0)),
+        (left + right) / 2,
+    )
+    return float(np.sum(mean_abs_difference * np.diff(bin_edges)))
+
+
+def mean_absolute_deviation_from_median(
+    counts: np.ndarray, bin_edges: np.ndarray
+) -> float:
+    """
+    Mean absolute difference between the values in a histogram and their
+    median. This is the earth mover's distance between the histogram and
+    a distribution with all of its probability at that median.
+
+    As in earth_movers_distance, the probability in each bin is taken to be
+    uniformly distributed within the bin.
+
+    Args:
+        counts: counts in each bin.
+        bin_edges: edges of the bins, one longer than the counts.
+
+    Returns:
+        The mean absolute deviation, in the units of the bin edges. NaN if
+        the histogram has no counts.
+    """
+    total = np.sum(counts)
+    if total == 0:
+        return float("nan")
+    probability = counts / total
+    median = quantile(bin_edges, counts, 0.5)
+    left, right = bin_edges[:-1], bin_edges[1:]
+    deviation = np.abs((left + right) / 2 - median)
+    # within the bin containing the median, average the deviation over the
+    # values on either side of the median
+    i_median = np.clip(
+        np.searchsorted(bin_edges, median, side="right") - 1, 0, len(counts) - 1
+    )
+    deviation[i_median] = (
+        (median - left[i_median]) ** 2 + (right[i_median] - median) ** 2
+    ) / (2 * (right[i_median] - left[i_median]))
+    return float(np.sum(probability * deviation))
 
 
 def _normalize_histogram(counts, bin_edges):
