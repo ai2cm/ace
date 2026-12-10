@@ -58,6 +58,10 @@ for y in YEARS:
                 dict(m, subset=window)
                 for m in c["loader"]["dataset"]["atmosphere"]["merge"]
             ]
+            # the fraction store's sea_ice_fraction is NaN on land: the coupled model takes sea ice from the ocean and
+            # never reads it, the atmosphere alone does (and returns NaN everywhere)
+            assert "fractions" in merge[0]["file_pattern"]
+            merge[0]["fill_nans"] = {"method": "constant", "value": 0.0}
             if store:  # first store in the merge sets the variable
                 merge = [
                     {
