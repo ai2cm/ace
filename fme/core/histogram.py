@@ -492,17 +492,11 @@ class ComparedDynamicHistograms:
         Variables with no finite target values are omitted. The value is NaN
         for a variable with target values but no finite prediction values.
 
-        The value is also NaN if the bins are wider than the mean absolute
-        deviation of the target, as the histogram then does not resolve the
-        target's distribution and would hide differences from the prediction
-        within a bin. This happens when all target values are equal, or when
-        the range of the data, which sets the bin width, is much larger than
-        the spread of the target, for example because of an extreme value
-        in the prediction.
-
-        Differences between the target and prediction within a bin are not
-        seen, so when the bins are close to that width the value can be much
-        too small, for example if most of the target values are equal.
+        Values are taken to be uniformly distributed within each bin, so
+        differences between the target and prediction within a bin are not
+        seen. The value is too small when the bins are wide compared to the
+        differences, for example if an extreme value in the prediction
+        widens the bins until most of the target values are in one bin.
         """
         if self._histograms is None:
             raise ValueError("No data has been added to the histogram")
@@ -514,13 +508,10 @@ class ComparedDynamicHistograms:
                 continue
             bin_edges = histogram.get_bin_edges()
             deviation = mean_absolute_deviation_from_median(target_counts, bin_edges)
-            if bin_edges[1] - bin_edges[0] > deviation:
-                emd_norm[name] = float("nan")
-            else:
-                distance = earth_movers_distance(
-                    histogram.counts[i_prediction], target_counts, bin_edges
-                )
-                emd_norm[name] = distance / deviation
+            distance = earth_movers_distance(
+                histogram.counts[i_prediction], target_counts, bin_edges
+            )
+            emd_norm[name] = distance / deviation
         return emd_norm
 
     def get_dataset(self) -> xr.Dataset:

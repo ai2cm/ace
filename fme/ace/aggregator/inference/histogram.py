@@ -68,8 +68,7 @@ class HistogramAggregator:
     divided by the mean absolute deviation of the target from its median,
     for each variable and as a ``channel_mean`` over variables. The
     ``channel_mean`` is NaN if ``emd_norm`` is NaN for any of its variables,
-    which is the case when a variable has no finite prediction values or its
-    histogram bins are too wide to resolve its target values.
+    which is the case when a variable has no finite prediction values.
     """
 
     def __init__(

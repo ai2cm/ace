@@ -706,19 +706,17 @@ def test_compared_dynamic_histograms_emd_norm_without_finite_values():
     assert np.isnan(emd_norm["no_prediction"])
 
 
-@pytest.mark.parametrize("extreme_value", [1e4, 1e6])
-def test_compared_dynamic_histograms_emd_norm_is_nan_with_extreme_prediction(
-    extreme_value: float,
-):
+def test_compared_dynamic_histograms_emd_norm_with_extreme_prediction():
     # the extreme value widens the bins until the target is in very few of
-    # them, which must not be reported as a small distance
+    # them, so the value is finite but misses the differences within a bin
     torch.manual_seed(0)
     target = torch.randn(100, 100)
     prediction = target + 0.5
-    prediction[0, 0] = extreme_value
+    prediction[0, 0] = 1e6
     histograms = ComparedDynamicHistograms(n_bins=200)
     histograms.record_batch(target={"a": target}, prediction={"a": prediction})
-    assert np.isnan(histograms.get_emd_norm()["a"])
+    emd_norm = histograms.get_emd_norm()["a"]
+    assert 0.0 < emd_norm < 0.5 * np.sqrt(np.pi / 2)
 
 
 def test_compared_dynamic_histograms_emd_norm_with_resolved_outlier():
@@ -735,11 +733,14 @@ def test_compared_dynamic_histograms_emd_norm_with_resolved_outlier():
     )
 
 
-def test_compared_dynamic_histograms_emd_norm_is_nan_for_constant_target():
+def test_compared_dynamic_histograms_emd_norm_is_finite_for_constant_target():
     target = torch.full((4, 4), 280.0)
     histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(target={"a": target}, prediction={"a": target})
+    assert histograms.get_emd_norm()["a"] == 0.0
+    histograms = ComparedDynamicHistograms(n_bins=200)
     histograms.record_batch(target={"a": target}, prediction={"a": target + 0.1})
-    assert np.isnan(histograms.get_emd_norm()["a"])
+    assert np.isfinite(histograms.get_emd_norm()["a"])
 
 
 def test_compared_dynamic_histograms_emd_norm_raises_without_data():
