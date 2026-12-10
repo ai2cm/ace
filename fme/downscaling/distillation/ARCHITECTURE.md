@@ -164,7 +164,8 @@ dataset.
   net).
 - `grad_accum_rounds` is recomputed from the *actual* per-GPU batch size in
   the data yaml versus `trainer.batch_size_global`.
-- `_CheckpointPruner` keeps only the most recent 20 raw `.pth` checkpoints.
+- `_CheckpointPruner` keeps only the most recent `--keep-checkpoints` raw
+  `.pth` checkpoints (default 5; `$ACE_KEEP_CHECKPOINTS`).
 - `BestStudentCheckpointCallback` (when `--val-dataset`/`--val-data-yaml` are
   given) scores the student against the pre-generated teacher zarr and writes
   ACE-format `student_checkpoints/best_student{,_tail,_spec}.ckpt` (plus

@@ -447,6 +447,14 @@ def _load_data_config(yaml_path: str) -> DataLoaderConfig:
     )
 
 
+def _positive_int(value: str) -> int:
+    """Argparse type for counts that must be at least 1."""
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {value!r}")
+    return number
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="ACE downscaling distillation via FastGen.",
@@ -708,6 +716,20 @@ def _parse_args() -> argparse.Namespace:
             "selectors and their early-stop improvement signals; smooths the "
             "noisy per-validation spec_mae_mean and density_dev (default 5). "
             "Defaults to $ACE_SPEC_PATIENCE_WINDOW."
+        ),
+    )
+    parser.add_argument(
+        "--keep-checkpoints",
+        type=_positive_int,
+        default=_positive_int(os.environ.get("ACE_KEEP_CHECKPOINTS", "5")),
+        dest="keep_checkpoints",
+        metavar="N",
+        help=(
+            "Number of most recent raw FastGen .pth checkpoints to keep "
+            "(default 5). Each holds the student, fake score, discriminator "
+            "and optimizer states, and runs share Weka; resume needs only the "
+            "latest. best_student*.ckpt files are never pruned. Defaults to "
+            "$ACE_KEEP_CHECKPOINTS."
         ),
     )
     parser.add_argument(
@@ -1298,7 +1320,7 @@ def main() -> None:
         fastgen_trainer.auto_resume = auto_resume
     fastgen_trainer.callbacks._callbacks["ckpt_pruner"] = _CheckpointPruner(
         save_dir=config.trainer.checkpointer.save_dir,
-        max_to_keep=20,
+        max_to_keep=args.keep_checkpoints,
     )
     if best_student_callback is not None:
         fastgen_trainer.callbacks._callbacks["best_student"] = best_student_callback

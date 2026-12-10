@@ -188,3 +188,32 @@ def test_output_root_defaults_to_agent_output_dir(
             monkeypatch.setenv(name, value)
     _default_output_root_to_agent_dir()
     assert os.environ.get("FASTGEN_OUTPUT_ROOT") == expected
+
+
+def test_checkpoint_pruner_keeps_newest(tmp_path, monkeypatch):
+    import fastgen.utils.distributed
+
+    from fme.downscaling.distillation.fastgen_train import _CheckpointPruner
+
+    monkeypatch.setattr(fastgen.utils.distributed, "is_rank0", lambda: True)
+    for it in (130, 260, 390, 520, 650):
+        (tmp_path / f"{it:07d}.pth").write_bytes(b"")
+    (tmp_path / "best_student.ckpt").write_bytes(b"")
+    _CheckpointPruner(str(tmp_path), max_to_keep=2).on_save_checkpoint_success(
+        iteration=650
+    )
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "0000520.pth",
+        "0000650.pth",
+        "best_student.ckpt",
+    ]
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_keep_checkpoints_must_be_positive(value):
+    import argparse
+
+    from fme.downscaling.distillation.fastgen_train import _positive_int
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        _positive_int(value)

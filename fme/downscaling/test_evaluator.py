@@ -353,3 +353,26 @@ def test_evaluator_runs(
         with mock_wandb():
             evaluator.main(str(evaluator_config_path))
     mock_get_gen_agg_wandb.assert_called()
+
+
+class _StopAfterConfig(Exception):
+    pass
+
+
+def test_evaluator_main_applies_override(tmp_path):
+    """--override values reach the config the evaluator builds and records."""
+    evaluator_config_path = create_evaluator_config(
+        tmp_path, {"checkpoint_path": "/checkpoints/original.ckpt"}, 1
+    )
+    with unittest.mock.patch.object(
+        evaluator.EvaluatorConfig, "build", side_effect=_StopAfterConfig
+    ):
+        with mock_wandb(), pytest.raises(_StopAfterConfig):
+            evaluator.main(
+                str(evaluator_config_path),
+                ["model.checkpoint_path=/weka/student.ckpt", "n_samples=3"],
+            )
+    with open(tmp_path / "output" / "config.yaml") as f:
+        recorded = yaml.safe_load(f)
+    assert recorded["model"]["checkpoint_path"] == "/weka/student.ckpt"
+    assert recorded["n_samples"] == 3
