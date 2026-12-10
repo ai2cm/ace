@@ -64,6 +64,22 @@ masked-naive rs0 and rs1, control rs0, one fine-tune each. Fine-tune epoch 10 is
 2026-09-25 holdout set (8 x 5 years, `holdout`), and the masked-naive runs also with the snow
 gain cap of `2026-12-02-era5-snow-gain-cap` (`holdout-gain-cap`).
 
+## CM4: ACE2S architecture on this round's schedule (added 2026-12-09)
+
+The masked-naive models above came out 10-22% worse than the 2026-11-23 ACE2S models in piControl
+time-mean pattern error, and almost all of the 3x saving per model came from the shorter schedule,
+not the architecture. The `cm4-masked-naive-ace2s-arch` arm separates the two: the masked-naive
+configs with the 2026-11-23 architecture and loss (`embed_dim: 384`, `noise_embed_dim: 64`, no
+`normalize_big_skip`, `filter_num_groups` or `spectral_ratio`, so their defaults; no `h500` loss
+weight), and everything else unchanged. The fine-tune config reads the architecture from its
+stage-1 checkpoint, so there only the loss weight differs. The model code is newer than in the
+2026-11-23 round. As far as the diff shows, the changes are refactors that leave the network
+unchanged at these settings: weight layout, non-reentrant checkpointing, dropped deprecated keys.
+
+Stage-1 seeds rs0 (45 epochs, the length check), rs1 and rs2; fine-tunes `rs0-ep15-ft0`,
+`rs0-ep45-ft0`, `rs1-ep15-ft0` and `rs2-ep15-ft0`. Screens, checkpoint choice and evaluations are
+those of the masked-naive arm, with its evaluator configs.
+
 ## Launching
 
 All scripts run from this directory; W&B group `ace25-snow-retrain`, outputs under

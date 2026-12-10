@@ -2,7 +2,8 @@
 # Evaluation of fine-tune EMA epoch checkpoints (training_checkpoints/ema_ckpt_<E>.tar
 # of each stage-2 result dataset, mounted at /ckpt.tar), on 1 GPU per run.
 #
-# CM4 scenarios (configs cm4-<arm>-<scenario>-evaluator.yaml):
+# CM4 scenarios (configs cm4-<arm>-<scenario>-evaluator.yaml; the masked-naive-ace2s-arch
+# runs use the masked-naive ones, since the architecture comes from the checkpoint):
 #   screen           the trained ramp 0001-01-02 to 0090-11-13, no field writes;
 #                    fine-tune epochs 5, 10, 15 and 20 of every run; picks each
 #                    run's checkpoint
@@ -47,7 +48,8 @@ run_evaluator() {
   local priority="$6"
   local label="${run}-e${epoch}"
   local job_name="ace25-snow-${label}-${scenario}-eval"
-  local config_path="${SCRIPT_PATH}${run%-rs*}-${scenario}-evaluator.yaml"
+  local arm="${run%-rs*}"
+  local config_path="${SCRIPT_PATH}${arm%-ace2s-arch}-${scenario}-evaluator.yaml"
   local ckpt_file
   ckpt_file=$(printf 'training_checkpoints/ema_ckpt_%04d.tar' "$epoch")
   local experiment_dir="/results"
