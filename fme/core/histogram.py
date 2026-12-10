@@ -491,12 +491,16 @@ class ComparedDynamicHistograms:
 
         Variables with no finite target values are omitted. The value is NaN
         for a variable with target values but no finite prediction values.
+        Non-finite values are otherwise ignored, so a prediction with only
+        some non-finite values gives a finite value.
 
         Values are taken to be uniformly distributed within each bin, so
         differences between the target and prediction within a bin are not
         seen. The value is too small when the bins are wide compared to the
         differences, for example if an extreme value in the prediction
         widens the bins until most of the target values are in one bin.
+        If all target values are equal the normalization is a quarter of the
+        bin width, so the value can be very large.
         """
         if self._histograms is None:
             raise ValueError("No data has been added to the histogram")
