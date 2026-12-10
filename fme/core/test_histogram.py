@@ -4,7 +4,10 @@ import matplotlib.figure
 import numpy as np
 import pytest
 import torch
+import xarray as xr
 
+from fme.core.device import get_device
+from fme.core.distributed import Distributed
 from fme.core.histogram import (
     ComparedDynamicHistograms,
     ComparedDynamicTailsHistograms,
@@ -16,6 +19,7 @@ from fme.core.histogram import (
     mean_absolute_deviation_from_median,
     trim_zero_bins,
 )
+from fme.core.testing import mock_distributed
 
 
 def test__normalize_histogram():
@@ -746,3 +750,106 @@ def test_compared_dynamic_histograms_emd_norm_is_finite_for_constant_target():
 def test_compared_dynamic_histograms_emd_norm_raises_without_data():
     with pytest.raises(ValueError, match="No data"):
         ComparedDynamicHistograms(n_bins=200).get_emd_norm()
+
+
+def test_dynamic_histogram_get_counts_is_reduced_across_processes():
+    histogram = DynamicHistogram(n_series=2, n_bins=4)
+    values = torch.as_tensor([0.0, 1.0, 2.0, 3.0], device=get_device())
+    with mock_distributed(fill_value=3.0):
+        histogram.add([values, values])
+        local_counts = histogram.counts.copy()
+        np.testing.assert_array_equal(histogram.get_counts(), np.full((2, 4), 3))
+        # getting the reduced counts must not change the counts of this process
+        np.testing.assert_array_equal(histogram.counts, local_counts)
+    np.testing.assert_array_equal(histogram.get_counts(), local_counts)
+
+
+def test_dynamic_histogram_bins_use_range_reduced_across_processes():
+    values = torch.as_tensor([0.0, 1.0], device=get_device())
+    histogram = DynamicHistogram(n_bins=4)
+    with mock_distributed():
+        # the mock reduction of a maximum adds one to it
+        histogram.add([values])
+    bin_edges = histogram.get_bin_edges()
+    np.testing.assert_allclose([bin_edges[0], bin_edges[-1]], [-1.0, 2.0], atol=1e-5)
+
+
+def _process_values(rank: int, i_add: int, n_series: int) -> list[torch.Tensor]:
+    """
+    Values added by one process, with a range which differs between processes
+    and grows between adds so that the bins must be doubled.
+    """
+    generator = torch.Generator().manual_seed(100 * rank + i_add)
+    if rank == 0 and i_add == 0:
+        # a process with nothing to add must still get the bins of the others
+        return [torch.zeros(0, device=get_device()) for _ in range(n_series)]
+    return [
+        (
+            (10.0**i_add) * (rank + 1) * torch.randn(1000, generator=generator)
+            + rank
+            + i_series
+        ).to(get_device())
+        for i_series in range(n_series)
+    ]
+
+
+@pytest.mark.parallel
+def test_dynamic_histogram_across_processes_matches_single_process():
+    dist = Distributed.get_instance()
+    n_ranks = dist.total_data_parallel_ranks
+    n_series, n_adds = 2, 3
+    histogram = DynamicHistogram(n_series=n_series, n_bins=20)
+    for i_add in range(n_adds):
+        histogram.add(_process_values(dist.data_parallel_rank, i_add, n_series))
+    counts = histogram.get_counts()
+
+    with Distributed.force_non_distributed():
+        expected = DynamicHistogram(n_series=n_series, n_bins=20)
+        for i_add in range(n_adds):
+            all_values = [
+                _process_values(rank, i_add, n_series) for rank in range(n_ranks)
+            ]
+            expected.add(
+                [
+                    torch.cat([values[i_series] for values in all_values])
+                    for i_series in range(n_series)
+                ]
+            )
+    np.testing.assert_array_equal(histogram.get_bin_edges(), expected.get_bin_edges())
+    np.testing.assert_array_equal(counts, expected.counts)
+    assert counts.sum() == n_series * 1000 * (n_ranks * n_adds - 1)
+
+
+@pytest.mark.parallel
+def test_dynamic_histogram_without_finite_values_in_any_process():
+    histogram = DynamicHistogram(n_bins=20)
+    histogram.add([torch.full((3,), float("nan"), device=get_device())])
+    assert histogram.bin_edges is None
+    assert histogram.get_counts().sum() == 0
+
+
+@pytest.mark.parallel
+def test_compared_dynamic_histograms_across_processes_match_single_process():
+    dist = Distributed.get_instance()
+    n_ranks = dist.total_data_parallel_ranks
+
+    def get_batch(rank: int) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+        generator = torch.Generator().manual_seed(rank)
+        target = (rank + 1) * torch.randn(2, 3, 8, 16, generator=generator)
+        prediction = target + 0.5 * rank + 0.1
+        return {"a": target.to(get_device())}, {"a": prediction.to(get_device())}
+
+    histograms = ComparedDynamicHistograms(n_bins=20)
+    histograms.record_batch(*get_batch(dist.data_parallel_rank))
+    emd_norm = histograms.get_emd_norm()
+    dataset = histograms.get_dataset()
+
+    with Distributed.force_non_distributed():
+        expected = ComparedDynamicHistograms(n_bins=20)
+        batches = [get_batch(rank) for rank in range(n_ranks)]
+        expected.record_batch(
+            {"a": torch.cat([target["a"] for target, _ in batches])},
+            {"a": torch.cat([prediction["a"] for _, prediction in batches])},
+        )
+        assert emd_norm == expected.get_emd_norm()
+        xr.testing.assert_identical(dataset, expected.get_dataset())

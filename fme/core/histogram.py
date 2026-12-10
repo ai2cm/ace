@@ -9,6 +9,8 @@ import numpy as np
 import torch
 import xarray as xr
 
+from fme.core.device import get_device
+from fme.core.distributed import Distributed
 from fme.core.metrics import quantile
 from fme.core.typing_ import TensorMapping
 
@@ -130,6 +132,26 @@ def _finite_values(value: torch.Tensor) -> tuple[torch.Tensor, float, float] | N
     return value, vmin, vmax
 
 
+def _reduce_range(vmin: float, vmax: float) -> tuple[float, float]:
+    """
+    Get the range which contains the given range in every process.
+
+    Args:
+        vmin: Minimum value in this process, or inf if it has no values.
+        vmax: Maximum value in this process, or -inf if it has no values.
+
+    Returns:
+        The minimum and maximum across all processes.
+    """
+    dist = Distributed.get_instance()
+    if not dist.is_distributed():
+        return vmin, vmax
+    # reduce both bounds in one communication, as the maximum of (-vmin, vmax)
+    bounds = torch.tensor([-vmin, vmax], dtype=torch.float64, device=get_device())
+    bounds = dist.reduce_max(bounds)
+    return -float(bounds[0]), float(bounds[1])
+
+
 def _min_max(value: torch.Tensor) -> tuple[float, float]:
     # the result is non-finite if any value is non-finite
     vmin, vmax = torch.aminmax(value)
@@ -146,6 +168,13 @@ class DynamicHistogram:
     When a new value is added to any series that goes out of range of the
     current bins, bins are doubled in size until that value is within the
     range of the bins.
+
+    When running distributed, the bins are updated using the range of the
+    values added in all processes, so that every process has the same bins,
+    and ``get_counts`` sums the counts of all processes. This requires
+    ``add`` and ``get_counts`` to be called the same number of times and in
+    the same order in every process, as each call communicates with the
+    other processes.
     """
 
     def __init__(self, n_series: int = 1, n_bins: int = 300):
@@ -173,6 +202,9 @@ class DynamicHistogram:
         """
         Add new values to the histograms. Non-finite values are ignored.
 
+        When running distributed, must be called in every process, with
+        empty tensors in a process which has no values to add.
+
         Args:
             values: 1D tensor of values to add for each series, which may
                 differ in length between series.
@@ -183,11 +215,13 @@ class DynamicHistogram:
             )
         finite_values = [_finite_values(value) for value in values]
         ranges = [(vmin, vmax) for _, vmin, vmax in filter(None, finite_values)]
-        if len(ranges) == 0:
+        # the bins must contain the values of all series in all processes
+        vmin, vmax = _reduce_range(
+            min((vmin for vmin, _ in ranges), default=math.inf),
+            max((vmax for _, vmax in ranges), default=-math.inf),
+        )
+        if vmin > vmax:  # no process has finite values
             return
-        # the bins must contain the values of all series
-        vmin = min(vmin for vmin, _ in ranges)
-        vmax = max(vmax for _, vmax in ranges)
         # pad the range to ensure all values stay within (and not just equal
         # to) the bin edges, and to avoid the case where vmin == vmax
         pad = self._epsilon * max(1.0, abs(vmin), abs(vmax))
@@ -232,6 +266,20 @@ class DynamicHistogram:
             new_counts[:, : self._n_bins // 2] = combined_counts
         self.bin_edges = np.linspace(start, stop, self._n_bins + 1)
         self.counts = new_counts
+
+    def get_counts(self) -> np.ndarray:
+        """
+        Get the counts of each series in each bin, summed over all processes.
+
+        Returns:
+            Array of counts of shape (n_series, n_bins).
+        """
+        dist = Distributed.get_instance()
+        if not dist.is_distributed():
+            return self.counts
+        # copy the counts, as the reduction modifies its input in-place
+        counts = torch.tensor(self.counts, device=get_device())
+        return dist.reduce_sum(counts).cpu().numpy()
 
     def get_bin_edges(self) -> np.ndarray:
         """
@@ -294,7 +342,7 @@ class DynamicHistogramAggregator:
         return_dict: dict[str, _Histogram] = {}
         for k, histogram in self._histograms.items():
             counts, bin_edges = trim_zero_bins(
-                histogram.counts[0, :], histogram.get_bin_edges()
+                histogram.get_counts()[0, :], histogram.get_bin_edges()
             )
             return_dict[k] = _Histogram(counts, bin_edges)
         return return_dict
@@ -305,7 +353,7 @@ class DynamicHistogramAggregator:
         data = {}
         for var_name, histogram in self._histograms.items():
             data[var_name] = xr.DataArray(
-                histogram.counts[0, :],
+                histogram.get_counts()[0, :],
                 dims=("bin",),
             )
             data[f"{var_name}_bin_edges"] = xr.DataArray(
@@ -412,7 +460,7 @@ class ComparedDynamicHistograms:
         for k, histogram in self._histograms.items():
             # trimmed together, so target and prediction keep the same bins
             counts, bin_edges = trim_zero_bins(
-                histogram.counts, histogram.get_bin_edges()
+                histogram.get_counts(), histogram.get_bin_edges()
             )
             return_dict[k] = {
                 source: _Histogram(counts[i_source], bin_edges)
@@ -507,13 +555,14 @@ class ComparedDynamicHistograms:
         i_target, i_prediction = _SOURCES.index("target"), _SOURCES.index("prediction")
         emd_norm = {}
         for name, histogram in self._histograms.items():
-            target_counts = histogram.counts[i_target]
+            counts = histogram.get_counts()
+            target_counts = counts[i_target]
             if np.sum(target_counts) == 0:
                 continue
             bin_edges = histogram.get_bin_edges()
             deviation = mean_absolute_deviation_from_median(target_counts, bin_edges)
             distance = earth_movers_distance(
-                histogram.counts[i_prediction], target_counts, bin_edges
+                counts[i_prediction], target_counts, bin_edges
             )
             emd_norm[name] = distance / deviation
         return emd_norm
@@ -523,7 +572,9 @@ class ComparedDynamicHistograms:
             raise ValueError("No data has been added to the histogram")
         data = {}
         for var_name, histogram in self._histograms.items():
-            data[var_name] = xr.DataArray(histogram.counts, dims=("source", "bin"))
+            data[var_name] = xr.DataArray(
+                histogram.get_counts(), dims=("source", "bin")
+            )
             # the bin edges are the same for every source, and are repeated
             # for each source so that the dataset can also represent
             # histograms with bins that differ by source
