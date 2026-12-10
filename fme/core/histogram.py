@@ -15,7 +15,6 @@ from fme.core.metrics import quantile
 from fme.core.typing_ import TensorMapping
 
 EPSILON = 1.0e-6
-_OVERFLOW_SCALE = 2.0**-4
 
 _Histogram = namedtuple("_Histogram", ["counts", "bin_edges"])
 
@@ -78,38 +77,6 @@ def trim_zero_bins(
     )
 
 
-def histogram(
-    arr: torch.Tensor, vmin: float, bin_size: float, n_bins: int
-) -> torch.Tensor:
-    """
-    Compute histogram of a tensor. Values outside of the range of the bins
-    are counted in the first or last bin.
-
-    Args:
-        arr: 1D tensor of finite values
-        vmin: minimum value of the histogram
-        bin_size: size of each bin
-        n_bins: number of bins
-
-    Returns:
-        counts: tensor of counts for each bin
-    """
-    if arr.dtype != torch.float64:
-        # float64 is not available on all devices
-        arr = arr.to(torch.float32)
-    # the range of the bins can be larger than the largest value which can be
-    # represented in the dtype of arr, scaling by a power of two avoids
-    # overflow without changing the result
-    scale = _OVERFLOW_SCALE
-    # in-place operations on the new tensor avoid further allocations
-    i_bin = arr * scale
-    i_bin -= vmin * scale
-    i_bin /= bin_size * scale
-    i_bin.clamp_(0, n_bins - 1)
-    # use bincount for speed
-    return torch.bincount(i_bin.int(), minlength=n_bins)
-
-
 def _finite_values(value: torch.Tensor) -> tuple[torch.Tensor, float, float] | None:
     """
     Get the finite values of a tensor and their range.
@@ -158,6 +125,64 @@ def _min_max(value: torch.Tensor) -> tuple[float, float]:
     return float(vmin), float(vmax)
 
 
+def _get_bins(vmin: float, vmax: float, n_bins: int) -> tuple[int, int]:
+    """
+    Get the bins which contain a range of values.
+
+    Bins have a width of a power of two and edges at multiples of that width,
+    so that bins found for one range of values can always be combined into
+    the bins found for a range which contains it.
+
+    Args:
+        vmin: Minimum value to be contained.
+        vmax: Maximum value to be contained, which must be greater than vmin.
+        n_bins: Number of bins.
+
+    Returns:
+        level: The bins have a width of two to the power of this level,
+            which is the smallest for which the bins contain the range.
+        start: The left edge of the first bin, in units of the bin width.
+    """
+    # the bins cannot contain the range at any level smaller than this
+    level = math.frexp((vmax - vmin) / n_bins)[1] - 1
+    while True:
+        width = math.ldexp(1.0, level)
+        first, last = math.floor(vmin / width), math.floor(vmax / width)
+        n_empty = n_bins - (last - first + 1)
+        if n_empty >= 0:
+            # center the range within the bins
+            return level, first - n_empty // 2
+        level += 1
+
+
+def _bin_counts(arr: torch.Tensor, level: int, start: int, n_bins: int) -> torch.Tensor:
+    """
+    Count the values of a tensor in each of the bins described by _get_bins.
+    Values outside of the range of the bins are counted in the first or last
+    bin.
+
+    Args:
+        arr: 1D tensor of finite values.
+        level: The bins have a width of two to the power of this level.
+        start: The left edge of the first bin, in units of the bin width.
+        n_bins: Number of bins.
+
+    Returns:
+        Tensor of counts for each bin.
+    """
+    if arr.dtype != torch.float64:
+        # float64 is not available on all devices
+        arr = arr.to(torch.float32)
+    # multiplying by a power of two is exact, so a value is always put in
+    # the same bin as it would be if counted at a lower level and combined
+    i_bin = torch.ldexp(arr, torch.tensor(-level, device=arr.device))
+    i_bin = i_bin.floor_().long()
+    i_bin -= start
+    i_bin.clamp_(0, n_bins - 1)
+    # use bincount for speed
+    return torch.bincount(i_bin, minlength=n_bins)
+
+
 class DynamicHistogram:
     """
     Histograms of one or more series of values, which dynamically bin values
@@ -165,45 +190,57 @@ class DynamicHistogram:
     kept for each series, and the same bins are used for all series, so
     that the histograms can be compared bin by bin.
 
-    When a new value is added to any series that goes out of range of the
-    current bins, bins are doubled in size until that value is within the
-    range of the bins.
+    The bins have a width of a power of two and edges at multiples of that
+    width, with the smallest width for which the bins contain the range of
+    all values added. When a new value is added to any series that goes out
+    of range of the current bins, the bins are combined into wider ones
+    which contain it. The bins and counts therefore do not depend on the
+    order in which values are added.
 
-    When running distributed, the bins are updated using the range of the
-    values added in all processes, so that every process has the same bins,
-    and ``get_counts`` sums the counts of all processes. This requires
-    ``add`` and ``get_counts`` to be called the same number of times and in
-    the same order in every process, as each call communicates with the
-    other processes.
+    When running distributed, ``add`` does not communicate with other
+    processes, and may be called a different number of times in each.
+    ``get_counts`` and ``get_bin_edges`` combine the histograms of the
+    data-parallel processes, giving the histogram of the values added in all
+    of them, and must be called in the same order in every process. The
+    ``counts`` and ``bin_edges`` attributes are those of this process only.
     """
 
     def __init__(self, n_series: int = 1, n_bins: int = 300):
         """
         Args:
             n_series: Number of series of values to keep histograms of.
-            n_bins: Number of bins to use for the histogram, must be even.
-                The "effective" number of bins may be as small as 1/4th this
-                number of bins, as there may be bins greater than the max or
-                less than the min value with no samples in them, due to the
-                dynamic resizing of bins. For any one series it may be smaller
-                still, as the bins span the range of the values of all series.
+            n_bins: Number of bins to use for the histogram. The "effective"
+                number of bins may be as small as half this number of bins,
+                as there may be bins greater than the max or less than the
+                min value with no samples in them. For any one series it may
+                be smaller still, as the bins span the range of the values of
+                all series.
         """
-        if n_bins % 2 != 0:
-            raise ValueError(
-                f"n_bins must be even so that bins can be doubled in size, got {n_bins}"
-            )
         self._n_series = n_series
         self._n_bins = n_bins
-        self.bin_edges: np.ndarray | None = None
         self.counts = np.zeros((n_series, n_bins), dtype=np.int64)
+        # the range of the finite values which have been added
+        self._vmin, self._vmax = math.inf, -math.inf
+        # the level and start of the bins, as described by _get_bins
+        self._bins: tuple[int, int] | None = None
         self._epsilon: float = EPSILON
+
+    @property
+    def bin_edges(self) -> np.ndarray | None:
+        """
+        The bin edges in this process, or None if it has no finite values
+        and has not been given the range of the values of other processes.
+        """
+        if self._bins is None:
+            return None
+        level, start = self._bins
+        return np.asarray(
+            [math.ldexp(float(start + i), level) for i in range(self._n_bins + 1)]
+        )
 
     def add(self, values: Sequence[torch.Tensor]):
         """
         Add new values to the histograms. Non-finite values are ignored.
-
-        When running distributed, must be called in every process, with
-        empty tensors in a process which has no values to add.
 
         Args:
             values: 1D tensor of values to add for each series, which may
@@ -215,61 +252,52 @@ class DynamicHistogram:
             )
         finite_values = [_finite_values(value) for value in values]
         ranges = [(vmin, vmax) for _, vmin, vmax in filter(None, finite_values)]
-        # the bins must contain the values of all series in all processes
-        vmin, vmax = _reduce_range(
-            min((vmin for vmin, _ in ranges), default=math.inf),
-            max((vmax for _, vmax in ranges), default=-math.inf),
-        )
-        if vmin > vmax:  # no process has finite values
+        if not ranges:
             return
-        # pad the range to ensure all values stay within (and not just equal
-        # to) the bin edges, and to avoid the case where vmin == vmax
-        pad = self._epsilon * max(1.0, abs(vmin), abs(vmax))
-        vmin, vmax = vmin - pad, vmax + pad
-
-        if self.bin_edges is None:
-            self.bin_edges = np.linspace(vmin, vmax, self._n_bins + 1)
-        else:
-            while vmin < self.bin_edges[0]:
-                self._double_size("left")
-            while vmax > self.bin_edges[-1]:
-                self._double_size("right")
-
+        # the bins must contain the values of all series
+        level, start = self._extend_range(
+            min(vmin for vmin, _ in ranges), max(vmax for _, vmax in ranges)
+        )
         for i_series, finite in enumerate(finite_values):
             if finite is not None:
                 self.counts[i_series] += (
-                    histogram(
-                        finite[0],
-                        self.bin_edges[0],
-                        self.bin_edges[1] - self.bin_edges[0],
-                        self._n_bins,
-                    )
-                    .cpu()
-                    .numpy()
+                    _bin_counts(finite[0], level, start, self._n_bins).cpu().numpy()
                 )
 
-    def _double_size(self, direction: Literal["left", "right"]):
+    def _extend_range(self, vmin: float, vmax: float) -> tuple[int, int]:
         """
-        Double the sizes of bins, extending the histograms to the left
-        (further negative) or to the right (further positive).
+        Make the bins contain the given range of values as well as the range
+        of the values already added, and return their level and start.
         """
-        if self.bin_edges is None:
-            raise RuntimeError("Cannot double size of bins without bin edges")
-        new_range = 2 * (self.bin_edges[-1] - self.bin_edges[0])
-        new_counts = np.zeros_like(self.counts)
-        combined_counts = self.counts[:, ::2] + self.counts[:, 1::2]
-        if direction == "left":
-            start, stop = self.bin_edges[-1] - new_range, self.bin_edges[-1]
-            new_counts[:, self._n_bins // 2 :] = combined_counts
-        else:
-            start, stop = self.bin_edges[0], self.bin_edges[0] + new_range
-            new_counts[:, : self._n_bins // 2] = combined_counts
-        self.bin_edges = np.linspace(start, stop, self._n_bins + 1)
-        self.counts = new_counts
+        self._vmin, self._vmax = min(self._vmin, vmin), max(self._vmax, vmax)
+        # pad the range to avoid the case where vmin == vmax
+        pad = self._epsilon * max(1.0, abs(self._vmin), abs(self._vmax))
+        level, start = _get_bins(self._vmin - pad, self._vmax + pad, self._n_bins)
+        if self._bins is not None and self._bins != (level, start):
+            old_level, old_start = self._bins
+            new_counts = np.zeros_like(self.counts)
+            for i_old in np.flatnonzero(np.any(self.counts > 0, axis=0)):
+                # each old bin is within one new bin, as new bins are not
+                # narrower and both have edges at multiples of their width
+                i_new = ((old_start + int(i_old)) >> (level - old_level)) - start
+                new_counts[:, i_new] += self.counts[:, i_old]
+            self.counts = new_counts
+        self._bins = (level, start)
+        return level, start
+
+    def _extend_range_to_all_processes(self):
+        """
+        Make the bins contain the values added in every process, so that
+        every process has the same bins.
+        """
+        vmin, vmax = _reduce_range(self._vmin, self._vmax)
+        if vmin <= vmax:
+            self._extend_range(vmin, vmax)
 
     def get_counts(self) -> np.ndarray:
         """
-        Get the counts of each series in each bin, summed over all processes.
+        Get the counts of each series in each bin of ``get_bin_edges``,
+        summed over all processes.
 
         Returns:
             Array of counts of shape (n_series, n_bins).
@@ -277,17 +305,22 @@ class DynamicHistogram:
         dist = Distributed.get_instance()
         if not dist.is_distributed():
             return self.counts
+        self._extend_range_to_all_processes()
         # copy the counts, as the reduction modifies its input in-place
         counts = torch.tensor(self.counts, device=get_device())
         return dist.reduce_sum(counts).cpu().numpy()
 
     def get_bin_edges(self) -> np.ndarray:
         """
-        Get the bin edges, which are NaN if no finite values have been added.
+        Get the edges of bins which contain the values added in all
+        processes, which are NaN if no finite values have been added.
         """
-        if self.bin_edges is None:
+        if Distributed.get_instance().is_distributed():
+            self._extend_range_to_all_processes()
+        bin_edges = self.bin_edges
+        if bin_edges is None:
             return np.full(self._n_bins + 1, np.nan)
-        return self.bin_edges
+        return bin_edges
 
 
 def _get_nan_masks(data: TensorMapping) -> dict[str, torch.Tensor | None]:
