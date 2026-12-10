@@ -14,7 +14,7 @@ loader:
       engine: zarr
       subset: &id001
         start_time: '2008-01-01T00:00:00'
-        stop_time: '2009-03-31T18:00:00'
+        stop_time: '2009-02-15T18:00:00'
       fill_nans:
         method: constant
         value: 0.0

@@ -14,7 +14,7 @@ loader:
       engine: zarr
       subset: &id001
         start_time: '2007-01-01T00:00:00'
-        stop_time: '2008-03-31T18:00:00'
+        stop_time: '2008-02-15T18:00:00'
     - data_path: /era5frac
       file_pattern: 2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
       engine: zarr

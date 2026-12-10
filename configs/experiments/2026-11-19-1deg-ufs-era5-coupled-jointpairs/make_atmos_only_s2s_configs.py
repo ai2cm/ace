@@ -52,7 +52,7 @@ for y in YEARS:
             # merged stores must share their sample times: cut each to the year of the starts plus the 50 days after
             window = {
                 "start_time": f"{y}-01-01T00:00:00",
-                "stop_time": f"{y + 1}-03-31T18:00:00",
+                "stop_time": f"{y + 1}-02-15T18:00:00",  # before the last sample of the persisted-SST store (2011-03-31)
             }
             merge = [
                 dict(m, subset=window)
