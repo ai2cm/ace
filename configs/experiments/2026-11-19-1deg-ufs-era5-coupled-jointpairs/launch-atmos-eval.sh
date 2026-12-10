@@ -1,6 +1,6 @@
 #!/bin/bash
 # Atmosphere-only evaluator (fme.ace.evaluator) of an atmosphere lifted from a 1deg UFS + ERA5 coupled checkpoint; configs in ./eval.
-#   CKPT_DS=<lifted atmosphere ds> FRAC_DS=<fraction store> NAME=<label> CFG=ace-evaluator-config-....yaml RUN_LABEL=<suffix> [SST_DS=<store ds> SST_ZARR=<name>] ./launch-atmos-eval.sh
+#   CKPT_DS=<lifted atmosphere ds> FRAC_DS=<fraction store> NAME=<label> CFG=ace-evaluator-config-....yaml RUN_LABEL=<suffix> [SST_DS=<dataset holding the SST stores, mounted at /sst>] ./launch-atmos-eval.sh
 #   CKPT_DS=<results ds> NAME=<label> CFG=coupled-evaluator-config-ufs1deg-era5-fullrecord-1994-singleckpt.yaml ./launch-1deg-ufs-era5-coupled-eval.sh
 #   CKPT_DS=<results ds> NAME=<label> HINDCAST_YEARS="2002 ... 2011" ./launch-1deg-ufs-era5-coupled-eval.sh   # one job per start year
 #   ... CFG_SUFFIX=-nocorr ...   # hindcasts with the ocean heat-content correction removed at inference (corrector-kept ckpts)
@@ -34,7 +34,7 @@ launch() {  # job name, config file
     --env WANDB_JOB_TYPE=inference --env WANDB_RUN_GROUP=samudra-ufs1deg-era5-atmos-only-eval \
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
     --dataset "${CKPT_DS}:${CKPT_FILE}:/ckpt.tar" \
-    --dataset "${FRAC_DS}:/era5frac/${FRAC_ZARR}" ${SST_DS:+--dataset "${SST_DS}:/sst/${SST_ZARR}"} \
+    --dataset "${FRAC_DS}:/era5frac/${FRAC_ZARR}" ${SST_DS:+--dataset "${SST_DS}:/sst"} \
     --gpus 1 --shared-memory 200GiB --budget ai2/atec-climate \
     --allow-dirty --system-python --install "pip install --no-deps ." \
     -- python -I -m fme.ace.evaluator "${SCRIPT_PATH}/eval/${C}" 2>&1) || true
