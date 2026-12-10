@@ -125,6 +125,35 @@ def test_dynamic_histogram_does_not_depend_on_order_of_values(n_bins: int):
         np.testing.assert_array_equal(histogram.counts, all_at_once.counts)
 
 
+def test_dynamic_histogram_order_independent_for_tiny_negative_values():
+    # the negative value underflows to zero when scaled by the bin width
+    tiny = torch.as_tensor([-1e-40, 1e-40])
+    large = torch.as_tensor([1e10])
+    counts = []
+    for values in ([tiny, large], [large, tiny]):
+        histogram = DynamicHistogram(n_bins=4)
+        for value in values:
+            histogram.add([value])
+        counts.append(histogram.counts)
+        bin_edges = histogram.bin_edges
+        assert bin_edges is not None
+        np.testing.assert_array_equal(histogram.counts[0, bin_edges[1:] <= 0], [1])
+    np.testing.assert_array_equal(counts[0], counts[1])
+
+
+def test_dynamic_histogram_add_after_reading_across_processes():
+    histogram = DynamicHistogram(n_bins=4)
+    histogram.add([torch.as_tensor([0.0, 1.0], device=get_device())])
+    with mock_distributed():
+        histogram.get_bin_edges()
+    histogram.add([torch.as_tensor([100.0], device=get_device())])
+    bin_edges = histogram.bin_edges
+    assert bin_edges is not None
+    np.testing.assert_array_equal(
+        histogram.counts[0], np.histogram([0.0, 1.0, 100.0], bins=bin_edges)[0]
+    )
+
+
 def test_dynamic_histogram_initial_bins_span_all_series():
     histogram = DynamicHistogram(n_series=2, n_bins=200)
     histogram.add([torch.as_tensor([0.0, 1.0]), torch.as_tensor([-3.0, 5.0, 2.0])])

@@ -175,8 +175,9 @@ def _bin_counts(arr: torch.Tensor, level: int, start: int, n_bins: int) -> torch
         arr = arr.to(torch.float32)
     # multiplying by a power of two is exact, so a value is always put in
     # the same bin as it would be if counted at a lower level and combined
-    i_bin = torch.ldexp(arr, torch.tensor(-level, device=arr.device))
-    i_bin = i_bin.floor_().long()
+    i_bin = (arr * math.ldexp(1.0, -level)).floor_().long()
+    # unless a negative value underflows to zero, which is in the next bin
+    i_bin -= ((i_bin == 0) & (arr < 0)).long()
     i_bin -= start
     i_bin.clamp_(0, n_bins - 1)
     # use bincount for speed
@@ -202,7 +203,9 @@ class DynamicHistogram:
     ``get_counts`` and ``get_bin_edges`` combine the histograms of the
     data-parallel processes, giving the histogram of the values added in all
     of them, and must be called in the same order in every process. The
-    ``counts`` and ``bin_edges`` attributes are those of this process only.
+    ``counts`` attribute has the counts of this process only, in the bins
+    of ``bin_edges``, which contain the values of other processes once
+    either of those methods has been called.
     """
 
     def __init__(self, n_series: int = 1, n_bins: int = 300):
