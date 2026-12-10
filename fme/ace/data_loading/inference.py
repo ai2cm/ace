@@ -150,12 +150,16 @@ class InferenceDataLoaderConfig:
     persistence_names: Sequence[str] | None = None
 
     def __post_init__(self):
+        # Index-based starts count from the start of the full dataset, so a subset
+        # would silently shift them; timestamp starts are looked up by time and are
+        # safe. Merged stores that span different periods need a common subset.
+        subset_allowed = isinstance(self.start_indices, TimestampList)
         if isinstance(self.dataset, XarrayDataConfig):
-            if self.dataset.subset != Slice(None, None, None):
+            if self.dataset.subset != Slice(None, None, None) and not subset_allowed:
                 raise ValueError("Inference data may not be subset.")
         elif isinstance(self.dataset, MergeNoConcatDatasetConfig):
             for data in self.dataset.merge:
-                if data.subset != Slice(None, None, None):
+                if data.subset != Slice(None, None, None) and not subset_allowed:
                     raise ValueError(f"Inference data may not be subset.")
         self._zarr_engine_used = self.dataset.zarr_engine_used
 
