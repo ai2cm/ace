@@ -1,9 +1,9 @@
 # ruff: noqa
 # mypy: ignore-errors
 """Forcing bundle for 2026 runs whose atmosphere sees the observed (GLO12) ocean surface: an atmosphere-only test inside
-the coupled stepper. ocean_forcing.zarr = the forecast bundle's + sst, thetao_0 and ocean_sea_ice_fraction from the GLO12
+the coupled stepper. ocean_forcing.zarr = the forecast bundle's + sst and ocean_sea_ice_fraction from the GLO12
 2026 cm4vars store on the same 5-daily stamps (NaN outside its coverage); the configs set
-ocean_stepper_override.prescribed_prognostic_names to those three, so every ocean step's surface output is replaced by
+ocean_stepper_override.prescribed_prognostic_names to those two, so every ocean step's surface output is replaced by
 GLO12 before the atmosphere reads it. The ocean interior still runs freely and is not of interest.
     python make_sst_bundle.py <forecast bundle dir> <glo12 2026 cm4vars zarr> <out dir> <start> [<start> ...]
 """
@@ -14,7 +14,8 @@ import numpy as np, pandas as pd, xarray as xr, yaml
 src, glo, out = map(pathlib.Path, sys.argv[1:4])
 starts = sys.argv[4:]
 out.mkdir(parents=True, exist_ok=True)
-NAMES = ["sst", "thetao_0", "ocean_sea_ice_fraction"]
+# not thetao_0: a temperature layer in the forcing batch makes fme derive an ocean heat content from it and fail
+NAMES = ["sst", "ocean_sea_ice_fraction"]
 o = xr.open_zarr(src / "ocean_forcing.zarr").load()
 g = xr.open_zarr(glo, chunks=None)[NAMES].load()
 assert np.allclose(g.lat.values, o.lat.values) and np.allclose(
