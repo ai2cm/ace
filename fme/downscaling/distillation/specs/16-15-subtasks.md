@@ -226,10 +226,12 @@ nothing reads student checkpoints from a Beaker results dataset any more.
 student checkpoint folder, and one eval job completes.
 
 **Status (2026-12-10): done.**
-- The eval launcher has a `student` mode. `--student-ckpt` takes a
-  `/climate-default/...` path, which reaches the evaluator as
-  `--override model.checkpoint_path=...`, so the proxy mounts that folder.
-  `--steps` overrides the generation steps.
+- The eval launcher has a `student` mode. `--student-ckpt` takes either
+  `<dataset>:<path in dataset>`, such as a training job's results dataset
+  (mounted at `/student`), or a `/climate-default/...` path, which the proxy
+  mounts because it is on the command line. The path reaches the evaluator as
+  `--override model.checkpoint_path=...`. `--steps` overrides the generation
+  steps.
 - `--frozen-lo` in the training launcher accepts a Weka folder or a dataset
   ID.
 - The pruner keeps 5 raw `.pth` files by default, configurable with
