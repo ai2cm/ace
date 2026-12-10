@@ -18,7 +18,12 @@ from fme.core.dataset.merged import (
     get_per_dataset_names,
 )
 from fme.core.dataset.properties import DatasetProperties
-from fme.core.dataset.xarray import XarrayDataConfig, XarrayDataset
+from fme.core.dataset.xarray import (
+    XarrayDataConfig,
+    XarrayDataset,
+    XarraySubset,
+    _as_index_selection,
+)
 from fme.core.distributed import Distributed
 from fme.core.labels import LabelEncoding
 from fme.core.typing_ import Slice
@@ -407,15 +412,22 @@ class InferenceDataset(torch.utils.data.Dataset[BatchData]):
         per_dataset_names = get_per_dataset_names(
             merged_datasets_config, requirements.names
         )
-        merged_xarray_datasets = []
+        merged_xarray_datasets: list[XarrayDataset | XarraySubset] = []
         config_counter = 0
         for config in merged_datasets_config.merge:
-            current_dataset = XarrayDataset(
+            current_dataset: XarrayDataset | XarraySubset = XarrayDataset(
                 config,
                 per_dataset_names[config_counter],
                 requirements.n_timesteps_schedule,
                 allow_missing_variables=requirements.allow_missing_variables,
             )
+            if config.subset != Slice(None, None, None):
+                # only reachable with timestamp starts (see InferenceDataLoaderConfig)
+                assert isinstance(current_dataset, XarrayDataset)
+                current_dataset = XarraySubset(
+                    current_dataset,
+                    _as_index_selection(config.subset, current_dataset),
+                )
             merged_xarray_datasets.append(current_dataset)
             config_counter += 1
         merged_datasets = MergedXarrayDataset(datasets=merged_xarray_datasets)

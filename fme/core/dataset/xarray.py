@@ -1089,7 +1089,16 @@ class XarraySubset(DatasetABC):
         If this dataset does not support inference,
         this will raise a NotImplementedError.
         """
-        raise NotImplementedError("XarraySubset does not support inference.")
+        indices = np.asarray(self._dataset.indices)
+        if len(indices) == 0 or not np.array_equal(
+            indices, np.arange(indices[0], indices[0] + len(indices))
+        ):
+            raise NotImplementedError(
+                "XarraySubset supports inference only when the subset is a "
+                "contiguous run of samples."
+            )
+        first, last = int(indices[0]), int(indices[-1])
+        return self._wrapped_dataset.all_times[first : last + self._sample_n_times]
 
     @property
     def sample_n_times(self) -> int:
@@ -1097,9 +1106,22 @@ class XarraySubset(DatasetABC):
         return self._sample_n_times
 
     def get_sample_by_time_slice(self, time_slice: slice) -> DatasetItem:
-        raise NotImplementedError(
-            "XarraySubset does not support getting samples by time slice, "
-            "is this a bug?."
+        """Sample by a slice of this subset's own time axis (``all_times``).
+
+        Only for a subset that is one contiguous, ordered run of samples, whose
+        time axis is the wrapped dataset's shifted by the first sample index.
+        """
+        indices = np.asarray(self._dataset.indices)
+        if len(indices) == 0 or not np.array_equal(
+            indices, np.arange(indices[0], indices[0] + len(indices))
+        ):
+            raise NotImplementedError(
+                "XarraySubset supports getting samples by time slice only when "
+                "the subset is a contiguous run of samples."
+            )
+        offset = int(indices[0])
+        return self._wrapped_dataset.get_sample_by_time_slice(
+            slice(time_slice.start + offset, time_slice.stop + offset)
         )
 
     def validate_inference_length(self, max_start_index: int, max_window_len: int):
