@@ -1,6 +1,7 @@
 import sys
 
 from fme.ace.aggregator.inference.annual import AnnualMetricConfig
+from fme.ace.aggregator.inference.annual_emd_norm import AnnualEmdNormMetricConfig
 from fme.ace.aggregator.inference.enso.dynamic_index import EnsoIndexMetricConfig
 from fme.ace.aggregator.inference.enso.enso_coefficient import (
     EnsoCoefficientMetricConfig,

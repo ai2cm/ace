@@ -112,8 +112,8 @@ The named fields on
 accept the following typed entries.  Each entry has an ``enabled`` field
 that can be set to ``true`` or ``false`` to enable or disable a metric.
 Most metrics default to ``enabled: true``; however, ``video``,
-``histogram``, and ``seasonal`` default to ``enabled: false`` as shown
-in the default aggregator configuration above.
+``histogram``, ``seasonal``, and ``annual_emd_norm`` default to
+``enabled: false`` as shown in the default aggregator configuration above.
 
 .. autoclass:: fme.ace.MeanMetricConfig
    :noindex:
@@ -140,6 +140,9 @@ in the default aggregator configuration above.
    :noindex:
 
 .. autoclass:: fme.ace.AnnualMetricConfig
+   :noindex:
+
+.. autoclass:: fme.ace.AnnualEmdNormMetricConfig
    :noindex:
 
 .. autoclass:: fme.ace.EnsoIndexMetricConfig
