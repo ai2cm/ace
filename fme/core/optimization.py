@@ -184,9 +184,10 @@ def _split_muon_parameters(
             warnings.warn(
                 "Muon updates no Linear/Conv weights: every matrix parameter "
                 "other than spectral filter weights goes to AdamW "
-                f"({adamw_matrix_names}). Layers that hold raw weight "
-                "matrices need GroupedWeightParameter weights for Muon to "
-                "update them."
+                f"({adamw_matrix_names}). For Muon to update a custom "
+                "layer's raw weight matrix, mark the layer with "
+                "fme.core.muon_selection.mark_muon_weight or make its weight "
+                "a GroupedWeightParameter."
             )
     return muon_params, spectral_params, adamw_params
 
@@ -506,10 +507,9 @@ class OptimizationConfig:
             0.0).
         adamw_names: Muon only. Substrings of parameter names (as given by
             ``named_parameters()``, prefixed by the module index, e.g.
-            ``"0.module.film.W_scale.weight"``) whose matrix parameters are
-            routed to the AdamW group instead of Muon, e.g. zero-initialized
-            projections that Muon's unit-scale first step would move off
-            zero. Every entry must match at least one parameter.
+            ``"0.module.film.W_scale.weight"``) whose parameters go to the
+            AdamW group even where Muon would otherwise update them. Every
+            entry must match at least one parameter.
         enable_automatic_mixed_precision: Whether to use automatic mixed
             precision.
         scheduler: The type of scheduler to use. If none is given, no scheduler

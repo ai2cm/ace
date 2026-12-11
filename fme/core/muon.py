@@ -383,8 +383,8 @@ class Muon(torch.optim.Optimizer):
         if len(muon_params) == 0 and len(spectral_params) == 0:
             raise ValueError(
                 "Muon has no parameters to orthogonalize: no nn.Linear/nn.Conv "
-                "weight, GroupedWeightParameter or SpectralFilterParameter was "
-                "selected for it."
+                "or mark_muon_weight layer weight, GroupedWeightParameter or "
+                "SpectralFilterParameter was selected for it."
             )
         for p in muon_params:
             if p.ndim < 2:
