@@ -1,3 +1,5 @@
+from typing import Protocol
+
 import torch
 
 from fme.core.constants import FREEZING_TEMPERATURE_KELVIN, RDGAS, RVGAS
@@ -50,3 +52,55 @@ def saturation_specific_humidity(
         * e_s_pa
         / (pressure_pa - (1.0 - EPSILON_WATER_VAPOR) * e_s_pa)
     )
+
+
+class HasInterfacePressure(Protocol):
+    def interface_pressure(self, surface_pressure: torch.Tensor) -> torch.Tensor:
+        """Pressure at layer interfaces, with a trailing vertical dimension."""
+        ...
+
+
+def layer_mean_pressure(
+    vertical_coordinate: HasInterfacePressure,
+    surface_pressure: torch.Tensor,
+) -> torch.Tensor:
+    """Layer-mean pressure in Pa: the mean of the interface pressures bounding
+    each layer.
+
+    Args:
+        vertical_coordinate: Vertical coordinate giving interface pressures.
+        surface_pressure: Surface pressure in Pa.
+
+    Returns:
+        Layer-mean pressure with a trailing layer dimension of length
+        ``n_interfaces - 1``.
+    """
+    interface_pressure = vertical_coordinate.interface_pressure(surface_pressure)
+    return 0.5 * (interface_pressure[..., :-1] + interface_pressure[..., 1:])
+
+
+def specific_total_water_from_relative_humidity(
+    relative_humidity: torch.Tensor,
+    temperature_kelvin: torch.Tensor,
+    pressure_pa: torch.Tensor,
+) -> torch.Tensor:
+    """Specific total water ``relative_humidity * q_sat(T, p)`` in kg/kg, with
+    ``q_sat`` from :func:`saturation_specific_humidity`. No clipping is
+    applied. Returned in the dtype of ``relative_humidity``.
+    """
+    q_sat = saturation_specific_humidity(temperature_kelvin, pressure_pa)
+    return (relative_humidity * q_sat).to(relative_humidity.dtype)
+
+
+def relative_humidity_from_specific_total_water(
+    specific_total_water: torch.Tensor,
+    temperature_kelvin: torch.Tensor,
+    pressure_pa: torch.Tensor,
+) -> torch.Tensor:
+    """Relative humidity ``specific_total_water / q_sat(T, p)``, the inverse of
+    :func:`specific_total_water_from_relative_humidity`. No clipping is
+    applied: total water includes condensate, so values above 1 are expected.
+    Returned in the dtype of ``specific_total_water``.
+    """
+    q_sat = saturation_specific_humidity(temperature_kelvin, pressure_pa)
+    return (specific_total_water / q_sat).to(specific_total_water.dtype)

@@ -13,7 +13,10 @@ import re
 from collections.abc import Sequence
 
 from fme.core.coordinates import HybridSigmaPressureCoordinate, VerticalCoordinate
-from fme.core.humidity import saturation_specific_humidity
+from fme.core.humidity import (
+    layer_mean_pressure,
+    relative_humidity_from_specific_total_water,
+)
 from fme.core.typing_ import TensorDict
 
 from .data_typing import VariableMetadata
@@ -116,18 +119,16 @@ class DerivedRelativeHumidity:
         if len(self.levels) == 0:
             return tensors
         assert isinstance(vertical_coordinate, HybridSigmaPressureCoordinate)
-        surface_pressure = tensors[SURFACE_PRESSURE_NAME]
-        interface_pressure = vertical_coordinate.interface_pressure(surface_pressure)
+        layer_pressure = layer_mean_pressure(
+            vertical_coordinate, tensors[SURFACE_PRESSURE_NAME]
+        )
         for k in self.levels:
-            layer_pressure = 0.5 * (
-                interface_pressure[..., k] + interface_pressure[..., k + 1]
-            )
-            qsat = saturation_specific_humidity(
-                tensors[f"{TEMPERATURE_PREFIX}{k}"], layer_pressure
-            )
-            rh = tensors[f"{TOTAL_WATER_PREFIX}{k}"] / qsat
-            tensors[f"{RELATIVE_HUMIDITY_PREFIX}{k}"] = rh.to(
-                tensors[f"{TOTAL_WATER_PREFIX}{k}"].dtype
+            tensors[f"{RELATIVE_HUMIDITY_PREFIX}{k}"] = (
+                relative_humidity_from_specific_total_water(
+                    tensors[f"{TOTAL_WATER_PREFIX}{k}"],
+                    tensors[f"{TEMPERATURE_PREFIX}{k}"],
+                    layer_pressure[..., k],
+                )
             )
         for name in self.extra_names:
             del tensors[name]

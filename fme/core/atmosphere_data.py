@@ -12,7 +12,10 @@ from fme.core.constants import (
     SPECIFIC_HEAT_OF_DRY_AIR_CONST_PRESSURE,
     SPECIFIC_HEAT_OF_DRY_AIR_CONST_VOLUME,
 )
-from fme.core.humidity import saturation_specific_humidity
+from fme.core.humidity import (
+    layer_mean_pressure,
+    specific_total_water_from_relative_humidity,
+)
 from fme.core.stacker import Stacker
 from fme.core.typing_ import TensorDict, TensorMapping
 
@@ -171,11 +174,8 @@ class AtmosphereData:
         air_temperature = self.air_temperature
         if self._vertical_coordinate is None:
             raise KeyError("vertical_coordinate")
-        interface_pressure = self._vertical_coordinate.interface_pressure(
-            self.surface_pressure
-        )
-        layer_pressure = 0.5 * (
-            interface_pressure[..., :-1] + interface_pressure[..., 1:]
+        layer_pressure = layer_mean_pressure(
+            self._vertical_coordinate, self.surface_pressure
         )
         if not (
             relative_humidity.shape[-1]
@@ -189,8 +189,9 @@ class AtmosphereData:
                 f"and {air_temperature.shape[-1]} levels for "
                 f"{layer_pressure.shape[-1]} layers."
             )
-        q_sat = saturation_specific_humidity(air_temperature, layer_pressure)
-        return (relative_humidity * q_sat).to(relative_humidity.dtype)
+        return specific_total_water_from_relative_humidity(
+            relative_humidity, air_temperature, layer_pressure
+        )
 
     @property
     def surface_height(self) -> torch.Tensor:

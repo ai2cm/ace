@@ -1,9 +1,13 @@
 import torch
 
 from fme.core.constants import RDGAS, RVGAS
+from fme.core.coordinates import HybridSigmaPressureCoordinate
 from fme.core.humidity import (
     bolton_saturation_vapor_pressure,
+    layer_mean_pressure,
+    relative_humidity_from_specific_total_water,
     saturation_specific_humidity,
+    specific_total_water_from_relative_humidity,
 )
 
 
@@ -67,3 +71,31 @@ def test_saturation_specific_humidity_broadcasts():
     p = torch.full((2, 3, 4), 9.0e4)
     qsat = saturation_specific_humidity(t, p)
     assert qsat.shape == (2, 3, 4)
+
+
+def test_layer_mean_pressure_is_mean_of_bounding_interfaces():
+    coordinate = HybridSigmaPressureCoordinate(
+        ak=torch.tensor([0.0, 1000.0, 0.0]), bk=torch.tensor([0.0, 0.5, 1.0])
+    )
+    surface_pressure = torch.tensor([1e5, 9e4])
+    result = layer_mean_pressure(coordinate, surface_pressure)
+    interface = coordinate.interface_pressure(surface_pressure)
+    expected = 0.5 * (interface[..., :-1] + interface[..., 1:])
+    assert result.shape == (2, 2)
+    torch.testing.assert_close(result, expected)
+
+
+def test_relative_humidity_and_specific_total_water_round_trip():
+    temperature = torch.linspace(230.0, 310.0, 9)
+    pressure = torch.linspace(2e4, 1e5, 9)
+    relative_humidity = torch.linspace(-0.1, 1.3, 9)  # no clipping either way
+    q = specific_total_water_from_relative_humidity(
+        relative_humidity, temperature, pressure
+    )
+    torch.testing.assert_close(
+        q, relative_humidity * saturation_specific_humidity(temperature, pressure)
+    )
+    torch.testing.assert_close(
+        relative_humidity_from_specific_total_water(q, temperature, pressure),
+        relative_humidity,
+    )
