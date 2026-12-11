@@ -144,3 +144,4 @@ run_training() {
 # Launch targets. Add a run_training call per arm; use the config filter arg to
 # launch a subset instead of commenting lines out:  ./run-train.sh <substring>
 run_training "pretrain-muon-rs1.yaml" "ace2.5-era5-muon-hist-metrics-pretrain-rs1" 8
+run_training "pretrain-l16-muon-rs1.yaml" "ace2.5-era5-l16-muon-hist-metrics-pretrain-rs1" 8
