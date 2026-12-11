@@ -21,7 +21,9 @@ import yaml
 
 HERE = pathlib.Path(__file__).parent / "eval"
 YEARS = range(2002, 2011)
-SEEDS = (1, 2, 3, 4)
+SEEDS = tuple(
+    range(1, 25)
+)  # 1-4: the first set (2026-12-08); 5-24 added 2026-12-11 for weekly skill against ensemble size
 N_COUPLED_STEPS = 10
 ATMOS_NAMES = ["ULWRFtoa", "PRESsfc", "TMP2m", "PRATEsfc"] + [
     f"eastward_wind_{k}" for k in range(8)
