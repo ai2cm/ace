@@ -37,7 +37,7 @@ forcing_loader:
   dataset:
     data_path: /climate-default
     engine: zarr
-    file_pattern: 2026-12-11-ufs-replay-sst-atmos-forcing-1deg-6h-1980-2023.zarr
+    file_pattern: 2026-12-11-ufs-replay-sst-atmos-forcing-1deg-6h-1980-2023-v2.zarr
   num_data_workers: 2
 forward_steps_in_memory: 40
 initial_condition:
