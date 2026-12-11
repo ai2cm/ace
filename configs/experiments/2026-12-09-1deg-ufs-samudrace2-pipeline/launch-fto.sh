@@ -21,8 +21,9 @@ SCRIPT_PATH=${SCRIPT_DIR#$REPO_ROOT/}
 BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
 cd "$REPO_ROOT"
 OTAG="${OTAG:-samudrace2-o2a2}"
-JOB="samudra-ufs1deg-era5-${OTAG}-fto${TAG:+-$TAG}"
-CFG="${SCRIPT_PATH}/ufs1deg-era5-samudrace2-fto${EXISTING_RESULTS_DS:+-resume}.yaml"
+REC="${REC:-}"   # 1980: the 1980-record twin (make_configs_1980.py), all data on weka
+JOB="samudra-ufs1deg-era5-${OTAG}-fto${REC:+-$REC}${TAG:+-$TAG}"
+CFG="${SCRIPT_PATH}/ufs1deg-era5-samudrace2-fto${REC:+-$REC}${EXISTING_RESULTS_DS:+-resume}.yaml"
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --description "1deg UFS + ERA5 coupled FT, FTO stage (ocean trained, atmosphere frozen), SamudrACE2 components, atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
   --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
