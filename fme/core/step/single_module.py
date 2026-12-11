@@ -396,7 +396,7 @@ class SingleModuleStep(StepABC):
             if config.co2_band_input is not None
             else None
         )
-        # Synthetic GMR and band-flux channels are packed alongside real
+        # Synthetic GMR and CO2-band channels are packed alongside real
         # inputs so they flow through the packer and channel-mask machinery
         # uniformly.
         packed_in_names = (
@@ -406,7 +406,7 @@ class SingleModuleStep(StepABC):
             packed_in_names += self._co2_band_input.extra_channel_names
         # Build the runtime masking object once; build raises loud on a typo'd
         # group variable name (packed_in_names is the full maskable set: inputs
-        # plus GMR extra sentinels).
+        # plus GMR extra sentinels and the CO2-band channel).
         self._input_masking: VariableMasking | None = (
             config.input_dropout.build(packed_in_names)
             if config.input_dropout is not None

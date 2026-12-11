@@ -311,13 +311,25 @@ def test_derived_channel_is_masked_when_a_source_input_is_masked(
     names = step.in_packer.names
     channel = names.index(step.in_packer.names[-1])
     assert names[channel] == CHANNEL_NAMES[quantity]
-    flux = network_input[:, channel]
-    flux_mask = network_input[:, len(names) + channel]
+    derived = network_input[:, channel]
+    derived_mask = network_input[:, len(names) + channel]
     assert torch.isfinite(network_input).all()
-    assert (flux[0] == 0).all()
-    assert (flux_mask[0] == 0).all()
-    assert flux[1].std() > 0
-    assert (flux_mask[1] == 1).all()
+    assert (derived[0] == 0).all()
+    assert (derived_mask[0] == 0).all()
+    assert (derived_mask[1] == 1).all()
+    # the present sample gets the same value as when nothing is masked
+    seen.clear()
+    with torch.no_grad():
+        step.step(
+            args=StepArgs(
+                input={name: value[1:].detach() for name, value in input.items()},
+                next_step_input_data={},
+                labels=None,
+            ),
+        )
+    (unmasked_network_input,) = seen
+    assert derived[1].std() > 0
+    torch.testing.assert_close(derived[1], unmasked_network_input[0, channel])
 
 
 @pytest.mark.parametrize("quantity", ["flux", "forcing"])
