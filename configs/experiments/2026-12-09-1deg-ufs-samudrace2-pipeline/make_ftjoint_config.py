@@ -9,7 +9,9 @@ This config is ufs1deg-era5-samudrace2-jointpairs-ufssst.yaml (SamudrACE2 compon
 the replay SST, same data) with only the epoch count, objective weights and optimization block of that recipe.
 The ocean starts from the FTO stage (launch-fto.sh), mounted at /ocean_ckpt.tar.
 
-    python make_ftjoint_config.py <constant_unaccounted_heating in W/m2>
+    python make_ftjoint_config.py <constant_unaccounted_heating in W/m2> [training seed, default 0]
+
+Seeds 1-3 (Troy 2026-12-11) repeat the joint stage from the same FTO ocean with only the training seed changed.
 """
 
 import copy
@@ -27,6 +29,9 @@ RECIPE = (
 NAME = "ufs1deg-era5-samudrace2-jointpairs-ftjoint-ufssst"
 uh = round(float(sys.argv[1]), 2)
 assert -6.0 < uh < 0.0, uh
+seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+if seed:
+    NAME = f"{NAME}-seed{seed}"
 
 cfg = yaml.safe_load(BASE.read_text())
 recipe = yaml.safe_load(RECIPE.read_text())
@@ -39,6 +44,8 @@ corrector = cfg["stepper"]["ocean"]["stepper"]["step"]["config"]["corrector"]
 corrector["config"]["ocean_heat_content_correction"]["constant_unaccounted_heating"] = (
     uh
 )
+assert cfg["seed"] == 0
+cfg["seed"] = seed
 (HERE / f"{NAME}.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
 resume = copy.deepcopy(cfg)
 resume_base = yaml.safe_load(
