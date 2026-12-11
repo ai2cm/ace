@@ -89,6 +89,7 @@ run_training() {
   local config_filename="$1"
   local job_name="$2"
   local N_GPUS="${3:-1}"
+  local PRIORITY="${4:-high}"
   local CONFIG_PATH="$SCRIPT_PATH/$config_filename"
 
   should_run "$config_filename" "$job_name" || { echo "skip (filter): $job_name"; return 0; }
@@ -119,7 +120,7 @@ run_training() {
     --description 'ACE2.5 ERA5 Muon baseline pretrain with histogram metrics' \
     --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
     --workspace ai2/ace \
-    --priority high \
+    --priority "$PRIORITY" \
     --min-runtime 8h \
     --cluster ai2/jupiter \
     --env WANDB_USERNAME="$WANDB_USERNAME" \
@@ -144,4 +145,4 @@ run_training() {
 # Launch targets. Add a run_training call per arm; use the config filter arg to
 # launch a subset instead of commenting lines out:  ./run-train.sh <substring>
 run_training "pretrain-muon-rs1.yaml" "ace2.5-era5-muon-hist-metrics-pretrain-rs1" 8
-run_training "pretrain-l16-muon-rs1.yaml" "ace2.5-era5-l16-muon-hist-metrics-pretrain-rs1" 8
+run_training "pretrain-l16-muon-rs1.yaml" "ace2.5-era5-l16-muon-hist-metrics-pretrain-rs1" 8 normal
