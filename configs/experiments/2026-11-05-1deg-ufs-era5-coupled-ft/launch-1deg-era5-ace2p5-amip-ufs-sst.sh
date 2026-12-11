@@ -13,9 +13,10 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT_PATH=${SCRIPT_DIR#$REPO_ROOT/}
 BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
 cd "$REPO_ROOT"
-JOB="ace-1deg-era5-${TAG}-amip-1994-2023-ufs-sst"
+PERIOD="${PERIOD:-1994-2023}"   # 1980-2023: the 1980-record twin
+JOB="ace-1deg-era5-${TAG}-amip-${PERIOD}-ufs-sst"
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
-  --description "1deg atmosphere-only 1994-2023 run over UFS replay SST and fractions of ${CKPT_DS}:${CKPT_FILE}" \
+  --description "1deg atmosphere-only ${PERIOD} run over UFS replay SST and fractions of ${CKPT_DS}:${CKPT_FILE}" \
   --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
   --workspace ai2/ace --priority "$PRIORITY" --min-runtime "$MIN_RUNTIME" \
   $(for X in $CLUSTERS; do printf -- "--cluster %s " "$X"; done) \
@@ -27,5 +28,5 @@ out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --dataset "${CKPT_DS}:${CKPT_FILE}:/ckpt.tar" \
   --gpus 1 --shared-memory 100GiB --budget ai2/atec-climate \
   --allow-dirty --system-python --install "pip install --no-deps ." \
-  -- python -I -m fme.ace.inference "${SCRIPT_PATH}/ssp/ace2p5-amip-1994-2023-ufs-sst.yaml" 2>&1) || true
+  -- python -I -m fme.ace.inference "${SCRIPT_PATH}/ssp/ace2p5-amip-${PERIOD}-ufs-sst.yaml" 2>&1) || true
 echo "$out" | grep -qm1 "beaker.org/ex/" && echo "launched $JOB: $(echo "$out" | grep -om1 'https://beaker.org/ex/[A-Z0-9]*')" || { echo "FAILED $JOB: $(echo "$out" | tail -3)"; exit 1; }

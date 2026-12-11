@@ -1,0 +1,57 @@
+# Atmosphere-only run of a CM4-line ACE2.5 atmosphere over the ocean the coupled model sees: surface_temperature = UFS
+# replay sst (5-day stamp held 5 days) in ocean cells, ocean / sea-ice fractions from the UFS coupled-fractions store,
+# historical carbon_dioxide, all in one self-contained forcing store (the inference loader cannot merge stores with
+# different time axes); 1980-01-09 .. 2023-09 (the 1980-record twin, Troy 2026-12-11). For the corrector constant from the atmosphere-only budget
+# (Troy 2026-12-07; the ERA5-SST run is ace2p5-amip-1979-2025-co2-actual). Launch with PERIOD=1980-2023 launch-1deg-era5-ace2p5-amip-ufs-sst.sh.
+aggregator:
+  log_global_mean_time_series: true
+allow_incompatible_dataset: true
+checkpoint_path: /ckpt.tar
+data_writer:
+  names:
+  - surface_temperature
+  - TMP2m
+  - PRESsfc
+  - PRATEsfc
+  - DSWRFsfc
+  - DLWRFsfc
+  - ULWRFsfc
+  - USWRFsfc
+  - LHTFLsfc
+  - SHTFLsfc
+  - DSWRFtoa
+  - ULWRFtoa
+  - USWRFtoa
+  - sea_ice_fraction
+  - ocean_fraction
+  - h500
+  - TMP850
+  - air_temperature_7
+  - air_temperature_0
+  - air_temperature_1
+  - PRMSL
+  save_monthly_files: true
+  save_prediction_files: false
+experiment_dir: /results
+forcing_loader:
+  dataset:
+    data_path: /climate-default
+    engine: zarr
+    file_pattern: 2026-12-11-ufs-replay-sst-atmos-forcing-1deg-6h-1980-2023.zarr
+  num_data_workers: 2
+forward_steps_in_memory: 40
+initial_condition:
+  engine: zarr
+  path: /climate-default/2026-03-19-era5-1deg-8layer-1940-2025.zarr
+  start_indices:
+    times:
+    - '1980-01-09T18:00:00'
+logging:
+  entity: ai2cm
+  log_to_file: true
+  log_to_screen: true
+  log_to_wandb: true
+  project: ace-samudra-coupled-cm4
+n_forward_steps: 63900
+stepper_override:
+  derived_forcings: {}
