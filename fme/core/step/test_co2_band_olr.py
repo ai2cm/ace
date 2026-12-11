@@ -1,4 +1,5 @@
 import math
+from typing import Literal
 
 import pytest
 import torch
@@ -16,6 +17,7 @@ from fme.core.step.co2_band_olr import (
     SPECTROSCOPIC_DECAY,
     CO2BandOLRInputConfig,
     band_center_emission_pressure,
+    co2_band_forcing,
     co2_band_olr,
     planck_flux_density,
 )
@@ -65,6 +67,45 @@ def test_doubling_forcing_matches_analytic_formula():
     forcing = (flux_1x - flux_2x).item()
     assert forcing == pytest.approx(expected.item(), rel=1e-10)
     assert 3.0 < forcing < 5.0
+
+
+def _forcing_column(co2: float, air_temperature=LAYER_TEMPERATURE):
+    column = _column(co2)
+    column.pop("band_half_width")
+    column["air_temperature"] = torch.tensor([air_temperature], dtype=torch.float64)
+    return column
+
+
+def test_forcing_matches_two_temperature_formula():
+    # 280 and 560 ppmv both emit from within the top layer at band center
+    forcing = co2_band_forcing(
+        **_forcing_column(560e-6), reference_co2_volume_mixing_ratio=280e-6
+    )
+    surface = planck_flux_density(torch.tensor(288.0, dtype=torch.float64))
+    top = planck_flux_density(torch.tensor(LAYER_TEMPERATURE[0], dtype=torch.float64))
+    expected = 2.0 * SPECTROSCOPIC_DECAY * math.log(2.0) * (surface - top)
+    assert forcing.item() == pytest.approx(expected.item(), rel=1e-10)
+
+
+@pytest.mark.parametrize("co2", [10e-6, 140e-6, 280e-6, 1120e-6])
+def test_forcing_is_the_reduction_in_band_flux_from_the_reference(co2: float):
+    # 10 ppmv emits from the second layer, so the range spans an interface
+    forcing = co2_band_forcing(
+        **_forcing_column(co2), reference_co2_volume_mixing_ratio=280e-6
+    )
+    reduction = co2_band_olr(**_column(280e-6)) - co2_band_olr(**_column(co2))
+    assert forcing.item() == pytest.approx(reduction.item(), abs=1e-10)
+    if co2 == 280e-6:
+        assert forcing.item() == 0.0
+
+
+def test_forcing_ignores_temperatures_below_the_emission_pressures():
+    changed = list(LAYER_TEMPERATURE)
+    changed[1:] = [t + 5.0 for t in changed[1:]]
+    kwargs = dict(reference_co2_volume_mixing_ratio=280e-6)
+    base = co2_band_forcing(**_forcing_column(400e-6), **kwargs)
+    perturbed = co2_band_forcing(**_forcing_column(400e-6, changed), **kwargs)
+    assert perturbed.item() == base.item()
 
 
 def test_flux_has_gradient_to_every_temperature():
@@ -160,7 +201,7 @@ def test_step_gives_network_the_normalized_flux_as_an_additional_channel():
         residual_names=None,
         extra_normalized_inputs=derived.extras_normalized,
     )
-    expected = (derived.flux(input) - 50.0) / 10.0
+    expected = (derived.value(input) - 50.0) / 10.0
     torch.testing.assert_close(seen["co2_band_olr"], expected)
     assert seen["co2_band_olr"].std() > 0  # varies per column
     for name in names:  # the step's own inputs reach the network unchanged
@@ -180,7 +221,11 @@ MEANS = {
 STDS = {**{name: 10.0 for name in IN_NAMES}, "global_mean_co2": 50e-6, "PRESsfc": 1e3}
 
 
-def _build_step(img_shape: tuple[int, int], **step_config_kwargs):
+def _build_step(
+    img_shape: tuple[int, int],
+    quantity: Literal["flux", "forcing"] = "flux",
+    **step_config_kwargs,
+):
     config = SingleModuleStepConfig(
         builder=ModuleSelector(
             type="SphericalFourierNeuralOperatorNet",
@@ -191,7 +236,9 @@ def _build_step(img_shape: tuple[int, int], **step_config_kwargs):
         normalization=NetworkAndLossNormalizationConfig(
             network=NormalizationConfig(means=MEANS, stds=STDS),
         ),
-        co2_band_olr_input=CO2BandOLRInputConfig(mean=50.0, std=10.0),
+        co2_band_olr_input=CO2BandOLRInputConfig(
+            mean=50.0, std=10.0, quantity=quantity
+        ),
         **step_config_kwargs,
     )
     return config.get_step(
@@ -206,9 +253,12 @@ def _build_step(img_shape: tuple[int, int], **step_config_kwargs):
     )
 
 
-def test_flux_channel_is_masked_when_a_source_input_is_masked():
+@pytest.mark.parametrize("quantity", ["flux", "forcing"])
+def test_derived_channel_is_masked_when_a_source_input_is_masked(
+    quantity: Literal["flux", "forcing"],
+):
     img_shape = (8, 16)
-    step = _build_step(img_shape, include_channel_mask_inputs=True)
+    step = _build_step(img_shape, quantity, include_channel_mask_inputs=True)
     device = fme.get_device()
     input = {
         name: MEANS[name] + STDS[name] * torch.rand(2, *img_shape, device=device)
@@ -239,9 +289,12 @@ def test_flux_channel_is_masked_when_a_source_input_is_masked():
     assert (flux_mask[1] == 1).all()
 
 
-def test_built_step_appends_the_flux_to_the_network_input_channels():
+@pytest.mark.parametrize("quantity", ["flux", "forcing"])
+def test_built_step_appends_the_derived_channel_to_the_network_inputs(
+    quantity: Literal["flux", "forcing"],
+):
     img_shape = (8, 16)
-    step = _build_step(img_shape)
+    step = _build_step(img_shape, quantity)
     assert step.in_packer.names == IN_NAMES + ["co2_band_olr"]
     assert set(step.input_names) == set(IN_NAMES)
     input = {

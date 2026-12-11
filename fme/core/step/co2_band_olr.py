@@ -1,9 +1,13 @@
 """
-Step-derived input: clear-sky outgoing longwave flux in the CO2 15 micron band.
+Step-derived inputs from a clear-sky model of the CO2 15 micron band: the
+outgoing longwave flux in the band, or the CO2 forcing relative to a reference
+concentration.
 
-The estimate follows the exponential-band, emission-level model of Jeevanjee
-et al. (2021, J. Climate 34(23), "An Analytical Model for Spatially Varying
-Clear-Sky CO2 Forcing"), eqs. (1)-(3). The CO2 reference absorption
+Both use the exponential-band, emission-level model of Jeevanjee et al. (2021,
+J. Climate 34(23), "An Analytical Model for Spatially Varying Clear-Sky CO2
+Forcing"). The paper uses that model to derive the forcing; the band flux is
+obtained here by applying the same model across the band. The CO2 reference
+absorption
 coefficient decays exponentially away from band center,
 
     kappa_ref(nu) = kappa_0 * exp(-|nu - nu_0| / l),
@@ -21,14 +25,23 @@ flux over a fixed interval of half-width W about nu_0 is
     F = 4 l * integral_{ln p_0}^{ln p_s} pi B(nu_0, T(p)) d ln p
         + 2 (W - 2 l ln(p_s / p_0)) * pi B(nu_0, T_s).
 
-Differentiating in ln q recovers the paper's forcing,
--2 l [pi B(nu_0, T_s) - pi B(nu_0, T(p_0))] per unit ln q. Water vapor is not
-represented. Temperature is taken as constant within each model layer, so the
-flux is continuous in every input and no level is selected.
+The forcing of concentration q relative to a reference q_ref is the reduction
+in this flux, F(q_ref) - F(q), in which the surface pressure and W cancel:
+
+    forcing = 2 l ln(q / q_ref) * [pi B(nu_0, T_s) - <pi B(nu_0, T)>],
+
+where <.> is the mean over ln p between p_0(q) and p_0(q_ref). This is the
+paper's forcing, with its stratospheric temperature taken as that mean; when
+both emission pressures lie in one model layer it is that layer's temperature.
+
+Water vapor is not represented. Temperature is taken as constant within each
+model layer, so both quantities are continuous in every input and no level is
+selected.
 """
 
 import dataclasses
 import math
+from typing import Literal
 
 import torch
 
@@ -111,11 +124,7 @@ def co2_band_olr(
     p0 = band_center_emission_pressure(co2_volume_mixing_ratio)
     log_p0 = torch.log(p0)
     log_p_surface = torch.log(interface_pressure[..., -1])
-    # Each layer emits over the part of it below p0. Interfaces are limited to
-    # p0 before the log because the model-top interface may be at zero
-    # pressure, where the log and its gradient are not finite.
-    log_p_emitting = torch.log(torch.maximum(interface_pressure, p0.unsqueeze(-1)))
-    emitting_thickness = log_p_emitting[..., 1:] - log_p_emitting[..., :-1]
+    emitting_thickness = _emitting_thickness(interface_pressure, p0)
     atmosphere = (
         4.0
         * SPECTROSCOPIC_DECAY
@@ -130,34 +139,123 @@ def co2_band_olr(
     return atmosphere + surface
 
 
+def co2_band_forcing(
+    air_temperature: torch.Tensor,
+    surface_temperature: torch.Tensor,
+    interface_pressure: torch.Tensor,
+    co2_volume_mixing_ratio: torch.Tensor,
+    reference_co2_volume_mixing_ratio: float,
+) -> torch.Tensor:
+    """
+    Clear-sky CO2 forcing relative to a reference concentration, per column.
+
+    This is the reduction in the CO2-band outgoing longwave flux,
+    ``co2_band_olr`` at the reference concentration minus its value at the
+    given concentration, for any band half-width wide enough to contain the
+    absorbing part of the band.
+
+    Args:
+        air_temperature: Layer temperatures in K, shape [..., n_layers],
+            ordered top to bottom.
+        surface_temperature: Surface temperature in K, shape [...].
+        interface_pressure: Layer interface pressures in Pa, shape
+            [..., n_layers + 1], ordered top to bottom.
+        co2_volume_mixing_ratio: CO2 volume mixing ratio (mol/mol), shape [...].
+        reference_co2_volume_mixing_ratio: Reference CO2 volume mixing ratio
+            (mol/mol), at which the forcing is zero.
+
+    Returns:
+        Forcing in W m^-2, shape [...], positive when CO2 exceeds the
+        reference.
+    """
+    p0 = band_center_emission_pressure(co2_volume_mixing_ratio)
+    p0_reference = band_center_emission_pressure(
+        torch.full_like(co2_volume_mixing_ratio, reference_co2_volume_mixing_ratio)
+    )
+    # The difference of thicknesses is taken before weighting by the Planck
+    # function, so the forcing is not a small difference of two large fluxes.
+    lost_thickness = _emitting_thickness(
+        interface_pressure, p0_reference
+    ) - _emitting_thickness(interface_pressure, p0)
+    atmosphere = (
+        4.0
+        * SPECTROSCOPIC_DECAY
+        * (planck_flux_density(air_temperature) * lost_thickness).sum(dim=-1)
+    )
+    # ln(q / q_ref) = 2 ln(p_0(q_ref) / p_0(q))
+    surface = (
+        4.0
+        * SPECTROSCOPIC_DECAY
+        * (torch.log(p0_reference) - torch.log(p0))
+        * planck_flux_density(surface_temperature)
+    )
+    return atmosphere + surface
+
+
+def _emitting_thickness(
+    interface_pressure: torch.Tensor, emission_pressure: torch.Tensor
+) -> torch.Tensor:
+    """
+    Thickness in ln(p) of the part of each layer below an emission pressure.
+
+    Args:
+        interface_pressure: Layer interface pressures in Pa, shape
+            [..., n_layers + 1], ordered top to bottom.
+        emission_pressure: Pressure in Pa above which nothing emits to space,
+            shape [...].
+
+    Returns:
+        Thicknesses of shape [..., n_layers].
+    """
+    # Interfaces are limited to the emission pressure before the log because
+    # the model-top interface may be at zero pressure, where the log and its
+    # gradient are not finite.
+    log_p = torch.log(
+        torch.maximum(interface_pressure, emission_pressure.unsqueeze(-1))
+    )
+    return log_p[..., 1:] - log_p[..., :-1]
+
+
 @dataclasses.dataclass
 class CO2BandOLRInputConfig:
     """
-    Give the network a Step-derived estimate of the clear-sky outgoing
-    longwave flux in the CO2 band as an additional input channel.
+    Give the network a Step-derived clear-sky estimate from the CO2 band as
+    an additional input channel: the outgoing longwave flux in the band, or
+    the CO2 forcing relative to a reference concentration.
 
-    The band flux is computed each step from the step's input temperatures,
+    The quantity is computed each step from the step's input temperatures,
     surface pressure and CO2, so in a rollout it follows the predicted
     temperatures. It is normalized with ``mean`` and ``std`` and appended to
     the network's input channels under ``channel_name``; the step's
     ``in_names`` and data requirements are unchanged.
 
+    The band flux depends on every layer temperature. The forcing depends on
+    the surface temperature and on the layers between the band-center emission
+    pressures of the input and reference CO2 (the top layer alone, when both
+    lie within it), and is zero wherever CO2 equals the reference.
+
     The channel is absent for a sample when any input it is computed from is
     absent in the data. Input dropout treats it as a channel of its own:
-    dropping a source input does not drop the band flux.
+    dropping a source input does not drop it.
 
     Parameters:
-        mean: Mean of the band flux over training data, in W m^-2, used to
+        mean: Mean of the quantity over training data, in W m^-2, used to
             normalize the channel.
-        std: Standard deviation of the band flux over training data, in
+        std: Standard deviation of the quantity over training data, in
             W m^-2, used to normalize the channel.
+        quantity: "flux" for the outgoing longwave flux in the band, or
+            "forcing" for the reduction in that flux relative to its value
+            at ``reference_co2``.
+        reference_co2: CO2 volume mixing ratio (mol/mol) at which the forcing
+            is zero. Only used when ``quantity`` is "forcing".
         co2_name: Name of the CO2 volume mixing ratio (mol/mol) input.
         surface_temperature_name: Name of the surface temperature input.
         surface_pressure_name: Name of the surface pressure input.
         air_temperature_prefix: Prefix of the layer temperature inputs, which
             are named ``<prefix><k>`` for layer k, ordered top to bottom.
         band_half_width: Half-width of the spectral interval about the band
-            center, in cm^-1. Must exceed the half-width over which CO2 is
+            center, in cm^-1. Only used when ``quantity`` is "flux", as the
+            forcing does not depend on it. Must exceed the half-width over which CO2 is
             opaque, about 80 cm^-1 at 280 ppmv and 94 cm^-1 at 1120 ppmv for
             a 1000 hPa surface.
         channel_name: Name of the additional input channel. Must not be one
@@ -166,6 +264,8 @@ class CO2BandOLRInputConfig:
 
     mean: float
     std: float
+    quantity: Literal["flux", "forcing"] = "flux"
+    reference_co2: float = 280e-6
     co2_name: str = "global_mean_co2"
     surface_temperature_name: str = "surface_temperature"
     surface_pressure_name: str = "PRESsfc"
@@ -176,6 +276,10 @@ class CO2BandOLRInputConfig:
     def __post_init__(self):
         if self.std <= 0:
             raise ValueError(f"std must be positive, got {self.std}")
+        if self.reference_co2 <= 0:
+            raise ValueError(
+                f"reference_co2 must be positive, got {self.reference_co2}"
+            )
         if self.band_half_width <= 0:
             raise ValueError(
                 f"band_half_width must be positive, got {self.band_half_width}"
@@ -226,7 +330,7 @@ class CO2BandOLRInputConfig:
 
 
 class CO2BandOLRInput:
-    """Computes the normalized CO2-band flux given to the network."""
+    """Computes the normalized CO2-band quantity given to the network."""
 
     def __init__(
         self,
@@ -252,9 +356,9 @@ class CO2BandOLRInput:
 
     def channel_mask(self, data_mask: TensorMapping) -> dict[str, torch.Tensor]:
         """
-        Presence mask of the band flux channel, keyed by its channel name.
+        Presence mask of the derived channel, keyed by its channel name.
 
-        The flux is present for a sample only where every input it is
+        It is present for a sample only where every input it is
         computed from is present.
 
         Args:
@@ -272,18 +376,29 @@ class CO2BandOLRInput:
             return {}
         return {self._config.channel_name: torch.stack(source_masks).all(dim=0)}
 
-    def flux(self, input: TensorMapping) -> torch.Tensor:
-        """Band flux in W m^-2 from denormalized step inputs."""
+    def value(self, input: TensorMapping) -> torch.Tensor:
+        """The configured quantity in W m^-2 from denormalized step inputs."""
         surface_pressure = input[self._config.surface_pressure_name]
         coordinate = self._vertical_coordinate.to(str(surface_pressure.device))
         air_temperature = torch.stack(
             [input[name] for name in self._air_temperature_names], dim=-1
         )
+        surface_temperature = input[self._config.surface_temperature_name]
+        interface_pressure = coordinate.interface_pressure(surface_pressure)
+        co2 = input[self._config.co2_name]
+        if self._config.quantity == "forcing":
+            return co2_band_forcing(
+                air_temperature=air_temperature,
+                surface_temperature=surface_temperature,
+                interface_pressure=interface_pressure,
+                co2_volume_mixing_ratio=co2,
+                reference_co2_volume_mixing_ratio=self._config.reference_co2,
+            )
         return co2_band_olr(
             air_temperature=air_temperature,
-            surface_temperature=input[self._config.surface_temperature_name],
-            interface_pressure=coordinate.interface_pressure(surface_pressure),
-            co2_volume_mixing_ratio=input[self._config.co2_name],
+            surface_temperature=surface_temperature,
+            interface_pressure=interface_pressure,
+            co2_volume_mixing_ratio=co2,
             band_half_width=self._config.band_half_width,
         )
 
@@ -291,10 +406,10 @@ class CO2BandOLRInput:
         self, input: TensorMapping, data_mask: TensorMapping | None = None
     ) -> dict[str, torch.Tensor]:
         """
-        The normalized band flux, keyed by its input channel name.
+        The normalized quantity, keyed by its input channel name.
 
         Samples where a source variable is absent get a normalized value of
-        zero. The flux is not evaluated for them, so missing values (which
+        zero. The quantity is not evaluated for them, so missing values (which
         may be NaN) affect neither the result nor its gradients.
 
         Args:
@@ -305,12 +420,14 @@ class CO2BandOLRInput:
         name = self._config.channel_name
         present = self.channel_mask(data_mask) if data_mask is not None else {}
         if name not in present:
-            flux = self.flux(input)
-            return {name: (flux - self._config.mean) / self._config.std}
+            value = self.value(input)
+            return {name: (value - self._config.mean) / self._config.std}
         mask = present[name]
         sources = {source: input[source][mask] for source in self._source_names}
-        flux = self.flux(sources)
+        value = self.value(sources)
         reference = input[self._config.surface_pressure_name]
-        normalized = torch.zeros(reference.shape, dtype=flux.dtype, device=flux.device)
-        normalized[mask] = (flux - self._config.mean) / self._config.std
+        normalized = torch.zeros(
+            reference.shape, dtype=value.dtype, device=value.device
+        )
+        normalized[mask] = (value - self._config.mean) / self._config.std
         return {name: normalized}

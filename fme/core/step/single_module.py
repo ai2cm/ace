@@ -116,8 +116,9 @@ class SingleModuleStepConfig(StepConfigABC):
             from fields before normalization and restoring them after
             denormalization. Supports shared (single reference field) or
             per-channel removal, with optional extra input channels.
-        co2_band_olr_input: Optional Step-derived, normalized estimate of the
-            clear-sky outgoing longwave flux in the CO2 band, given to the
+        co2_band_olr_input: Optional Step-derived, normalized clear-sky
+            estimate of the outgoing longwave flux in the CO2 band, or of the
+            CO2 forcing relative to a reference concentration, given to the
             network as an additional input channel. See
             ``CO2BandOLRInputConfig``.
         input_dropout: Optional training-time input channel dropout. When set,
@@ -530,7 +531,7 @@ class SingleModuleStep(StepABC):
         input_dropout_mask = self._draw_input_dropout_mask()
         data_mask = args.data_mask
         if data_mask is not None and self._co2_band_olr_input is not None:
-            # The band flux is absent wherever one of its source inputs is,
+            # The derived channel is absent wherever one of its source inputs is,
             # so it is zeroed and flagged in the channel mask like them.
             data_mask = {
                 **data_mask,
