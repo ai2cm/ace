@@ -132,13 +132,14 @@ def test_step_gives_network_the_normalized_flux_as_an_additional_channel():
     ] + config.air_temperature_names(8)
     derived = config.build(coordinate, names)
     shape = (2, 4, 8)
+    device = fme.get_device()
     input = {
-        "global_mean_co2": torch.full(shape, 400e-6),
-        "surface_temperature": 288.0 + torch.rand(shape),
-        "PRESsfc": torch.full(shape, 1.0e5),
+        "global_mean_co2": torch.full(shape, 400e-6, device=device),
+        "surface_temperature": 288.0 + torch.rand(shape, device=device),
+        "PRESsfc": torch.full(shape, 1.0e5, device=device),
     }
     for k, name in enumerate(config.air_temperature_names(8)):
-        input[name] = torch.full(shape, LAYER_TEMPERATURE[k])
+        input[name] = torch.full(shape, LAYER_TEMPERATURE[k], device=device)
     normalizer = StandardNormalizer(
         means={name: torch.tensor(0.0) for name in names},
         stds={name: torch.tensor(1.0) for name in names},
