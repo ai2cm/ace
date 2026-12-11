@@ -23,6 +23,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+from fme.core.adamw_only import mark_adamw_only
 from fme.core.benchmark.timer import Timer, NullTimer
 from fme.core.models.conditional_sfno.lora import LoRAConv2d
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
@@ -203,6 +204,20 @@ class ConditionalLayerNorm(nn.Module):
         else:
             self.W_scale_pos = None
             self.W_bias_pos = None
+        # zero-initialized, so Muon's unit-scale first step would move them
+        # off zero
+        for projection in (
+            self.W_scale,
+            self.W_bias,
+            self.W_scale_labels,
+            self.W_bias_labels,
+            self.W_scale_2d,
+            self.W_bias_2d,
+            self.W_scale_pos,
+            self.W_bias_pos,
+        ):
+            if projection is not None:
+                mark_adamw_only(projection)
         if global_layer_norm:
             self.norm = nn.LayerNorm(
                 (self.n_channels, img_shape[0], img_shape[1]),

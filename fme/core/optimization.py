@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import itertools
+import logging
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeAlias
@@ -9,6 +10,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from fme.core.adamw_only import is_adamw_only
 from fme.core.device import get_device
 from fme.core.generics.optimization import OptimizationABC
 from fme.core.muon import ADJUST_LR_FNS as MUON_ADJUST_LR_FNS
@@ -90,43 +92,93 @@ _MUON_KWARGS = frozenset(
 )
 
 
+MuonParameterSelection: TypeAlias = Literal["module_type", "ndim"]
+
+_MUON_MODULE_TYPES = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)
+
+
+def _named_parameters(
+    modules: Iterable[nn.Module],
+) -> list[tuple[str, torch.nn.Parameter]]:
+    return [
+        (f"{i}.{name}", param)
+        for i, module in enumerate(modules)
+        for name, param in module.named_parameters()
+    ]
+
+
+def _muon_weight_ids(modules: Iterable[nn.Module]) -> set[int]:
+    """Ids of the weights of Linear and Conv modules not marked AdamW-only."""
+    return {
+        id(submodule.weight)
+        for module in modules
+        for submodule in module.modules()
+        if isinstance(submodule, _MUON_MODULE_TYPES) and not is_adamw_only(submodule)
+    }
+
+
 def _split_muon_parameters(
-    named_parameters: Iterable[tuple[str, torch.nn.Parameter]],
+    modules: Sequence[nn.Module],
     adamw_names: Sequence[str],
+    selection: MuonParameterSelection = "module_type",
 ) -> tuple[
     list[torch.nn.Parameter],
     list[SpectralFilterParameter],
     list[torch.nn.Parameter],
 ]:
-    """Split parameters into (Muon, spectral Muon, AdamW) lists.
+    """Split the modules' parameters into (Muon, spectral Muon, AdamW) lists.
 
     Parameters whose name contains one of ``adamw_names`` go to AdamW.
     Of the rest, :class:`SpectralFilterParameter` instances go to spectral
-    Muon, other parameters with ``ndim >= 2`` to Muon, and all others to
-    AdamW.
+    Muon. With ``selection="module_type"``, the weights of ``nn.Linear`` and
+    ``nn.Conv1d/2d/3d`` modules not marked with
+    :func:`fme.core.adamw_only.mark_adamw_only` go to Muon; with
+    ``selection="ndim"``, every other parameter with ``ndim >= 2`` does.
+    All remaining parameters go to AdamW.
 
     Raises:
         ValueError: If an entry of ``adamw_names`` matches no parameter name.
     """
+    if selection == "module_type":
+        muon_weight_ids = _muon_weight_ids(modules)
+
+        def is_muon_matrix(param: torch.nn.Parameter) -> bool:
+            return id(param) in muon_weight_ids
+
+    else:
+
+        def is_muon_matrix(param: torch.nn.Parameter) -> bool:
+            return param.ndim >= 2
+
     muon_params: list[torch.nn.Parameter] = []
     spectral_params: list[SpectralFilterParameter] = []
     adamw_params: list[torch.nn.Parameter] = []
+    adamw_matrix_names: list[str] = []
     unmatched = set(adamw_names)
-    for name, param in named_parameters:
+    for name, param in _named_parameters(modules):
         matches = {pattern for pattern in adamw_names if pattern in name}
         unmatched -= matches
-        if matches:
-            adamw_params.append(param)
-        elif isinstance(param, SpectralFilterParameter):
+        if not matches and isinstance(param, SpectralFilterParameter):
             spectral_params.append(param)
-        elif param.ndim >= 2:
+        elif not matches and is_muon_matrix(param):
             muon_params.append(param)
         else:
             adamw_params.append(param)
+            if param.ndim >= 2:
+                adamw_matrix_names.append(name)
     if unmatched:
         raise ValueError(
             "OptimizationConfig.adamw_names entries matched no parameter "
             f"name: {sorted(unmatched)}"
+        )
+    logging.info(
+        f"Muon parameter split ({selection!r} selection): "
+        f"{len(muon_params)} Muon, {len(spectral_params)} spectral Muon, "
+        f"{len(adamw_params)} AdamW parameters."
+    )
+    if adamw_matrix_names:
+        logging.info(
+            f"Parameters with ndim >= 2 updated with AdamW: {adamw_matrix_names}"
         )
     return muon_params, spectral_params, adamw_params
 
@@ -150,14 +202,15 @@ def _default_foreach(
 
 def _build_optimizer(
     optimizer_type: Literal["Adam", "FusedAdam", "AdamW", "Muon"],
-    named_parameters: Iterable[tuple[str, torch.nn.Parameter]],
+    modules: Sequence[nn.Module],
     lr: float,
     kwargs: Mapping[str, Any],
     adamw_names: Sequence[str] = (),
+    muon_parameter_selection: MuonParameterSelection = "module_type",
 ) -> torch.optim.Optimizer:
     if optimizer_type == "Muon":
         muon_params, spectral_params, adamw_params = _split_muon_parameters(
-            named_parameters, adamw_names
+            modules, adamw_names, muon_parameter_selection
         )
         return Muon(
             muon_params,
@@ -166,7 +219,7 @@ def _build_optimizer(
             spectral_params=spectral_params,
             **kwargs,
         )
-    parameters = [param for _, param in named_parameters]
+    parameters = [param for module in modules for param in module.parameters()]
     if optimizer_type in ("Adam", "AdamW"):
         kwargs = _default_foreach(parameters, kwargs)
     if optimizer_type == "FusedAdam":
@@ -407,20 +460,17 @@ class OptimizationConfig:
     Configuration for optimization.
 
     Parameters:
-        optimizer_type: The type of optimizer to use. ``"Muon"`` updates every
-            parameter with ``ndim >= 2`` (conv kernels are flattened to
-            ``(out_channels, -1)``) with Muon's orthogonalized momentum, and
-            all other parameters (biases, norm affines) plus those selected
-            by ``adamw_names`` with AdamW, in a separate parameter group.
-            Spectral filter weights
+        optimizer_type: The type of optimizer to use. ``"Muon"`` updates the
+            matrix parameters chosen by ``muon_parameter_selection`` (conv
+            kernels are flattened to ``(out_channels, -1)``) with Muon's
+            orthogonalized momentum, and all other parameters plus those
+            selected by ``adamw_names`` with AdamW, in a separate parameter
+            group. Spectral filter weights
             (:class:`fme.core.spectral_filter_parameter.SpectralFilterParameter`,
             used by the SFNO implementations) not selected by ``adamw_names``
             get a third group, which orthogonalizes each spectral mode's
             complex channel matrix separately instead of flattening the
             weight.
-            Grouping is by ``ndim`` alone, so a norm affine over several
-            dimensions (e.g. ``LayerNorm([C, H, W])``) goes to Muon unless
-            listed in ``adamw_names``.
         lr: The learning rate. For Muon, the Muon group's learning rate; the
             AdamW group's is ``kwargs["adamw_lr"]``. The logged learning rate
             and LR tuning act on the first (Muon) group, and LR tuning
@@ -441,7 +491,21 @@ class OptimizationConfig:
             ``"0.module.film.W_scale.weight"``) whose matrix parameters are
             routed to the AdamW group instead of Muon, e.g. zero-initialized
             projections that Muon's unit-scale first step would move off
-            zero. Every entry must match at least one parameter.
+            zero. Every entry must match at least one parameter. Not needed
+            for the projections models mark with
+            :func:`fme.core.adamw_only.mark_adamw_only` under the
+            ``"module_type"`` selection.
+        muon_parameter_selection: Muon only. Which parameters (other than
+            spectral filter weights and ``adamw_names``) Muon updates.
+            ``"module_type"``: the ``weight`` of each ``nn.Linear`` and
+            ``nn.Conv1d/2d/3d`` module not marked with
+            :func:`fme.core.adamw_only.mark_adamw_only`, so raw parameters
+            (positional embeddings, norm affines, filter biases, custom
+            layers' weights) use AdamW. ``"ndim"``: every parameter with
+            ``ndim >= 2``, ignoring the marks; this was the only rule
+            before ``"module_type"`` was added, so resuming a Muon
+            optimizer state saved under it needs ``"ndim"`` (with the same
+            ``adamw_names``).
         enable_automatic_mixed_precision: Whether to use automatic mixed
             precision.
         scheduler: The type of scheduler to use. If none is given, no scheduler
@@ -487,6 +551,7 @@ class OptimizationConfig:
     )
     resume_optimizer_ckpt_path: str | None = None
     adamw_names: list[str] = dataclasses.field(default_factory=list)
+    muon_parameter_selection: MuonParameterSelection = "module_type"
 
     def __post_init__(self):
         if self.optimizer_type == "FusedAdam":
@@ -512,11 +577,18 @@ class OptimizationConfig:
                     "Muon requires kwargs['adamw_lr'], the learning rate of "
                     "its AdamW parameter group."
                 )
-        elif len(self.adamw_names) > 0:
-            raise ValueError(
-                "adamw_names is only used with optimizer_type='Muon', got "
-                f"optimizer_type={self.optimizer_type!r}."
-            )
+        else:
+            if len(self.adamw_names) > 0:
+                raise ValueError(
+                    "adamw_names is only used with optimizer_type='Muon', got "
+                    f"optimizer_type={self.optimizer_type!r}."
+                )
+            if self.muon_parameter_selection != "module_type":
+                raise ValueError(
+                    "muon_parameter_selection is only used with "
+                    "optimizer_type='Muon', got "
+                    f"optimizer_type={self.optimizer_type!r}."
+                )
 
     @property
     def has_lr_schedule(self) -> bool:
@@ -526,17 +598,13 @@ class OptimizationConfig:
         return self.scheduler.type is not None
 
     def build(self, modules: torch.nn.ModuleList, max_epochs: int) -> Optimization:
-        named_parameters = [
-            (f"{i}.{name}", param)
-            for i, module in enumerate(modules)
-            for name, param in module.named_parameters()
-        ]
         optimizer = _build_optimizer(
             self.optimizer_type,
-            named_parameters,
+            list(modules),
             self.lr,
             self.kwargs,
             adamw_names=self.adamw_names,
+            muon_parameter_selection=self.muon_parameter_selection,
         )
         scheduler = self.scheduler.build(optimizer, max_epochs)
         optimization = Optimization(

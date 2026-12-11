@@ -547,12 +547,20 @@ def is_muon_state_dict(state_dict: Mapping[str, Any]) -> bool:
     return any(_MUON_FLAG in g for g in state_dict.get("param_groups", []))
 
 
+_SELECTION_HINT = (
+    " If the state was saved under the older ndim-based parameter selection, "
+    "set OptimizationConfig.muon_parameter_selection to 'ndim' (with the same "
+    "adamw_names) to resume it; otherwise start the optimizer state fresh "
+    "instead of resuming it."
+)
+
+
 def check_muon_state_dict_compatible(
     optimizer: torch.optim.Optimizer, state_dict: Mapping[str, Any]
 ) -> None:
     """Raise if ``state_dict`` cannot be loaded into ``optimizer`` because one
     is a Muon optimizer and the other is not, or their Muon/AdamW group layout
-    differs.
+    or group membership differs.
 
     ``torch.optim.Optimizer.load_state_dict`` only checks group and parameter
     counts, so without this check e.g. an AdamW state could be loaded into a
@@ -593,6 +601,29 @@ def check_muon_state_dict_compatible(
             raise ValueError(
                 "Muon optimizer state has a different group layout "
                 f"(flags {saved_flags}) than the current optimizer "
-                f"({current_flags}).{hint} Start the optimizer state fresh "
-                "instead of resuming it."
+                f"({current_flags}).{hint}{_SELECTION_HINT}"
             )
+        saved_sizes = [len(g["params"]) for g in state_dict["param_groups"]]
+        current_sizes = [len(g["params"]) for g in optimizer.param_groups]
+        if saved_sizes != current_sizes or _buffer_shapes_differ(optimizer, state_dict):
+            raise ValueError(
+                "Muon optimizer state assigns parameters to its groups "
+                f"differently (group sizes {saved_sizes}) than the current "
+                f"optimizer ({current_sizes}).{_SELECTION_HINT}"
+            )
+
+
+def _buffer_shapes_differ(
+    optimizer: torch.optim.Optimizer, state_dict: Mapping[str, Any]
+) -> bool:
+    """Whether a saved per-parameter buffer's shape differs from the shape of
+    the current parameter at the same group position.
+    """
+    saved_state = state_dict.get("state", {})
+    for group, saved_group in zip(optimizer.param_groups, state_dict["param_groups"]):
+        for param, saved_id in zip(group["params"], saved_group["params"]):
+            state = saved_state.get(saved_id, {})
+            for key in ("momentum_buffer", "exp_avg"):
+                if key in state and state[key].shape != param.shape:
+                    return True
+    return False

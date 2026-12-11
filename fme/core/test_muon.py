@@ -1,4 +1,5 @@
 import copy
+import logging
 import math
 from typing import Any
 
@@ -9,7 +10,8 @@ import torch.nn as nn
 
 import fme
 from fme.core import muon as fme_muon
-from fme.core.muon import Muon
+from fme.core.adamw_only import mark_adamw_only
+from fme.core.muon import Muon, check_muon_state_dict_compatible
 from fme.core.optimization import Optimization, OptimizationConfig
 from fme.core.scheduler import SchedulerConfig
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
@@ -96,6 +98,106 @@ def test_muon_adamw_names_unmatched_raises():
         _build(model, _muon_config(adamw_names=["W_scale", "not_a_param"]))
 
 
+class _MixedNet(nn.Module):
+    """Layer weights, raw matrices and a marked zero-initialized projection."""
+
+    def __init__(self):
+        super().__init__()
+        self.linear = nn.Linear(4, 6)
+        self.conv1d = nn.Conv1d(2, 3, kernel_size=3)
+        self.conv3d = nn.Conv3d(2, 3, kernel_size=1, bias=False)
+        self.raw = nn.Parameter(torch.randn(3, 4))
+        self.norm = nn.LayerNorm([2, 3])
+        self.film = nn.Linear(4, 6, bias=False)
+        nn.init.zeros_(self.film.weight)
+        mark_adamw_only(self.film)
+
+
+def _group_names(model: nn.Module, optimization: Optimization) -> set[str]:
+    """Names of the parameters in the Muon groups."""
+    muon, _ = _group_ids(optimization)
+    return {name for name, p in model.named_parameters() if id(p) in muon}
+
+
+def test_module_type_selection():
+    model = _MixedNet().to(fme.get_device())
+    optimization = _build(model, _muon_config())
+    assert _group_names(model, optimization) == {
+        "linear.weight",
+        "conv1d.weight",
+        "conv3d.weight",
+    }
+
+
+def test_ndim_selection_ignores_adamw_only_mark():
+    model = _MixedNet().to(fme.get_device())
+    optimization = _build(model, _muon_config(muon_parameter_selection="ndim"))
+    assert _group_names(model, optimization) == {
+        "linear.weight",
+        "conv1d.weight",
+        "conv3d.weight",
+        "raw",
+        "norm.weight",
+        "norm.bias",
+        "film.weight",
+    }
+
+
+def test_adamw_names_overrides_module_type_selection():
+    model = _MixedNet().to(fme.get_device())
+    optimization = _build(model, _muon_config(adamw_names=["conv"]))
+    assert _group_names(model, optimization) == {"linear.weight"}
+
+
+def test_adamw_only_mark_survives_deepcopy():
+    model = copy.deepcopy(_MixedNet()).to(fme.get_device())
+    optimization = _build(model, _muon_config())
+    assert "film.weight" not in _group_names(model, optimization)
+
+
+def test_muon_logs_parameter_split(caplog):
+    model = _MixedNet().to(fme.get_device())
+    with caplog.at_level(logging.INFO):
+        _build(model, _muon_config())
+    assert "3 Muon, 0 spectral Muon, 6 AdamW parameters" in caplog.text
+    assert "['0.raw', '0.norm.weight', '0.norm.bias', '0.film.weight']" in (caplog.text)
+
+
+@pytest.mark.parametrize("finetune", [False, True])
+def test_load_ndim_selection_state_into_module_type_raises(finetune: bool):
+    """A state saved under the "ndim" selection has a different group
+    membership, and the error names the option that restores it."""
+    torch.manual_seed(0)
+    ndim_config = _muon_config(muon_parameter_selection="ndim")
+    model = _MixedNet().to(fme.get_device())
+    optimization = _build(model, ndim_config)
+    for p in model.parameters():
+        p.grad = torch.randn_like(p)
+    optimization.optimizer.step()
+    saved_state = copy.deepcopy(optimization.get_state())
+
+    optimization2 = _build(_MixedNet().to(fme.get_device()), _muon_config())
+    with pytest.raises(ValueError, match="muon_parameter_selection"):
+        if finetune:
+            optimization2.load_optimizer_state_for_finetuning(saved_state)
+        else:
+            optimization2.load_state(saved_state)
+    optimization3 = _build(_MixedNet().to(fme.get_device()), ndim_config)
+    optimization3.load_state(saved_state)
+
+
+def test_muon_state_with_swapped_members_raises():
+    """Equal group sizes are not enough: a buffer whose shape differs from the
+    parameter at its position means the membership changed."""
+    a = nn.Parameter(torch.randn(3, 4))
+    b = nn.Parameter(torch.randn(5, 4))
+    saved = Muon([a], [b], lr=0.02)
+    a.grad, b.grad = torch.randn_like(a), torch.randn_like(b)
+    saved.step()
+    with pytest.raises(ValueError, match="muon_parameter_selection"):
+        check_muon_state_dict_compatible(Muon([b], [a], lr=0.02), saved.state_dict())
+
+
 def test_muon_requires_matrix_parameter():
     model = nn.LayerNorm(4).to(fme.get_device())
     with pytest.raises(ValueError, match="at least one parameter with ndim >= 2"):
@@ -111,6 +213,8 @@ def test_muon_config_validation():
         _muon_config(kwargs={"adamw_lr": 1e-3, "adjust_lr_fn": "spectral"})
     with pytest.raises(ValueError, match="only used with optimizer_type='Muon'"):
         OptimizationConfig(optimizer_type="AdamW", adamw_names=["W_scale"])
+    with pytest.raises(ValueError, match="only used with optimizer_type='Muon'"):
+        OptimizationConfig(optimizer_type="AdamW", muon_parameter_selection="ndim")
 
 
 def test_muon_hyperparameters_from_kwargs():
