@@ -34,7 +34,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPATH = {
     "2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023-cm4vars.zarr": "2026-11-29-ufs-replay-ocean-1deg-19level-1980-2023-cm4vars.zarr",
     "2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr": "2026-11-29-era5-1deg-6h-ufs-coupled-fractions-1980-2025.zarr",
-    "2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr": "2026-12-11-ufs-replay-sst-atmos-forcing-1deg-6h-1980-2023.zarr",
+    "2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr": "2026-12-11-ufs-replay-sst-atmos-forcing-1deg-6h-1980-2023-v2.zarr",
 }
 STAMPS = pd.date_range("1980-01-09T18:00:00", "2023-10-10T18:00:00", freq="5D")
 assert pd.Timestamp("1994-01-05T18:00:00") in STAMPS and len(STAMPS) == 3197
