@@ -88,6 +88,17 @@ class MultiCallStepConfig(StepConfigABC):
             self.config.validate(
                 self.wrapped_step.input_names, self.wrapped_step.output_names
             )
+            # A multi-called output borrows its base variable's normalization
+            # and loss treatment, so the base must be a loss variable of the
+            # wrapped step (e.g. not a derived output excluded from the loss).
+            wrapped_loss_names = set(self.wrapped_step.loss_names)
+            for name in self.config.output_names:
+                if name not in wrapped_loss_names:
+                    raise ValueError(
+                        f"multi-call output name '{name}' is not a loss variable "
+                        "of the wrapped step (it may be a derived output); only "
+                        "loss variables can be multi-called."
+                    )
         if self.config is None and self.include_multi_call_in_loss:
             raise ValueError("include_multi_call_in_loss is True, but config is None")
 
@@ -192,7 +203,12 @@ class MultiCallStepConfig(StepConfigABC):
     @property
     def loss_names(self) -> list[str]:
         if self.include_multi_call_in_loss:
-            return sorted(self.output_names)
+            # Start from the wrapped step's loss names, not its output names,
+            # so outputs it excludes from the loss (e.g. derived outputs) stay
+            # excluded.
+            return sorted(
+                set(self.wrapped_step.loss_names).union(self._multi_call_outputs)
+            )
         else:
             return self.wrapped_step.loss_names
 

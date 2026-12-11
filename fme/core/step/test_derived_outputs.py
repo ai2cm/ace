@@ -21,6 +21,7 @@ from fme.core.step.derived_outputs import (
     DerivedOutputsConfig,
     QFromRelativeHumidityConfig,
 )
+from fme.core.step.multi_call import MultiCallConfig, MultiCallStepConfig
 from fme.core.step.single_module import (
     SingleModuleStep,
     SingleModuleStepConfig,
@@ -472,3 +473,51 @@ def test_default_derived_outputs_unchanged():
     step = _get_step(config)
     output = step.step(_step_args(step)).output
     assert "specific_total_water_0" not in output
+
+
+def _multi_call_config(
+    rh_levels: list[int], output_names: list[str], include_multi_call_in_loss: bool
+) -> MultiCallStepConfig:
+    config = _config(rh_levels)
+    # multi-called variants take their own stats in the loss normalizer
+    network = config.normalization.network
+    assert network is not None
+    means, stds = dict(network.means), dict(network.stds)
+    for name in output_names:
+        if name in means:
+            means[f"{name}_doubled"] = means[name]
+            stds[f"{name}_doubled"] = stds[name]
+    config.normalization = dataclasses.replace(
+        config.normalization,
+        network=dataclasses.replace(network, means=means, stds=stds),
+    )
+    return MultiCallStepConfig(
+        wrapped_step=StepSelector(
+            type="single_module", config=dataclasses.asdict(config)
+        ),
+        config=MultiCallConfig(
+            forcing_name="DSWRFtoa",
+            forcing_multipliers={"_doubled": 2.0},
+            output_names=output_names,
+        ),
+        include_multi_call_in_loss=include_multi_call_in_loss,
+    )
+
+
+@pytest.mark.parametrize("include_multi_call_in_loss", [True, False])
+def test_q_from_rh_multi_call_loss_names_exclude_derived(
+    include_multi_call_in_loss: bool,
+):
+    config = _multi_call_config([0], ["ULWRFtoa"], include_multi_call_in_loss)
+    assert "specific_total_water_0" in config.output_names
+    assert "specific_total_water_0" not in config.loss_names
+    assert ("ULWRFtoa_doubled" in config.loss_names) == include_multi_call_in_loss
+    # every loss variable must be normalizable, or the loss packer fails
+    assert set(config.loss_names) <= set(config.get_loss_normalizer().means)
+    step = config.get_step(_dataset_info(), init_weights=lambda _: None)
+    assert "specific_total_water_0" not in step.loss_names
+
+
+def test_q_from_rh_multi_call_of_derived_output_raises():
+    with pytest.raises(ValueError, match="not a loss variable of the wrapped step"):
+        _multi_call_config([0], ["specific_total_water_0"], True)
