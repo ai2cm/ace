@@ -40,7 +40,7 @@ launch() {  # job name, config file
   echo "$out" | grep -qm1 "beaker.org/ex/" && echo "launched $JOB: $(echo "$out" | grep -om1 'https://beaker.org/ex/[A-Z0-9]*')" || { echo "FAILED $JOB: $(echo "$out" | tail -3)"; return 1; }
 }
 if [ -n "$HINDCAST_YEARS" ]; then
-  for Y in $HINDCAST_YEARS; do launch "samudra-ufs1deg-era5-${NAME}-hindcast-${Y}" "coupled-evaluator-config-ufs1deg-era5-hindcast-${Y}-singleckpt${CFG_SUFFIX}.yaml"; done
+  for Y in $HINDCAST_YEARS; do launch "samudra-ufs1deg-era5-${NAME}-${KIND:-hindcast}-${Y}" "coupled-evaluator-config-ufs1deg-era5-${KIND:-hindcast}-${Y}-singleckpt${CFG_SUFFIX}.yaml"; done
 else
   launch "samudra-ufs1deg-era5-${NAME}-${RUN_LABEL:-fullrecord-1994}" "$CFG"
 fi
