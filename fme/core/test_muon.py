@@ -160,7 +160,7 @@ def test_muon_logs_parameter_split(caplog):
     with caplog.at_level(logging.INFO):
         _build(model, _muon_config())
     assert "3 Muon, 0 spectral Muon, 6 AdamW parameters" in caplog.text
-    assert "['0.raw', '0.norm.weight', '0.norm.bias', '0.film.weight']" in (caplog.text)
+    assert "['0.raw', '0.norm.weight', '0.norm.bias', '0.film.weight']" in caplog.text
 
 
 @pytest.mark.parametrize("finetune", [False, True])
