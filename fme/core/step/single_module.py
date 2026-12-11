@@ -22,6 +22,7 @@ from fme.core.optimization import NullOptimization
 from fme.core.packer import Packer
 from fme.core.registry import CorrectorSelector, ModuleSelector
 from fme.core.step.args import StepArgs
+from fme.core.step.derived_outputs import DerivedOutputsConfig, QFromRelativeHumidity
 from fme.core.step.global_mean_removal import (
     GlobalMeanRemoval,
     GlobalMeanRemovalConfigUnion,
@@ -124,6 +125,11 @@ class SingleModuleStepConfig(StepConfigABC):
             or the trailing steps under
             ``evaluate_all_steps``) run unmasked, as does inference
             (eval mode).
+        derived_outputs: Optional diagnostic outputs derived deterministically
+            from the network outputs before the corrector runs, e.g.
+            specific total water from prognostic relative humidity. Derived
+            names are outputs (written, aggregated, read by the corrector)
+            but not network channels, not normalized, and not in the loss.
     """
 
     builder: ModuleSelector
@@ -141,6 +147,7 @@ class SingleModuleStepConfig(StepConfigABC):
     include_channel_mask_inputs: bool = False
     global_mean_removal: GlobalMeanRemovalConfigUnion | None = None
     input_dropout: VariableMaskingConfig | None = None
+    derived_outputs: DerivedOutputsConfig | None = None
 
     def __post_init__(self):
         self.crps_training = None  # unused, kept for backwards compatibility
@@ -200,13 +207,42 @@ class SingleModuleStepConfig(StepConfigABC):
                     raise ValueError(
                         f"secondary_diagnostic_name is an output variable: '{name}'"
                     )
+        if self.derived_outputs is not None:
+            self.derived_outputs.validate_names(self.in_names, self.out_names)
+            secondary_names = (
+                self.secondary_decoder.secondary_diagnostic_names
+                if self.secondary_decoder is not None
+                else []
+            )
+            for name in self.derived_outputs.derived_names:
+                if name in secondary_names:
+                    raise ValueError(
+                        f"derived output '{name}' is also a secondary diagnostic name"
+                    )
+            if self.derived_outputs.q_from_rh is not None and isinstance(
+                self.corrector, AtmosphereCorrectorConfig
+            ):
+                rh_names = set(self.derived_outputs.q_from_rh.relative_humidity_names)
+                forced = rh_names.intersection(self.corrector.force_positive_names)
+                if forced:
+                    raise ValueError(
+                        "corrector.force_positive_names cannot include relative "
+                        f"humidity derived by derived_outputs.q_from_rh: "
+                        f"{sorted(forced)}; force the derived "
+                        "specific_total_water_<k> positive instead"
+                    )
 
     @property
     def n_ic_timesteps(self) -> int:
         return 1
 
     def get_state(self):
-        return dataclasses.asdict(self)
+        state = dataclasses.asdict(self)
+        if state["derived_outputs"] is None:
+            # Omitted when unset so checkpoints match those written before the
+            # option existed.
+            del state["derived_outputs"]
+        return state
 
     def get_loss_normalizer(
         self,
@@ -247,9 +283,20 @@ class SingleModuleStepConfig(StepConfigABC):
         return frozenset(config.names)
 
     @property
+    def _derived_names(self) -> frozenset[str]:
+        """Diagnostic outputs derived in the step, not by the network."""
+        if self.derived_outputs is None:
+            return frozenset()
+        return frozenset(self.derived_outputs.derived_names)
+
+    @property
     def _normalize_names(self) -> frozenset[str]:
-        """Names of variables which require normalization. I.e. inputs/outputs."""
-        return frozenset(set(self.in_names).union(self.output_names))
+        """Names of variables which require normalization. I.e. network
+        inputs/outputs; step-derived outputs are excluded.
+        """
+        return frozenset(
+            set(self.in_names).union(self.output_names).difference(self._derived_names)
+        )
 
     @property
     def input_names(self) -> frozenset[str]:
@@ -278,7 +325,9 @@ class SingleModuleStepConfig(StepConfigABC):
             if self.secondary_decoder is not None
             else []
         )
-        return frozenset(set(self.out_names).union(secondary_names))
+        return frozenset(
+            set(self.out_names).union(secondary_names).union(self._derived_names)
+        )
 
     @property
     def next_step_input_names(self) -> frozenset[str]:
@@ -290,7 +339,7 @@ class SingleModuleStepConfig(StepConfigABC):
 
     @property
     def loss_names(self) -> list[str]:
-        return sorted(self.output_names)
+        return sorted(self.output_names.difference(self._derived_names))
 
     @property
     def allow_missing_variables(self) -> bool:
@@ -334,12 +383,18 @@ class SingleModuleStepConfig(StepConfigABC):
         normalizer = self.normalization.get_network_normalizer(
             sorted(self._normalize_names)
         )
+        q_from_rh = (
+            self.derived_outputs.build_q_from_rh(dataset_info)
+            if self.derived_outputs is not None
+            else None
+        )
         return SingleModuleStep(
             config=self,
             dataset_info=dataset_info,
             corrector=corrector,
             normalizer=normalizer,
             init_weights=init_weights,
+            q_from_rh=q_from_rh,
         )
 
     def load(self):
@@ -361,6 +416,7 @@ class SingleModuleStep(StepABC):
         corrector: CorrectorABC,
         normalizer: StandardNormalizer,
         init_weights: Callable[[list[nn.Module]], None],
+        q_from_rh: QFromRelativeHumidity | None = None,
     ):
         """
         Args:
@@ -370,6 +426,8 @@ class SingleModuleStep(StepABC):
             normalizer: The normalizer to use.
             timestep: Timestep of the model.
             init_weights: Function to initialize the weights of the module.
+            q_from_rh: Derives specific total water from relative humidity in
+                each step, if configured.
         """
         super().__init__()
         if config.global_mean_removal is not None:
@@ -458,6 +516,7 @@ class SingleModuleStep(StepABC):
         self._timestep = dataset_info.timestep
 
         self._corrector = corrector
+        self._q_from_rh = q_from_rh
         self.in_names = config.in_names
         self.out_names = config.out_names
 
@@ -565,6 +624,7 @@ class SingleModuleStep(StepABC):
             global_mean_removal=self._global_mean_removal,
             data_mask=args.data_mask,
             stepper_state=args.stepper_state,
+            q_from_rh=self._q_from_rh,
         )
 
     def _draw_input_dropout_mask(self) -> TensorMapping | None:
@@ -730,6 +790,7 @@ def step_with_adjustments(
     global_mean_removal: GlobalMeanRemoval | None = None,
     data_mask: TensorMapping | None = None,
     stepper_state: StepperState | None = None,
+    q_from_rh: QFromRelativeHumidity | None = None,
 ) -> StepOutput:
     """
     Step the model forward one timestep given input data.
@@ -769,6 +830,11 @@ def step_with_adjustments(
             the corrector and any updates are written back into the returned
             ``StepperState``; the other fields (e.g. ``random_state``) pass
             through unchanged. Pass-through unchanged when no corrector is set.
+        q_from_rh: When set, ``specific_total_water_<k>`` is derived from the
+            output ``relative_humidity_<k>`` after denormalization (on the
+            autograd graph), the corrector sees it on every level, and
+            relative humidity is then recomputed from whatever the corrector
+            changed, before the ocean and prescribed-prognostic overwrites.
 
     Returns:
         A ``StepOutput`` carrying the denormalized data at the next time step,
@@ -804,16 +870,36 @@ def step_with_adjustments(
     if global_mean_removal is not None:
         assert gmr_state is not None
         output = global_mean_removal.inverse_transform(output, gmr_state)
+    if q_from_rh is not None:
+        output = q_from_rh.add_specific_total_water(output)
     diagnostics = CorrectorDiagnostics()
     if corrector is not None:
         corrector_state: CorrectorState | None = (
             stepper_state.corrector_state if stepper_state is not None else None
         )
-        result = corrector(input, output, next_step_input_data, corrector_state)
+        corrector_input = input
+        if q_from_rh is not None and q_from_rh.has_sources(input):
+            # The corrector reads specific total water on every level of the
+            # input too (e.g. the total water path tendency, the dry-air
+            # reference), so derive it there when the input carries the
+            # fields to do so.
+            corrector_input = q_from_rh.add_specific_total_water(input)
+        pre_corrector_output = output
+        result = corrector(
+            corrector_input, output, next_step_input_data, corrector_state
+        )
         output = result.corrected
         # The deltas stay on the autograd graph so a training loss can
         # differentiate through the correction.
         diagnostics = result.diagnostics
+        if q_from_rh is not None:
+            # Carry corrections to specific total water, temperature or
+            # surface pressure into the prognostic relative humidity. Done
+            # before the ocean/prescribed overwrites below, which then apply
+            # to the written-back fields as to any corrected field.
+            output, diagnostics = q_from_rh.write_back_relative_humidity(
+                output, pre_corrector_output, diagnostics
+            )
         if result.corrector_state is not None:
             # Preserve the incoming state's other fields (e.g. random_state)
             # rather than rebuilding from scratch, so StepperState stays
