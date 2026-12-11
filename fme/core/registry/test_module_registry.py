@@ -245,6 +245,7 @@ def get_noise_conditioned_sfno_module() -> tuple[ModuleSelector, Module]:
             "affine_norms": True,
             "label_embed_dim": 3,
             "clip_latent_global_means": True,
+            "pos_embed_rank": 2,
         },
     )
     module = selector.build(

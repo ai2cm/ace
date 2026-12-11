@@ -23,6 +23,7 @@ noise_type: isotropic
 normalize_big_skip: false
 num_layers: 4
 pos_embed: true
+pos_embed_rank: 2
 residual_filter_factor: 1
 spectral_lora_alpha: null
 spectral_lora_rank: 0
