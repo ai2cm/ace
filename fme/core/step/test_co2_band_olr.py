@@ -218,12 +218,15 @@ def test_flux_channel_is_masked_when_a_source_input_is_masked():
     data_mask = {"air_temperature_3": torch.tensor([False, True], device=device)}
     seen: list[torch.Tensor] = []
     step.modules[0].register_forward_pre_hook(lambda module, args: seen.append(args[0]))
-    with torch.no_grad():
-        step.step(
-            args=StepArgs(
-                input=input, next_step_input_data={}, labels=None, data_mask=data_mask
-            ),
-        )
+    input["PRESsfc"].requires_grad_(True)
+    output = step.step(
+        args=StepArgs(
+            input=input, next_step_input_data={}, labels=None, data_mask=data_mask
+        ),
+    ).output
+    output["surface_temperature"].sum().backward()
+    # the missing value must not reach the gradients of present inputs
+    assert torch.isfinite(input["PRESsfc"].grad).all()
     (network_input,) = seen
     names = step.in_packer.names
     flux = network_input[:, names.index("co2_band_olr")]

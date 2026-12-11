@@ -761,7 +761,9 @@ def step_with_adjustments(
     global_mean_removal: GlobalMeanRemoval | None = None,
     data_mask: TensorMapping | None = None,
     stepper_state: StepperState | None = None,
-    extra_normalized_inputs: Callable[[TensorMapping], TensorMapping] | None = None,
+    extra_normalized_inputs: (
+        Callable[[TensorMapping, TensorMapping | None], TensorMapping] | None
+    ) = None,
 ) -> StepOutput:
     """
     Step the model forward one timestep given input data.
@@ -802,8 +804,8 @@ def step_with_adjustments(
             ``StepperState``; the other fields (e.g. ``random_state``) pass
             through unchanged. Pass-through unchanged when no corrector is set.
         extra_normalized_inputs: Optional function mapping the denormalized
-            input to already-normalized tensors given to the network as
-            additional input channels.
+            input and ``data_mask`` to already-normalized tensors given to the
+            network as additional input channels.
 
     Returns:
         A ``StepOutput`` carrying the denormalized data at the next time step,
@@ -827,7 +829,7 @@ def step_with_adjustments(
     if extra_normalized_inputs is not None:
         # Step-derived channels are computed from the denormalized input and
         # arrive already normalized.
-        input_norm = {**input_norm, **extra_normalized_inputs(input)}
+        input_norm = {**input_norm, **extra_normalized_inputs(input, data_mask)}
     output_norm = network_calls(input_norm)
     if residual_names is not None:
         if residual_transform is not None:

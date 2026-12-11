@@ -142,6 +142,10 @@ class CO2BandOLRInputConfig:
     the network's input channels under ``channel_name``; the step's
     ``in_names`` and data requirements are unchanged.
 
+    The channel is absent for a sample when any input it is computed from is
+    absent in the data. Input dropout treats it as a channel of its own:
+    dropping a source input does not drop the band flux.
+
     Parameters:
         mean: Mean of the band flux over training data, in W m^-2, used to
             normalize the channel.
@@ -283,12 +287,30 @@ class CO2BandOLRInput:
             band_half_width=self._config.band_half_width,
         )
 
-    def extras_normalized(self, input: TensorMapping) -> dict[str, torch.Tensor]:
+    def extras_normalized(
+        self, input: TensorMapping, data_mask: TensorMapping | None = None
+    ) -> dict[str, torch.Tensor]:
         """
         The normalized band flux, keyed by its input channel name.
 
+        Samples where a source variable is absent get a normalized value of
+        zero. The flux is not evaluated for them, so missing values (which
+        may be NaN) affect neither the result nor its gradients.
+
         Args:
-            input: Denormalized step inputs.
+            input: Denormalized step inputs, with batch as the first dimension.
+            data_mask: Per-variable boolean masks of shape [batch], where
+                False marks a sample's variable as absent.
         """
-        normalized = (self.flux(input) - self._config.mean) / self._config.std
-        return {self._config.channel_name: normalized}
+        name = self._config.channel_name
+        present = self.channel_mask(data_mask) if data_mask is not None else {}
+        if name not in present:
+            flux = self.flux(input)
+            return {name: (flux - self._config.mean) / self._config.std}
+        mask = present[name]
+        sources = {source: input[source][mask] for source in self._source_names}
+        flux = self.flux(sources)
+        reference = input[self._config.surface_pressure_name]
+        normalized = torch.zeros(reference.shape, dtype=flux.dtype, device=flux.device)
+        normalized[mask] = (flux - self._config.mean) / self._config.std
+        return {name: normalized}
