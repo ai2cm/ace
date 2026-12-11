@@ -5,6 +5,7 @@ configs used to carry."""
 
 import dataclasses
 import datetime
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -12,12 +13,30 @@ import torch
 import torch.nn as nn
 
 import fme.ace  # noqa: F401  (registers the architectures)
+from fme.ace.models.healpix.healpix_blocks import (
+    AvgPoolDownsamplingBlockConfig,
+    BasicConvBlockConfig,
+    ConvNeXtBlockConfig,
+    TransposedConvUpsampleBlockConfig,
+)
+from fme.ace.models.healpix.healpix_decoder import UNetDecoderConfig
+from fme.ace.models.healpix.healpix_encoder import UNetEncoderConfig
+from fme.ace.registry.hpx import HEALPixUNetBuilder
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
 from fme.core.grouped_weight_parameter import GroupedWeightParameter
-from fme.core.optimization import _muon_weight_ids, _split_muon_parameters
+from fme.core.muon_selection import is_muon_weight
+from fme.core.optimization import (
+    _MUON_CONV_TYPES,
+    _muon_weight_groups,
+    _split_muon_parameters,
+)
 from fme.core.registry.module import ModuleSelector
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
+from fme.downscaling.modules.diffusion_registry import (
+    UNetDiffusionSong,
+    UNetDiffusionSongv2,
+)
 
 # the adamw_names list Muon configs carried under the former ndim >= 2 rule
 STANDARD_ADAMW_NAMES = (
@@ -45,14 +64,43 @@ _LOCAL_NET = dict(
     context_pos_embed_dim=4,
 )
 
-# tau is a raw matrix; the others are zero-initialized projections marked
-# AdamW-only
-SWIN_CHANGED = (
-    "attn.tau",
-    "cpb_mlp.2.weight",
-    "adaln_scalar.1.weight",
-    "adaln_labels.1.weight",
+# ConditionalLayerNorm and FiLM projection weights, which the standard
+# adamw_names sent to AdamW
+CONDITIONAL_NORM = tuple(
+    f"W_{kind}{suffix}.weight"
+    for kind in ("scale", "bias")
+    for suffix in ("", "_2d", "_pos", "_labels")
 )
+
+_UNET: dict[str, Any] = dict(
+    model_channels=4,
+    channel_mult=[1, 2],
+    num_blocks=1,
+    attn_resolutions=[8],
+)
+
+
+def _healpix_unet() -> nn.Module:
+    encoder = UNetEncoderConfig(
+        conv_block=ConvNeXtBlockConfig(),
+        down_sampling_block=AvgPoolDownsamplingBlockConfig(pooling=2),
+        n_channels=[8, 16],
+        n_layers=[1, 1],
+    )
+    decoder = UNetDecoderConfig(
+        conv_block=ConvNeXtBlockConfig(),
+        up_sampling_block=TransposedConvUpsampleBlockConfig(stride=2),
+        output_layer=BasicConvBlockConfig(n_layers=1, kernel_size=1),
+        n_channels=[16, 8],
+        n_layers=[1, 1],
+    )
+    return HEALPixUNetBuilder(
+        encoder=encoder, decoder=decoder, hpx_padding_mode="karlbauer"
+    )._build(input_channels=3, output_channels=3)
+
+
+def _downscaling_unet(builder) -> nn.Module:
+    return builder.build(2, 2, coarse_shape=(8, 8), downscale_factor=2, sigma_data=1.0)
 
 
 @dataclasses.dataclass
@@ -62,23 +110,32 @@ class _Case:
         type: Registered module type.
         config: Module config.
         raw_matrices: Substrings naming every parameter with ndim >= 2 that
-            is neither a Linear/Conv weight, a GroupedWeightParameter nor a
-            SpectralFilterParameter (all AdamW).
-        changed: Substrings naming every parameter whose group with no
-            adamw_names differs from its group under the former ndim >= 2
-            rule with STANDARD_ADAMW_NAMES (all Muon -> AdamW).
+            is neither a Linear/Conv/ConvTranspose weight, the weight of a
+            layer marked with mark_muon_weight, a GroupedWeightParameter nor
+            a SpectralFilterParameter (all AdamW).
+        to_adamw: Substrings naming every parameter that the former ndim >= 2
+            rule with STANDARD_ADAMW_NAMES put on Muon and that now goes to
+            AdamW with no adamw_names.
+        to_muon: Substrings naming every parameter that the former rule with
+            STANDARD_ADAMW_NAMES put on AdamW and that now goes to Muon with
+            no adamw_names (as it did under the former rule with no
+            adamw_names).
         regrouped: Substrings naming every Muon parameter that Muon now
-            orthogonalizes per group (GroupedWeightParameter with groups > 1)
-            instead of as one (out_channels, -1) matrix.
+            orthogonalizes per group (a grouped convolution or
+            GroupedWeightParameter with groups > 1) instead of as one
+            (shape[0], -1) matrix.
         labels: Whether to build with label conditioning.
+        build: Builds the module instead of the registered ``type``.
     """
 
     type: str
     config: dict[str, Any]
     raw_matrices: tuple[str, ...]
-    changed: tuple[str, ...] = ()
+    to_adamw: tuple[str, ...] = ()
+    to_muon: tuple[str, ...] = ()
     regrouped: tuple[str, ...] = ()
     labels: bool = False
+    build: Callable[[], nn.Module] | None = None
 
 
 CASES = {
@@ -93,6 +150,7 @@ CASES = {
             spectral_ratio=0.5,
         ),
         raw_matrices=("pos_embed", "filter.bias"),
+        to_muon=CONDITIONAL_NORM,
     ),
     "noise_conditioned_sfno_lora_context_pos": _Case(
         "NoiseConditionedSFNO",
@@ -105,23 +163,27 @@ CASES = {
             spectral_lora_rank=2,
         ),
         raw_matrices=("pos_embed", "filter.bias"),
+        to_muon=CONDITIONAL_NORM,
     ),
     "noise_conditioned_sfno_labels": _Case(
         "NoiseConditionedSFNO",
         dict(_NC_SFNO, pos_embed=False, context_pos_embed_dim=4, label_embed_dim=3),
         raw_matrices=("pos_embed", "filter.bias"),
         labels=True,
+        to_muon=CONDITIONAL_NORM,
     ),
     "noise_conditioned_sfno_local_global_norm": _Case(
         "NoiseConditionedSFNO",
         dict(_NC_SFNO, local_blocks=[1], global_layer_norm=True, affine_norms=True),
         raw_matrices=("pos_embed", "filter.bias", "norm.weight", "norm.bias"),
-        changed=("norm.weight", "norm.bias"),
+        to_adamw=("norm.weight", "norm.bias"),
+        to_muon=CONDITIONAL_NORM,
     ),
     "noise_conditioned_sfno_makani": _Case(
         "NoiseConditionedSFNO",
         dict(_NC_SFNO, filter_type="makani-linear", operator_type="dhconv"),
         raw_matrices=("pos_embed",),
+        to_muon=CONDITIONAL_NORM,
     ),
     "modulus_sfno": _Case(
         "SphericalFourierNeuralOperatorNet",
@@ -137,6 +199,7 @@ CASES = {
         "LocalNet",
         _LOCAL_NET,
         raw_matrices=("pos_embed",),
+        to_muon=CONDITIONAL_NORM,
     ),
     "ankur_local_net": _Case(
         "AnkurLocalNet",
@@ -160,26 +223,26 @@ CASES = {
             "conditioned_blocks": "bottleneck",
         },
         raw_matrices=(),
+        to_muon=CONDITIONAL_NORM,
     ),
     "swin_transformer": _Case(
         "SwinTransformer",
         _SWIN,
         raw_matrices=("attn.tau",),
-        # tau is raw; cpb_mlp.2 and adaln_*.1 are marked zero-initialized
-        changed=SWIN_CHANGED,
+        to_adamw=("attn.tau",),
     ),
     "noise_conditioned_swin_transformer": _Case(
         "NoiseConditionedSwinTransformer",
         dict(_SWIN, noise_embed_dim=8),
         raw_matrices=("attn.tau",),
-        # tau is raw; cpb_mlp.2 and adaln_*.1 are marked zero-initialized
-        changed=SWIN_CHANGED,
+        to_adamw=("attn.tau",),
+        to_muon=CONDITIONAL_NORM,
     ),
     "swin_transformer_adaln": _Case(
         "SwinTransformer",
         dict(_SWIN, embed_dim_scalar=4),
         raw_matrices=("attn.tau",),
-        changed=SWIN_CHANGED,
+        to_adamw=("attn.tau",),
         labels=True,
     ),
     "land_net": _Case(
@@ -187,10 +250,27 @@ CASES = {
         dict(hidden_dims=[8], network_type="MLP", use_positional_embedding=True),
         raw_matrices=("pos_embed",),
     ),
+    "healpix_unet": _Case("HEALPixUNet", {}, raw_matrices=(), build=_healpix_unet),
+    "downscaling_song_unet": _Case(
+        "UNetDiffusionSong",
+        _UNET,
+        raw_matrices=(),
+        build=lambda: _downscaling_unet(UNetDiffusionSong(**_UNET)),
+    ),
+    "downscaling_song_unet_v2": _Case(
+        "UNetDiffusionSongv2",
+        _UNET,
+        raw_matrices=(),
+        build=lambda: _downscaling_unet(
+            UNetDiffusionSongv2(**_UNET, use_apex_gn=False)
+        ),
+    ),
 }
 
 
 def _build(case: _Case) -> nn.Module:
+    if case.build is not None:
+        return case.build()
     labels = {"a", "b"} if case.labels else set()
     dataset_info = DatasetInfo(
         horizontal_coordinates=LatLonCoordinates(
@@ -213,11 +293,11 @@ def _matching(names, patterns: tuple[str, ...]) -> set[str]:
 
 
 def _groups(
-    module: nn.Module, adamw_names: tuple[str, ...], muon_weight_ids: set[int]
+    module: nn.Module, adamw_names: tuple[str, ...], muon_weight_groups: dict[int, int]
 ) -> dict[str, str]:
     named_parameters = [(f"0.{n}", p) for n, p in module.named_parameters()]
     muon, spectral, adamw = _split_muon_parameters(
-        named_parameters, adamw_names, muon_weight_ids
+        named_parameters, adamw_names, muon_weight_groups
     )
     group = {}
     for params, label in [(muon, "muon"), (spectral, "spectral"), (adamw, "adamw")]:
@@ -227,14 +307,14 @@ def _groups(
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_raw_matrices_are_known(name: str):
-    """Every ndim >= 2 parameter is a Linear/Conv weight, a grouped or spectral
+    """Every ndim >= 2 parameter is a layer weight, a grouped or spectral
     filter weight, or an expected raw matrix."""
     case = CASES[name]
     module = _build(case)
     layer_weights = {
         id(m.weight)
         for m in module.modules()
-        if isinstance(m, nn.Linear | nn.Conv1d | nn.Conv2d | nn.Conv3d)
+        if isinstance(m, (nn.Linear, *_MUON_CONV_TYPES)) or is_muon_weight(m)
     }
     raw = {
         name
@@ -252,21 +332,25 @@ def test_raw_matrices_are_known(name: str):
 def test_split_matches_former_rule_with_standard_adamw_names(name: str):
     """With no adamw_names, parameters are grouped as the former ndim >= 2
     rule grouped them with the standard adamw_names, except the known
-    changes (Muon -> AdamW) and per-group orthogonalization of grouped
-    weights."""
+    changes and per-group orthogonalization of grouped weights."""
     case = CASES[name]
     module = _build(case)
     names = [f"0.{n}" for n, _ in module.named_parameters()]
     standard = tuple(p for p in STANDARD_ADAMW_NAMES if _matching(names, (p,)))
-    new = _groups(module, (), _muon_weight_ids([module]))
-    old = _groups(module, standard, {id(p) for p in module.parameters() if p.ndim >= 2})
+    weight_groups = _muon_weight_groups([module])
+    new = _groups(module, (), weight_groups)
+    former_weight_groups = {id(p): 1 for p in module.parameters() if p.ndim >= 2}
+    old = _groups(module, standard, former_weight_groups)
     changed = {n for n in names if new[n] != old[n]}
-    assert changed == _matching(names, case.changed)
-    assert all(old[n] == "muon" and new[n] == "adamw" for n in changed)
+    to_adamw = {n for n in changed if new[n] == "adamw"}
+    assert to_adamw == _matching(names, case.to_adamw)
+    assert all(old[n] == "muon" for n in to_adamw)
+    assert changed - to_adamw == _matching(names, case.to_muon)
+    assert all(old[n] == "adamw" for n in changed - to_adamw)
     regrouped = {
         f"0.{n}"
         for n, p in module.named_parameters()
-        if isinstance(p, GroupedWeightParameter) and p.groups > 1
+        if getattr(p, "groups", weight_groups.get(id(p), 1)) > 1
     }
     assert regrouped == _matching(names, case.regrouped)
     assert all(new[n] == "muon" for n in regrouped)

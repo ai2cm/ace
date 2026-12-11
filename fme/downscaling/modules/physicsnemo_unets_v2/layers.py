@@ -28,6 +28,8 @@ import numpy as np
 import torch
 from torch.nn.functional import silu
 
+from fme.core.muon_selection import mark_muon_weight
+
 from .group_norm import get_group_norm
 
 # ------------------------------------------------------------------------------
@@ -193,6 +195,7 @@ class Conv2d(torch.nn.Module):
             fused_conv_bias = False
 
         super().__init__()
+        mark_muon_weight(self)
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.up = up
@@ -366,6 +369,7 @@ class Linear(torch.nn.Module):
         amp_mode: bool = False,
     ):
         super().__init__()
+        mark_muon_weight(self)
         self.in_features = in_features
         self.out_features = out_features
         self.amp_mode = amp_mode

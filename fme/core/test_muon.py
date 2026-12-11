@@ -11,10 +11,10 @@ import torch.nn as nn
 
 import fme
 from fme.core import muon as fme_muon
-from fme.core.adamw_only import mark_adamw_only
 from fme.core.disco import DiscreteContinuousConvS2
 from fme.core.grouped_weight_parameter import GroupedWeightParameter
 from fme.core.muon import Muon, check_muon_state_dict_compatible
+from fme.core.muon_selection import mark_muon_weight
 from fme.core.optimization import Optimization, OptimizationConfig
 from fme.core.scheduler import SchedulerConfig
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
@@ -101,21 +101,30 @@ def test_muon_adamw_names_unmatched_raises():
         _build(model, _muon_config(adamw_names=["W_scale", "not_a_param"]))
 
 
+class _CustomLinear(nn.Module):
+    """A layer holding a raw weight matrix, marked for Muon."""
+
+    def __init__(self):
+        super().__init__()
+        mark_muon_weight(self)
+        self.weight = nn.Parameter(torch.randn(5, 4))
+
+
 class _MixedNet(nn.Module):
-    """Layer weights, raw matrices, a grouped weight and a marked
-    zero-initialized projection."""
+    """Layer weights, raw matrices, grouped weights and a marked custom
+    layer."""
 
     def __init__(self):
         super().__init__()
         self.linear = nn.Linear(4, 6)
         self.conv1d = nn.Conv1d(2, 3, kernel_size=3)
         self.conv3d = nn.Conv3d(2, 3, kernel_size=1, bias=False)
+        self.grouped_conv = nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False)
+        self.conv_transpose = nn.ConvTranspose2d(4, 6, kernel_size=2, bias=False)
         self.grouped = GroupedWeightParameter(torch.randn(4, 2, 3), groups=2)
+        self.custom = _CustomLinear()
         self.raw = nn.Parameter(torch.randn(3, 4))
         self.norm = nn.LayerNorm([2, 3])
-        self.film = nn.Linear(4, 6, bias=False)
-        nn.init.zeros_(self.film.weight)
-        mark_adamw_only(self.film)
 
 
 def _group_names(model: nn.Module, optimization: Optimization) -> set[str]:
@@ -131,28 +140,39 @@ def test_muon_selects_layer_and_grouped_weights():
         "linear.weight",
         "conv1d.weight",
         "conv3d.weight",
+        "grouped_conv.weight",
+        "conv_transpose.weight",
         "grouped",
+        "custom.weight",
     }
+    muon_group = optimization.optimizer.param_groups[0]
+    params, groups = muon_group["params"], muon_group["row_groups"]
+    row_groups = {id(p): g for p, g in zip(params, groups)}
+    assert row_groups[id(model.grouped_conv.weight)] == 2
+    assert row_groups[id(model.grouped)] == 2
+    assert row_groups[id(model.conv_transpose.weight)] == 1
 
 
 def test_adamw_names_overrides_layer_weight_selection():
     model = _MixedNet().to(fme.get_device())
-    optimization = _build(model, _muon_config(adamw_names=["conv", "grouped"]))
+    optimization = _build(
+        model, _muon_config(adamw_names=["conv", "grouped", "custom"])
+    )
     assert _group_names(model, optimization) == {"linear.weight"}
 
 
-def test_adamw_only_mark_survives_deepcopy():
+def test_muon_weight_mark_survives_deepcopy():
     model = copy.deepcopy(_MixedNet()).to(fme.get_device())
     optimization = _build(model, _muon_config())
-    assert "film.weight" not in _group_names(model, optimization)
+    assert "custom.weight" in _group_names(model, optimization)
 
 
 def test_muon_logs_parameter_split(caplog):
     model = _MixedNet().to(fme.get_device())
     with caplog.at_level(logging.INFO):
         _build(model, _muon_config())
-    assert "4 Muon, 0 spectral Muon, 6 AdamW parameters" in caplog.text
-    assert "['0.raw', '0.norm.weight', '0.norm.bias', '0.film.weight']" in caplog.text
+    assert "7 Muon, 0 spectral Muon, 5 AdamW parameters" in caplog.text
+    assert "['0.raw', '0.norm.weight', '0.norm.bias']" in caplog.text
 
 
 def test_muon_warns_when_only_raw_matrices():
@@ -230,6 +250,46 @@ def test_grouped_weight_orthogonalizes_each_group(nesterov: bool):
         blocks_optimizer.step()
     torch.testing.assert_close(grouped.detach(), torch.cat(blocks).detach())
     assert grouped_optimizer.state[grouped]["momentum_buffer"].shape == weight.shape
+
+
+@pytest.mark.parametrize(
+    "conv_type, groups", [(nn.Conv2d, 1), (nn.Conv2d, 2), (nn.ConvTranspose2d, 2)]
+)
+def test_grouped_conv_orthogonalizes_each_group(conv_type, groups: int):
+    """A grouped convolution's weight gets the Muon update of each block of
+    shape[0] // groups rows (output channels for Conv, input channels for
+    ConvTranspose), and groups=1 is the plain (shape[0], -1) update."""
+    torch.manual_seed(0)
+    conv = conv_type(4, 6, kernel_size=3, groups=groups, bias=False)
+    conv = conv.to(fme.get_device())
+    weight = conv.weight.detach().clone()
+    blocks = [nn.Parameter(block.clone()) for block in weight.chunk(groups)]
+    optimization = _build(conv, _muon_config(kwargs={"adamw_lr": 1e-3}))
+    blocks_optimizer = Muon(blocks, [], lr=0.02)
+    for _ in range(3):
+        grad = torch.randn_like(weight)
+        conv.weight.grad = grad.clone()
+        for block, block_grad in zip(blocks, grad.chunk(groups)):
+            block.grad = block_grad.clone()
+        optimization.optimizer.step()
+        blocks_optimizer.step()
+    torch.testing.assert_close(conv.weight.detach(), torch.cat(blocks).detach())
+
+
+def test_muon_resume_keeps_current_row_groups():
+    """Row groups follow the current layers, also when the saved state was
+    written before they were recorded."""
+    conv = nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False)
+    optimization = _build(conv.to(fme.get_device()), _muon_config())
+    state = copy.deepcopy(optimization.get_state())
+    del state["optimizer_state_dict"]["param_groups"][0]["row_groups"]
+    optimization.load_state(state)
+    assert optimization.optimizer.param_groups[0]["row_groups"] == [2]
+
+
+def test_muon_rejects_indivisible_groups():
+    with pytest.raises(ValueError, match="divide"):
+        Muon([nn.Parameter(torch.randn(5, 2))], [], lr=0.02, muon_groups=[2])
 
 
 def test_grouped_weight_survives_deepcopy_and_pickle():

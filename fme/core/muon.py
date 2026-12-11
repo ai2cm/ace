@@ -51,7 +51,7 @@ and has no AdamW group. The ``Muon`` class applies the update to
 # POSSIBILITY OF SUCH DAMAGE.
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import torch
@@ -60,6 +60,7 @@ from fme.core.grouped_weight_parameter import GroupedWeightParameter
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 
 _MUON_FLAG = "use_muon"
+_ROW_GROUPS = "row_groups"
 _SPECTRAL_FLAG = "spectral"
 ADJUST_LR_FNS = (None, "original", "match_rms_adamw")
 
@@ -317,10 +318,13 @@ class Muon(torch.optim.Optimizer):
 
     Args:
         muon_params: Parameters with ``ndim >= 2`` to update with Muon, each
-            flattened to ``(shape[0], -1)``; a
-            :class:`GroupedWeightParameter` is orthogonalized per block of
-            ``shape[0] // groups`` rows instead.
+            flattened to ``(shape[0], -1)`` and orthogonalized per block of
+            ``shape[0] // groups`` rows (see ``muon_groups``).
         adamw_params: Parameters to update with AdamW.
+        muon_groups: Number of row blocks of each of ``muon_params``, e.g. a
+            grouped convolution's ``groups``. An entry of None (or no
+            sequence) means the parameter's ``groups`` if it is a
+            :class:`GroupedWeightParameter`, else 1.
         spectral_params: Spectral filter weights, each a
             :class:`SpectralFilterParameter`, to update with per-mode
             complex Muon. Shares the Muon group's lr, momentum,
@@ -353,8 +357,22 @@ class Muon(torch.optim.Optimizer):
         adamw_eps: float = 1e-8,
         adamw_weight_decay: float = 0.0,
         spectral_params: Iterable[torch.nn.Parameter] = (),
+        muon_groups: Sequence[int | None] | None = None,
     ):
         muon_params = list(muon_params)
+        if muon_groups is None:
+            muon_groups = [None] * len(muon_params)
+        if len(muon_groups) != len(muon_params):
+            raise ValueError(
+                f"Muon got {len(muon_groups)} muon_groups for "
+                f"{len(muon_params)} muon_params."
+            )
+        row_groups = [
+            (p.groups if isinstance(p, GroupedWeightParameter) else 1)
+            if groups is None
+            else groups
+            for p, groups in zip(muon_params, muon_groups)
+        ]
         adamw_params = list(adamw_params)
         spectral_params = list(spectral_params)
         if adjust_lr_fn not in ADJUST_LR_FNS:
@@ -377,6 +395,12 @@ class Muon(torch.optim.Optimizer):
                 raise ValueError(
                     "Muon does not support complex parameters; route them to "
                     "the AdamW group."
+                )
+        for p, groups in zip(muon_params, row_groups):
+            if groups < 1 or p.shape[0] % groups != 0:
+                raise ValueError(
+                    f"Muon groups={groups} must be positive and divide the "
+                    f"first dimension of shape {tuple(p.shape)}."
                 )
         for p in spectral_params:
             if not isinstance(p, SpectralFilterParameter):
@@ -405,6 +429,7 @@ class Muon(torch.optim.Optimizer):
                 "weight_decay": weight_decay,
                 "ns_steps": ns_steps,
                 "adjust_lr_fn": adjust_lr_fn,
+                _ROW_GROUPS: row_groups,
                 _MUON_FLAG: True,
                 _SPECTRAL_FLAG: False,
             }
@@ -444,6 +469,15 @@ class Muon(torch.optim.Optimizer):
             if group.get(_MUON_FLAG):
                 group.setdefault("adjust_lr_fn", None)
 
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        # The row groups follow the current model's layers, not the saved
+        # state (which may predate them).
+        row_groups = [group.get(_ROW_GROUPS) for group in self.param_groups]
+        super().load_state_dict(state_dict)
+        for group, groups in zip(self.param_groups, row_groups):
+            if groups is not None:
+                group[_ROW_GROUPS] = groups
+
     @torch.no_grad()
     def step(self, closure=None):
         loss = None
@@ -466,7 +500,8 @@ class Muon(torch.optim.Optimizer):
         bufs: list[torch.Tensor] = []
         # (original, matrix copy) pairs to write back after the update
         write_back: list[tuple[torch.Tensor, torch.Tensor]] = []
-        for p in group["params"]:
+        row_groups = group.get(_ROW_GROUPS, [1] * len(group["params"]))
+        for p, groups in zip(group["params"], row_groups):
             if p.grad is None:
                 continue
             state = self.state[p]
@@ -481,7 +516,6 @@ class Muon(torch.optim.Optimizer):
                 raise ValueError(
                     "Muon with nesterov=False does not support bfloat16 parameters."
                 )
-            groups = p.groups if isinstance(p, GroupedWeightParameter) else 1
             # muon reads the gradient only, so a copy is fine.
             grads.extend(_blocks(p.grad.reshape(p.shape[0], -1), groups))
             for t, out in ((p, params), (state["momentum_buffer"], bufs)):

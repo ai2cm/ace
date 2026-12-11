@@ -5,7 +5,6 @@ import torch
 import torch.nn as nn
 import torch.utils.checkpoint
 
-from fme.core.adamw_only import mark_adamw_only
 from fme.core.models.conditional_sfno.layers import Context, ContextConfig
 
 from .activations import CappedGELU
@@ -149,8 +148,6 @@ class MultiResolutionFiLM(torch.nn.Module):
         self.W_bias = torch.nn.Conv2d(embed_dim, n_channels, kernel_size=1, bias=False)
         torch.nn.init.constant_(self.W_scale.weight, 0.0)
         torch.nn.init.constant_(self.W_bias.weight, 0.0)
-        mark_adamw_only(self.W_scale)
-        mark_adamw_only(self.W_bias)
 
     def forward(self, x: torch.Tensor, conditioning: torch.Tensor) -> torch.Tensor:
         conditioning = self._resample(conditioning, (x.shape[-2], x.shape[-1]))

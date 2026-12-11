@@ -3,19 +3,19 @@ import dataclasses
 import itertools
 import logging
 import warnings
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeAlias
 
 import numpy as np
 import torch
 from torch import nn
 
-from fme.core.adamw_only import is_adamw_only
 from fme.core.device import get_device
 from fme.core.generics.optimization import OptimizationABC
 from fme.core.grouped_weight_parameter import GroupedWeightParameter
 from fme.core.muon import ADJUST_LR_FNS as MUON_ADJUST_LR_FNS
 from fme.core.muon import Muon, check_muon_state_dict_compatible
+from fme.core.muon_selection import is_muon_weight
 from fme.core.scheduler import LRScheduler, SchedulerConfig, SequentialSchedulerConfig
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 from fme.core.typing_ import TensorDict, TensorMapping
@@ -93,23 +93,44 @@ _MUON_KWARGS = frozenset(
 )
 
 
-_MUON_MODULE_TYPES = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)
+_MUON_CONV_TYPES = (
+    nn.Conv1d,
+    nn.Conv2d,
+    nn.Conv3d,
+    nn.ConvTranspose1d,
+    nn.ConvTranspose2d,
+    nn.ConvTranspose3d,
+)
 
 
-def _muon_weight_ids(modules: Iterable[nn.Module]) -> set[int]:
-    """Ids of the weights of Linear and Conv modules not marked AdamW-only."""
-    return {
-        id(submodule.weight)
-        for module in modules
-        for submodule in module.modules()
-        if isinstance(submodule, _MUON_MODULE_TYPES) and not is_adamw_only(submodule)
-    }
+def _muon_weight_groups(modules: Iterable[nn.Module]) -> dict[int, int]:
+    """Map the id of each weight Muon updates by module type to its number
+    of groups.
+
+    These are the weights of ``nn.Linear``, ``nn.Conv*`` and
+    ``nn.ConvTranspose*`` modules and of modules marked with
+    :func:`fme.core.muon_selection.mark_muon_weight`. A grouped convolution's
+    weight (axis 0 is ``out_channels`` for ``nn.Conv*`` and ``in_channels``
+    for ``nn.ConvTranspose*``, in ``groups`` contiguous blocks) is
+    orthogonalized per group.
+    """
+    groups = {}
+    for module in modules:
+        for submodule in module.modules():
+            weight = getattr(submodule, "weight", None)
+            if weight is None:
+                continue
+            if isinstance(submodule, _MUON_CONV_TYPES):
+                groups[id(weight)] = submodule.groups
+            elif isinstance(submodule, nn.Linear) or is_muon_weight(submodule):
+                groups[id(weight)] = 1
+    return groups
 
 
 def _split_muon_parameters(
     named_parameters: Iterable[tuple[str, torch.nn.Parameter]],
     adamw_names: Sequence[str],
-    muon_weight_ids: Collection[int] = frozenset(),
+    muon_weight_groups: Mapping[int, int] | None = None,
 ) -> tuple[
     list[torch.nn.Parameter],
     list[SpectralFilterParameter],
@@ -120,9 +141,8 @@ def _split_muon_parameters(
     Parameters whose name contains one of ``adamw_names`` go to AdamW.
     Of the rest, :class:`SpectralFilterParameter` instances go to spectral
     Muon; :class:`GroupedWeightParameter` instances and parameters whose id
-    is in ``muon_weight_ids`` (the weights of ``nn.Linear``/``nn.Conv``
-    modules, see :func:`_muon_weight_ids`) go to Muon; all others go to
-    AdamW.
+    is a key of ``muon_weight_groups`` (see :func:`_muon_weight_groups`) go
+    to Muon; all others go to AdamW.
 
     Raises:
         ValueError: If an entry of ``adamw_names`` matches no parameter name.
@@ -138,7 +158,8 @@ def _split_muon_parameters(
         if not matches and isinstance(param, SpectralFilterParameter):
             spectral_params.append(param)
         elif not matches and (
-            isinstance(param, GroupedWeightParameter) or id(param) in muon_weight_ids
+            isinstance(param, GroupedWeightParameter)
+            or id(param) in (muon_weight_groups or {})
         ):
             muon_params.append(param)
         else:
@@ -174,15 +195,18 @@ def _default_foreach(
     parameters: Sequence[torch.nn.Parameter], kwargs: Mapping[str, Any]
 ) -> Mapping[str, Any]:
     """Keep torch's multi-tensor ("foreach") Adam default for models with
-    SpectralFilterParameter weights.
+    SpectralFilterParameter or GroupedWeightParameter weights.
 
     torch only defaults to the faster foreach implementation when every
     parameter's type is exactly ``Tensor`` or ``Parameter``, so a single
-    ``SpectralFilterParameter`` would silently select the per-tensor loop.
+    parameter subclass would silently select the per-tensor loop.
     """
     if "foreach" in kwargs or "fused" in kwargs:
         return kwargs
-    if not any(isinstance(p, SpectralFilterParameter) for p in parameters):
+    if not any(
+        isinstance(p, SpectralFilterParameter | GroupedWeightParameter)
+        for p in parameters
+    ):
         return kwargs
     return {**kwargs, "foreach": all(p.is_cuda for p in parameters)}
 
@@ -193,17 +217,19 @@ def _build_optimizer(
     lr: float,
     kwargs: Mapping[str, Any],
     adamw_names: Sequence[str] = (),
-    muon_weight_ids: Collection[int] = frozenset(),
+    muon_weight_groups: Mapping[int, int] | None = None,
 ) -> torch.optim.Optimizer:
     if optimizer_type == "Muon":
+        muon_weight_groups = muon_weight_groups or {}
         muon_params, spectral_params, adamw_params = _split_muon_parameters(
-            named_parameters, adamw_names, muon_weight_ids
+            named_parameters, adamw_names, muon_weight_groups
         )
         return Muon(
             muon_params,
             adamw_params,
             lr=lr,
             spectral_params=spectral_params,
+            muon_groups=[muon_weight_groups.get(id(p)) for p in muon_params],
             **kwargs,
         )
     parameters = [param for _, param in named_parameters]
@@ -448,19 +474,21 @@ class OptimizationConfig:
 
     Parameters:
         optimizer_type: The type of optimizer to use. ``"Muon"`` updates the
-            ``weight`` of each ``nn.Linear`` and ``nn.Conv1d/2d/3d`` module
-            (conv kernels are flattened to ``(out_channels, -1)``) and each
+            ``weight`` of each ``nn.Linear``, ``nn.Conv1d/2d/3d`` and
+            ``nn.ConvTranspose1d/2d/3d`` module and of each layer marked with
+            :func:`fme.core.muon_selection.mark_muon_weight` (kernels are
+            flattened to ``(shape[0], -1)``, per group for grouped
+            convolutions), and each
             :class:`fme.core.grouped_weight_parameter.GroupedWeightParameter`
-            (orthogonalized per group, e.g. DISCO convolution weights) with
+            (orthogonalized per group, e.g. DISCO convolution weights), with
             Muon's orthogonalized momentum. Spectral filter weights
             (:class:`fme.core.spectral_filter_parameter.SpectralFilterParameter`,
             used by the SFNO implementations) get a second Muon group, which
             orthogonalizes each spectral mode's complex channel matrix
             separately instead of flattening the weight. All other
             parameters (biases, norm affines, positional embeddings, other
-            raw parameters, weights of modules marked with
-            :func:`fme.core.adamw_only.mark_adamw_only`) and those selected
-            by ``adamw_names`` use AdamW, in a separate parameter group.
+            raw parameters) and those selected by ``adamw_names`` use AdamW,
+            in a separate parameter group.
         lr: The learning rate. For Muon, the Muon group's learning rate; the
             AdamW group's is ``kwargs["adamw_lr"]``. The logged learning rate
             and LR tuning act on the first (Muon) group, and LR tuning
@@ -481,9 +509,7 @@ class OptimizationConfig:
             ``"0.module.film.W_scale.weight"``) whose matrix parameters are
             routed to the AdamW group instead of Muon, e.g. zero-initialized
             projections that Muon's unit-scale first step would move off
-            zero. Every entry must match at least one parameter. Not needed
-            for the projections models mark with
-            :func:`fme.core.adamw_only.mark_adamw_only`.
+            zero. Every entry must match at least one parameter.
         enable_automatic_mixed_precision: Whether to use automatic mixed
             precision.
         scheduler: The type of scheduler to use. If none is given, no scheduler
@@ -579,7 +605,7 @@ class OptimizationConfig:
             self.lr,
             self.kwargs,
             adamw_names=self.adamw_names,
-            muon_weight_ids=_muon_weight_ids(modules),
+            muon_weight_groups=_muon_weight_groups(modules),
         )
         scheduler = self.scheduler.build(optimizer, max_epochs)
         optimization = Optimization(

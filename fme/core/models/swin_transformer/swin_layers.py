@@ -48,7 +48,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from fme.core.adamw_only import mark_adamw_only
 from fme.core.models.conditional_sfno.layers import (
     ConditionalLayerNorm,
     Context,
@@ -121,7 +120,6 @@ class WindowAttention2D(nn.Module):
         )
         nn.init.zeros_(self.cpb_mlp[-1].weight)
         nn.init.zeros_(self.cpb_mlp[-1].bias)
-        mark_adamw_only(self.cpb_mlp[-1])
 
         coords_h = torch.arange(ws_h)
         coords_w = torch.arange(ws_w)
@@ -619,7 +617,6 @@ class BasicLayer(nn.Module):
             )
             nn.init.zeros_(self.adaln_scalar[1].weight)
             nn.init.zeros_(self.adaln_scalar[1].bias)
-            mark_adamw_only(self.adaln_scalar[1])
         else:
             self.adaln_scalar = None
         if conditioning == "adaln" and embed_dim_labels > 0:
@@ -628,7 +625,6 @@ class BasicLayer(nn.Module):
             )
             nn.init.zeros_(self.adaln_labels[1].weight)
             nn.init.zeros_(self.adaln_labels[1].bias)
-            mark_adamw_only(self.adaln_labels[1])
         else:
             self.adaln_labels = None
 

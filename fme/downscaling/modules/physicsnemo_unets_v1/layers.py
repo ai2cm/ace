@@ -35,6 +35,8 @@ import torch
 from einops import rearrange
 from torch.nn.functional import silu
 
+from fme.core.muon_selection import mark_muon_weight
+
 
 # From https://github.com/NVIDIA/physicsnemo/blob/327d9928abc17983ad7aa3df94da9566c197c468/physicsnemo/models/diffusion/utils.py
 def weight_init(shape: tuple, mode: str, fan_in: int, fan_out: int):
@@ -123,6 +125,7 @@ class Linear(torch.nn.Module):
         init_bias: int = 0,
     ):
         super().__init__()
+        mark_muon_weight(self)
         self.in_features = in_features
         self.out_features = out_features
         init_kwargs = dict(mode=init_mode, fan_in=in_features, fan_out=out_features)
@@ -203,6 +206,7 @@ class Conv2d(torch.nn.Module):
             raise ValueError("Both 'up' and 'down' cannot be true at the same time.")
 
         super().__init__()
+        mark_muon_weight(self)
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.up = up
