@@ -66,7 +66,9 @@ def planck_flux_density(temperature: torch.Tensor) -> torch.Tensor:
     return math.pi * 100.0 * radiance
 
 
-def band_center_emission_pressure(co2_volume_mixing_ratio: torch.Tensor):
+def band_center_emission_pressure(
+    co2_volume_mixing_ratio: torch.Tensor,
+) -> torch.Tensor:
     """
     Emission pressure p_0 at the CO2 band center, in Pa.
 
@@ -106,11 +108,14 @@ def co2_band_olr(
     Returns:
         Flux in W m^-2, shape [...].
     """
-    log_p0 = torch.log(band_center_emission_pressure(co2_volume_mixing_ratio))
-    log_p = torch.log(interface_pressure)
-    log_p_surface = log_p[..., -1]
-    layer_top = torch.maximum(log_p[..., :-1], log_p0.unsqueeze(-1))
-    emitting_thickness = (log_p[..., 1:] - layer_top).clamp(min=0.0)
+    p0 = band_center_emission_pressure(co2_volume_mixing_ratio)
+    log_p0 = torch.log(p0)
+    log_p_surface = torch.log(interface_pressure[..., -1])
+    # Each layer emits over the part of it below p0. Interfaces are limited to
+    # p0 before the log because the model-top interface may be at zero
+    # pressure, where the log and its gradient are not finite.
+    log_p_emitting = torch.log(torch.maximum(interface_pressure, p0.unsqueeze(-1)))
+    emitting_thickness = log_p_emitting[..., 1:] - log_p_emitting[..., :-1]
     atmosphere = (
         4.0
         * SPECTROSCOPIC_DECAY
@@ -229,11 +234,39 @@ class CO2BandOLRInput:
         self._air_temperature_names = config.air_temperature_names(
             len(vertical_coordinate) - 1
         )
+        self._source_names = [
+            config.co2_name,
+            config.surface_temperature_name,
+            config.surface_pressure_name,
+            *self._air_temperature_names,
+        ]
 
     @property
     def extra_channel_names(self) -> list[str]:
         """Names of the input channels added beyond the step's in_names."""
         return [self._config.channel_name]
+
+    def channel_mask(self, data_mask: TensorMapping) -> dict[str, torch.Tensor]:
+        """
+        Presence mask of the band flux channel, keyed by its channel name.
+
+        The flux is present for a sample only where every input it is
+        computed from is present.
+
+        Args:
+            data_mask: Per-variable boolean masks of shape [batch], where
+                False marks a sample's variable as absent.
+
+        Returns:
+            The channel's mask, or an empty dict if none of its source
+            variables is in ``data_mask``.
+        """
+        source_masks = [
+            data_mask[name] for name in self._source_names if name in data_mask
+        ]
+        if len(source_masks) == 0:
+            return {}
+        return {self._config.channel_name: torch.stack(source_masks).all(dim=0)}
 
     def flux(self, input: TensorMapping) -> torch.Tensor:
         """Band flux in W m^-2 from denormalized step inputs."""

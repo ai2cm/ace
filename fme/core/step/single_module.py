@@ -528,10 +528,18 @@ class SingleModuleStep(StepABC):
         wrapper: Callable[[nn.Module], nn.Module] = lambda x: x,
     ) -> StepOutput:
         input_dropout_mask = self._draw_input_dropout_mask()
+        data_mask = args.data_mask
+        if data_mask is not None and self._co2_band_olr_input is not None:
+            # The band flux is absent wherever one of its source inputs is,
+            # so it is zeroed and flagged in the channel mask like them.
+            data_mask = {
+                **data_mask,
+                **self._co2_band_olr_input.channel_mask(data_mask),
+            }
 
         def network_call(input_norm: TensorDict) -> TensorDict:
-            if args.data_mask is not None:
-                input_norm = _apply_input_mask(input_norm, args.data_mask)
+            if data_mask is not None:
+                input_norm = _apply_input_mask(input_norm, data_mask)
             if input_dropout_mask is not None:
                 input_norm = _apply_input_mask(input_norm, input_dropout_mask)
             input_tensor = self.in_packer.pack(input_norm, axis=self.CHANNEL_DIM)
@@ -543,7 +551,7 @@ class SingleModuleStep(StepABC):
             if self._config.include_channel_mask_inputs:
                 mask_dict = _build_channel_mask_dict(
                     self.in_packer.names,
-                    args.data_mask,
+                    data_mask,
                     input_tensor,
                     input_dropout_mask,
                 )

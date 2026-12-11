@@ -76,6 +76,26 @@ def test_flux_has_gradient_to_every_temperature():
     assert (column["surface_temperature"].grad > 0).all()
 
 
+def test_flux_has_finite_gradients_with_zero_pressure_model_top():
+    # the ERA5 coordinate has ak = bk = 0 at the top interface
+    dtype = torch.float64
+    coordinate = HybridSigmaPressureCoordinate(
+        ak=torch.tensor([0.0] + AK[1:], dtype=dtype), bk=torch.tensor(BK, dtype=dtype)
+    )
+    surface_pressure = torch.tensor([1.0e5], dtype=dtype, requires_grad=True)
+    column = _column(400e-6)
+    column["air_temperature"].requires_grad_(True)
+    column["interface_pressure"] = coordinate.interface_pressure(surface_pressure)
+    flux = co2_band_olr(**column)
+    flux.sum().backward()
+    assert torch.isfinite(flux).all()
+    assert torch.isfinite(surface_pressure.grad).all()
+    assert surface_pressure.grad.abs().sum() > 0
+    assert (column["air_temperature"].grad > 0).all()
+    # the top interface is above p0, so its pressure does not change the flux
+    torch.testing.assert_close(flux, co2_band_olr(**_column(400e-6)))
+
+
 def test_flux_is_continuous_as_emission_pressure_crosses_an_interface():
     # p_0 equals the first interior interface (5119.9 Pa) near 33 ppmv
     p_interface = AK[1]
@@ -146,50 +166,88 @@ def test_step_gives_network_the_normalized_flux_as_an_additional_channel():
         torch.testing.assert_close(seen[name], input[name])
 
 
-def test_built_step_appends_the_flux_to_the_network_input_channels():
-    in_names = [
-        "global_mean_co2",
-        "surface_temperature",
-        "PRESsfc",
-    ] + [f"air_temperature_{k}" for k in range(8)]
-    out_names = ["surface_temperature", "PRESsfc"]
-    means = {name: 250.0 for name in in_names}
-    means.update({"global_mean_co2": 400e-6, "PRESsfc": 1.0e5})
-    stds = {name: 10.0 for name in in_names}
-    stds.update({"global_mean_co2": 50e-6, "PRESsfc": 1.0e3})
+IN_NAMES = [
+    "global_mean_co2",
+    "surface_temperature",
+    "PRESsfc",
+] + [f"air_temperature_{k}" for k in range(8)]
+MEANS = {
+    **{name: 250.0 for name in IN_NAMES},
+    "global_mean_co2": 400e-6,
+    "PRESsfc": 1e5,
+}
+STDS = {**{name: 10.0 for name in IN_NAMES}, "global_mean_co2": 50e-6, "PRESsfc": 1e3}
+
+
+def _build_step(img_shape: tuple[int, int], **step_config_kwargs):
     config = SingleModuleStepConfig(
         builder=ModuleSelector(
             type="SphericalFourierNeuralOperatorNet",
             config={"scale_factor": 1, "embed_dim": 4, "num_layers": 2},
         ),
-        in_names=in_names,
-        out_names=out_names,
+        in_names=IN_NAMES,
+        out_names=["surface_temperature", "PRESsfc"],
         normalization=NetworkAndLossNormalizationConfig(
-            network=NormalizationConfig(means=means, stds=stds),
+            network=NormalizationConfig(means=MEANS, stds=STDS),
         ),
         co2_band_olr_input=CO2BandOLRInputConfig(mean=50.0, std=10.0),
+        **step_config_kwargs,
     )
-    device = fme.get_device()
-    img_shape = (8, 16)
-    step = config.get_step(
+    return config.get_step(
         get_dataset_info(
             img_shape=img_shape,
             vertical_coordinate=HybridSigmaPressureCoordinate(
                 ak=torch.tensor(AK), bk=torch.tensor(BK)
             ),
-            device=device,
+            device=fme.get_device(),
         ),
         lambda _: None,
     )
-    assert step.in_packer.names == in_names + ["co2_band_olr"]
-    assert set(step.input_names) == set(in_names)
+
+
+def test_flux_channel_is_masked_when_a_source_input_is_masked():
+    img_shape = (8, 16)
+    step = _build_step(img_shape, include_channel_mask_inputs=True)
+    device = fme.get_device()
     input = {
-        name: means[name] + stds[name] * torch.rand(2, *img_shape, device=device)
-        for name in in_names
+        name: MEANS[name] + STDS[name] * torch.rand(2, *img_shape, device=device)
+        for name in IN_NAMES
+    }
+    # sample 0 is missing one layer temperature, as NaN
+    input["air_temperature_3"][0] = float("nan")
+    data_mask = {"air_temperature_3": torch.tensor([False, True], device=device)}
+    seen: list[torch.Tensor] = []
+    step.modules[0].register_forward_pre_hook(lambda module, args: seen.append(args[0]))
+    with torch.no_grad():
+        step.step(
+            args=StepArgs(
+                input=input, next_step_input_data={}, labels=None, data_mask=data_mask
+            ),
+        )
+    (network_input,) = seen
+    names = step.in_packer.names
+    flux = network_input[:, names.index("co2_band_olr")]
+    flux_mask = network_input[:, len(names) + names.index("co2_band_olr")]
+    assert torch.isfinite(network_input).all()
+    assert (flux[0] == 0).all()
+    assert (flux_mask[0] == 0).all()
+    assert flux[1].std() > 0
+    assert (flux_mask[1] == 1).all()
+
+
+def test_built_step_appends_the_flux_to_the_network_input_channels():
+    img_shape = (8, 16)
+    step = _build_step(img_shape)
+    assert step.in_packer.names == IN_NAMES + ["co2_band_olr"]
+    assert set(step.input_names) == set(IN_NAMES)
+    input = {
+        name: MEANS[name]
+        + STDS[name] * torch.rand(2, *img_shape, device=fme.get_device())
+        for name in IN_NAMES
     }
     output = step.step(
         args=StepArgs(input=input, next_step_input_data={}, labels=None),
     ).output
-    for name in out_names:
+    for name in ["surface_temperature", "PRESsfc"]:
         assert output[name].shape == (2, *img_shape)
         assert torch.isfinite(output[name]).all()
