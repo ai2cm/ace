@@ -22,6 +22,7 @@ from fme.core.optimization import NullOptimization
 from fme.core.packer import Packer
 from fme.core.registry import CorrectorSelector, ModuleSelector
 from fme.core.step.args import StepArgs
+from fme.core.step.co2_band import CO2BandInput, CO2BandInputConfig
 from fme.core.step.global_mean_removal import (
     GlobalMeanRemoval,
     GlobalMeanRemovalConfigUnion,
@@ -115,6 +116,11 @@ class SingleModuleStepConfig(StepConfigABC):
             from fields before normalization and restoring them after
             denormalization. Supports shared (single reference field) or
             per-channel removal, with optional extra input channels.
+        co2_band_input: Optional Step-derived, normalized clear-sky
+            estimate of the outgoing longwave flux in the CO2 band, or of the
+            CO2 forcing relative to a reference concentration, given to the
+            network as an additional input channel. See
+            ``CO2BandInputConfig``.
         input_dropout: Optional training-time input channel dropout. When set,
             a random subset of input channels is zeroed on each optimized
             training step, with the same mask broadcast across the whole
@@ -141,8 +147,11 @@ class SingleModuleStepConfig(StepConfigABC):
     include_channel_mask_inputs: bool = False
     global_mean_removal: GlobalMeanRemovalConfigUnion | None = None
     input_dropout: VariableMaskingConfig | None = None
+    co2_band_input: CO2BandInputConfig | None = None
 
     def __post_init__(self):
+        if self.co2_band_input is not None:
+            self.co2_band_input.validate_names(self.in_names)
         self.crps_training = None  # unused, kept for backwards compatibility
         residual_prediction = self.residual_prediction
         if isinstance(residual_prediction, bool):
@@ -380,14 +389,24 @@ class SingleModuleStep(StepABC):
             )
         else:
             self._global_mean_removal = NoGlobalMeanRemoval()
-        # Synthetic GMR channels are packed alongside real inputs so they
-        # flow through the packer and channel-mask machinery uniformly.
+        self._co2_band_input: CO2BandInput | None = (
+            config.co2_band_input.build(
+                dataset_info.vertical_coordinate, config.in_names
+            )
+            if config.co2_band_input is not None
+            else None
+        )
+        # Synthetic GMR and CO2-band channels are packed alongside real
+        # inputs so they flow through the packer and channel-mask machinery
+        # uniformly.
         packed_in_names = (
             list(config.in_names) + self._global_mean_removal.extra_channel_names
         )
+        if self._co2_band_input is not None:
+            packed_in_names += self._co2_band_input.extra_channel_names
         # Build the runtime masking object once; build raises loud on a typo'd
         # group variable name (packed_in_names is the full maskable set: inputs
-        # plus GMR extra sentinels).
+        # plus GMR extra sentinels and the CO2-band channel).
         self._input_masking: VariableMasking | None = (
             config.input_dropout.build(packed_in_names)
             if config.input_dropout is not None
@@ -510,10 +529,18 @@ class SingleModuleStep(StepABC):
         wrapper: Callable[[nn.Module], nn.Module] = lambda x: x,
     ) -> StepOutput:
         input_dropout_mask = self._draw_input_dropout_mask()
+        data_mask = args.data_mask
+        if data_mask is not None and self._co2_band_input is not None:
+            # The derived channel is absent wherever one of its source inputs is,
+            # so it is zeroed and flagged in the channel mask like them.
+            data_mask = {
+                **data_mask,
+                **self._co2_band_input.channel_mask(data_mask),
+            }
 
         def network_call(input_norm: TensorDict) -> TensorDict:
-            if args.data_mask is not None:
-                input_norm = _apply_input_mask(input_norm, args.data_mask)
+            if data_mask is not None:
+                input_norm = _apply_input_mask(input_norm, data_mask)
             if input_dropout_mask is not None:
                 input_norm = _apply_input_mask(input_norm, input_dropout_mask)
             input_tensor = self.in_packer.pack(input_norm, axis=self.CHANNEL_DIM)
@@ -525,7 +552,7 @@ class SingleModuleStep(StepABC):
             if self._config.include_channel_mask_inputs:
                 mask_dict = _build_channel_mask_dict(
                     self.in_packer.names,
-                    args.data_mask,
+                    data_mask,
                     input_tensor,
                     input_dropout_mask,
                 )
@@ -565,6 +592,11 @@ class SingleModuleStep(StepABC):
             global_mean_removal=self._global_mean_removal,
             data_mask=args.data_mask,
             stepper_state=args.stepper_state,
+            extra_normalized_inputs=(
+                self._co2_band_input.extras_normalized
+                if self._co2_band_input is not None
+                else None
+            ),
         )
 
     def _draw_input_dropout_mask(self) -> TensorMapping | None:
@@ -730,6 +762,9 @@ def step_with_adjustments(
     global_mean_removal: GlobalMeanRemoval | None = None,
     data_mask: TensorMapping | None = None,
     stepper_state: StepperState | None = None,
+    extra_normalized_inputs: (
+        Callable[[TensorMapping, TensorMapping | None], TensorMapping] | None
+    ) = None,
 ) -> StepOutput:
     """
     Step the model forward one timestep given input data.
@@ -769,6 +804,9 @@ def step_with_adjustments(
             the corrector and any updates are written back into the returned
             ``StepperState``; the other fields (e.g. ``random_state``) pass
             through unchanged. Pass-through unchanged when no corrector is set.
+        extra_normalized_inputs: Optional function mapping the denormalized
+            input and ``data_mask`` to already-normalized tensors given to the
+            network as additional input channels.
 
     Returns:
         A ``StepOutput`` carrying the denormalized data at the next time step,
@@ -789,6 +827,10 @@ def step_with_adjustments(
         input_norm = {**input_norm, **global_mean_removal.extras_normalized(gmr_state)}
     else:
         input_norm = normalizer.normalize(input)
+    if extra_normalized_inputs is not None:
+        # Step-derived channels are computed from the denormalized input and
+        # arrive already normalized.
+        input_norm = {**input_norm, **extra_normalized_inputs(input, data_mask)}
     output_norm = network_calls(input_norm)
     if residual_names is not None:
         if residual_transform is not None:
