@@ -44,6 +44,42 @@ from .s2convolutions import SpectralConvS2, validate_spectral_ratio
 from .makani.spectral_convolution import SpectralConv
 
 
+def validate_pos_embed_rank(pos_embed_rank: int | None, pos_embed: bool) -> None:
+    if pos_embed_rank is None:
+        return
+    if pos_embed_rank < 1:
+        raise ValueError(f"pos_embed_rank must be positive, got {pos_embed_rank}")
+    if not pos_embed:
+        raise ValueError("pos_embed_rank requires pos_embed to be True")
+
+
+class LowRankPositionalEmbedding(nn.Module):
+    """Learned positional embedding factorized as a learned projection of a
+    learned low-rank spatial basis.
+
+    Uses rank * (H * W + embed_dim) parameters instead of embed_dim * H * W.
+    Initialized so each element of the embedding has standard deviation
+    0.02, matching the full positional embedding.
+
+    Args:
+        embed_dim: Number of channels of the embedding.
+        rank: Number of spatial basis patterns.
+        img_shape: Global spatial dimensions (lat, lon).
+    """
+
+    def __init__(self, embed_dim: int, rank: int, img_shape: Tuple[int, int]):
+        super().__init__()
+        self.basis = nn.Parameter(torch.zeros(rank, *img_shape))
+        trunc_normal_(self.basis, std=0.02)
+        self.weight = nn.Parameter(torch.zeros(embed_dim, rank))
+        trunc_normal_(self.weight, std=rank**-0.5)
+
+    def forward(self, h_slice: slice, w_slice: slice) -> torch.Tensor:
+        """Return the (1, embed_dim, h, w) embedding on the given local slices."""
+        basis = self.basis[:, h_slice, w_slice]
+        return torch.einsum("cr,rhw->chw", self.weight, basis).unsqueeze(0)
+
+
 @dataclasses.dataclass
 class SFNONetConfig:
     """Configuration parameters for SphericalFourierNeuralOperatorNet.
@@ -62,6 +98,11 @@ class SFNONetConfig:
         activation_function: Activation function name ('relu', 'gelu', 'silu').
         encoder_layers: Number of convolutional layers in the encoder/decoder.
         pos_embed: Whether to use a learned positional embedding.
+        pos_embed_rank: If set, factorize the learned positional embedding
+            as an embed_dim x pos_embed_rank projection of a pos_embed_rank
+            x H x W learned spatial basis, instead of learning a full
+            embed_dim x H x W tensor. Requires pos_embed. If None, the full
+            positional embedding is used.
         drop_rate: Dropout rate.
         drop_path_rate: Stochastic depth rate (drop path).
         hard_thresholding_fraction: Fraction of spectral modes to retain.
@@ -117,6 +158,7 @@ class SFNONetConfig:
     activation_function: str = "gelu"
     encoder_layers: int = 1
     pos_embed: bool = True
+    pos_embed_rank: int | None = None
     drop_rate: float = 0.0
     drop_path_rate: float = 0.0
     hard_thresholding_fraction: float = 1.0
@@ -137,6 +179,7 @@ class SFNONetConfig:
     clip_latent_global_means: bool = False
 
     def __post_init__(self):
+        validate_pos_embed_rank(self.pos_embed_rank, self.pos_embed)
         validate_spectral_ratio(
             self.spectral_ratio,
             self.embed_dim,
@@ -711,10 +754,15 @@ class SphericalFourierNeuralOperatorNet(torch.nn.Module):
         self.decoder = nn.Sequential(*decoder_modules)
 
         # learned position embedding
+        self.pos_embed: nn.Parameter | None = None
+        self.low_rank_pos_embed: LowRankPositionalEmbedding | None = None
         if self._use_pos_embed:
-            self.pos_embed = get_pos_embed()
-        else:
-            self.pos_embed = None
+            if params.pos_embed_rank is None:
+                self.pos_embed = get_pos_embed()
+            else:
+                self.low_rank_pos_embed = LowRankPositionalEmbedding(
+                    self.embed_dim, params.pos_embed_rank, self.img_shape
+                )
 
         if params.normalize_big_skip:
             self.norm_big_skip = ConditionalLayerNorm(
@@ -780,6 +828,10 @@ class SphericalFourierNeuralOperatorNet(torch.nn.Module):
 
         if self.pos_embed is not None:
             x = x + self.pos_embed[..., self._spatial_h_slice, self._spatial_w_slice]
+        elif self.low_rank_pos_embed is not None:
+            x = x + self.low_rank_pos_embed(
+                self._spatial_h_slice, self._spatial_w_slice
+            )
 
         # maybe clean the padding just in case
 

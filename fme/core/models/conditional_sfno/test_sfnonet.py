@@ -12,7 +12,7 @@ from fme.core.testing.regression import validate_tensor
 
 from .layers import Context, ContextConfig
 from .s2convolutions import SpectralConvS2
-from .sfnonet import SFNONetConfig, get_lat_lon_sfnonet
+from .sfnonet import LowRankPositionalEmbedding, SFNONetConfig, get_lat_lon_sfnonet
 
 DIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -866,3 +866,122 @@ def test_clip_latent_global_means_eval_has_no_graph_breaks(envelope_set: bool):
         torch._dynamo.reset()
     assert explanation.graph_break_count == 0, explanation.break_reasons
     assert explanation.graph_count == 1
+
+
+def _no_context(n_samples: int, device) -> Context:
+    return Context(
+        embedding_scalar=torch.zeros(n_samples, 0, device=device),
+        labels=torch.zeros(n_samples, 0, device=device),
+        noise=None,
+        embedding_pos=None,
+    )
+
+
+def test_pos_embed_rank_none_uses_full_pos_embed():
+    params = SFNONetConfig(embed_dim=16, num_layers=1)
+    assert params.pos_embed_rank is None
+    model = get_lat_lon_sfnonet(
+        params=params, img_shape=(9, 18), in_chans=2, out_chans=2
+    )
+    assert model.pos_embed is not None
+    assert model.pos_embed.shape == (1, 16, 9, 18)
+    assert model.low_rank_pos_embed is None
+    assert not any("low_rank_pos_embed" in k for k in model.state_dict())
+
+
+def test_low_rank_pos_embed():
+    torch.manual_seed(0)
+    embed_dim, rank, img_shape = 16, 3, (9, 18)
+    device = get_device()
+    params = SFNONetConfig(embed_dim=embed_dim, num_layers=1, pos_embed_rank=rank)
+    model = get_lat_lon_sfnonet(
+        params=params, img_shape=img_shape, in_chans=2, out_chans=2
+    ).to(device)
+    assert model.pos_embed is None
+    assert model.low_rank_pos_embed is not None
+    assert model.low_rank_pos_embed.basis.shape == (rank, *img_shape)
+    assert model.low_rank_pos_embed.weight.shape == (embed_dim, rank)
+    x = torch.randn(4, 2, *img_shape, device=device)
+    output = model(x, _no_context(4, device))
+    assert output.shape == (4, 2, *img_shape)
+    output.sum().backward()
+    assert model.low_rank_pos_embed.basis.grad is not None
+    assert model.low_rank_pos_embed.basis.grad.abs().sum() > 0
+    assert model.low_rank_pos_embed.weight.grad is not None
+    assert model.low_rank_pos_embed.weight.grad.abs().sum() > 0
+
+
+def test_low_rank_pos_embed_matches_full_embedding_it_represents():
+    """The low-rank model gives the same output as a full-embedding model whose
+    pos_embed is set to the low-rank product."""
+    torch.manual_seed(0)
+    img_shape = (9, 18)
+    device = get_device()
+    low_rank = get_lat_lon_sfnonet(
+        params=SFNONetConfig(embed_dim=16, num_layers=1, pos_embed_rank=2),
+        img_shape=img_shape,
+        in_chans=2,
+        out_chans=2,
+    ).to(device)
+    full = get_lat_lon_sfnonet(
+        params=SFNONetConfig(embed_dim=16, num_layers=1),
+        img_shape=img_shape,
+        in_chans=2,
+        out_chans=2,
+    ).to(device)
+    state = {
+        k: v for k, v in low_rank.state_dict().items() if "low_rank_pos_embed" not in k
+    }
+    assert low_rank.low_rank_pos_embed is not None
+    state["pos_embed"] = low_rank.low_rank_pos_embed(slice(None), slice(None))
+    full.load_state_dict(state)
+    x = torch.randn(2, 2, *img_shape, device=device)
+    context = _no_context(2, device)
+    torch.testing.assert_close(low_rank(x, context), full(x, context))
+
+
+def test_low_rank_pos_embed_init_std_matches_full():
+    torch.manual_seed(0)
+    embedding = LowRankPositionalEmbedding(embed_dim=256, rank=8, img_shape=(64, 128))
+    std = embedding(slice(None), slice(None)).std().item()
+    assert std == pytest.approx(0.02, rel=0.1)
+
+
+@pytest.mark.parametrize(
+    "pos_embed_rank, pos_embed, match",
+    [
+        (0, True, "must be positive"),
+        (-1, True, "must be positive"),
+        (4, False, "requires pos_embed"),
+    ],
+)
+def test_pos_embed_rank_validation(pos_embed_rank: int, pos_embed: bool, match: str):
+    with pytest.raises(ValueError, match=match):
+        SFNONetConfig(pos_embed_rank=pos_embed_rank, pos_embed=pos_embed)
+
+
+@pytest.mark.parallel
+def test_low_rank_pos_embed_spatial_parallel():
+    """The low-rank embedding forwards and backpropagates under spatial parallelism."""
+    torch.manual_seed(0)
+    dist = Distributed.get_instance()
+    if not dist.has_spatial_parallelism:
+        pytest.skip("no spatial parallelism in this configuration")
+    img_shape = (8, 16)  # divides evenly across spatial ranks
+    device = get_device()
+    model = get_lat_lon_sfnonet(
+        params=SFNONetConfig(embed_dim=16, num_layers=1, pos_embed_rank=2),
+        img_shape=img_shape,
+        in_chans=2,
+        out_chans=2,
+    ).to(device)
+    assert model.low_rank_pos_embed is not None
+    h_slice, w_slice = dist.get_local_slices(img_shape)
+    x_local = torch.randn(2, 2, img_shape[0], img_shape[1], device=device)[
+        ..., h_slice, w_slice
+    ]
+    output = model(x_local, _no_context(2, device))
+    assert output.shape == (2, 2, *x_local.shape[-2:])
+    output.sum().backward()
+    assert model.low_rank_pos_embed.basis.grad is not None
+    assert model.low_rank_pos_embed.weight.grad is not None

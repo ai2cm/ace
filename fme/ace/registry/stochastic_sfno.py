@@ -14,6 +14,7 @@ from fme.core.models.conditional_sfno.sfnonet import (
     ContextConfig,
     SFNONetConfig,
     get_lat_lon_sfnonet,
+    validate_pos_embed_rank,
 )
 from fme.core.rand import randn
 
@@ -207,6 +208,10 @@ class NoiseConditionedSFNOBuilder(ModuleConfig):
         activation_function: Activation function to use.
         encoder_layers: Number of encoder layers in the model.
         pos_embed: Whether to use a position embedding.
+        pos_embed_rank: If set, factorize the learned position embedding as
+            an embed_dim x pos_embed_rank projection of a pos_embed_rank x H x W
+            learned spatial basis. Requires pos_embed. If None, the full
+            embed_dim x H x W position embedding is used.
         big_skip: Whether to use a big skip connection in the model.
         checkpointing: Whether to use checkpointing.
         data_grid: Grid type for spherical harmonic transforms.
@@ -266,6 +271,7 @@ class NoiseConditionedSFNOBuilder(ModuleConfig):
     activation_function: str = "gelu"
     encoder_layers: int = 1
     pos_embed: bool = True
+    pos_embed_rank: int | None = None
     big_skip: bool = True
     checkpointing: int = 0
     # healpix not supported due to assumptions about number of spatial dims
@@ -314,6 +320,7 @@ class NoiseConditionedSFNOBuilder(ModuleConfig):
             raise ValueError(
                 "context_pos_embed_dim and pos_embed should not both be set"
             )
+        validate_pos_embed_rank(self.pos_embed_rank, self.pos_embed)
         validate_spectral_ratio(
             self.spectral_ratio,
             self.embed_dim,
@@ -344,6 +351,7 @@ class NoiseConditionedSFNOBuilder(ModuleConfig):
             activation_function=self.activation_function,
             encoder_layers=self.encoder_layers,
             pos_embed=self.pos_embed,
+            pos_embed_rank=self.pos_embed_rank,
             big_skip=self.big_skip,
             checkpointing=self.checkpointing,
             filter_residual=self.filter_residual,
