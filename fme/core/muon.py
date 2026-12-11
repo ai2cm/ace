@@ -56,6 +56,7 @@ from typing import Any
 
 import torch
 
+from fme.core.grouped_weight_parameter import GroupedWeightParameter
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 
 _MUON_FLAG = "use_muon"
@@ -264,6 +265,15 @@ def _as_matrix(t: torch.Tensor) -> tuple[torch.Tensor, bool]:
     return t.contiguous().view(t.shape[0], -1), True
 
 
+def _blocks(matrix: torch.Tensor, groups: int) -> list[torch.Tensor]:
+    """Split a ``(rows, cols)`` matrix into ``groups`` views of
+    ``rows // groups`` consecutive rows.
+    """
+    if groups == 1:
+        return [matrix]
+    return list(matrix.view(groups, -1, matrix.shape[1]).unbind(0))
+
+
 def adam_update(
     grad: torch.Tensor,
     exp_avg: torch.Tensor,
@@ -306,7 +316,10 @@ class Muon(torch.optim.Optimizer):
     ``lr`` in both, so switching needs ``lr`` and ``weight_decay`` retuned.
 
     Args:
-        muon_params: Parameters with ``ndim >= 2`` to update with Muon.
+        muon_params: Parameters with ``ndim >= 2`` to update with Muon, each
+            flattened to ``(shape[0], -1)``; a
+            :class:`GroupedWeightParameter` is orthogonalized per block of
+            ``shape[0] // groups`` rows instead.
         adamw_params: Parameters to update with AdamW.
         spectral_params: Spectral filter weights, each a
             :class:`SpectralFilterParameter`, to update with per-mode
@@ -350,7 +363,11 @@ class Muon(torch.optim.Optimizer):
                 f"got {adjust_lr_fn!r}."
             )
         if len(muon_params) == 0 and len(spectral_params) == 0:
-            raise ValueError("Muon requires at least one parameter with ndim >= 2.")
+            raise ValueError(
+                "Muon has no parameters to orthogonalize: no nn.Linear/nn.Conv "
+                "weight, GroupedWeightParameter or SpectralFilterParameter was "
+                "selected for it."
+            )
         for p in muon_params:
             if p.ndim < 2:
                 raise ValueError(
@@ -464,11 +481,12 @@ class Muon(torch.optim.Optimizer):
                 raise ValueError(
                     "Muon with nesterov=False does not support bfloat16 parameters."
                 )
+            groups = p.groups if isinstance(p, GroupedWeightParameter) else 1
             # muon reads the gradient only, so a copy is fine.
-            grads.append(p.grad.reshape(p.shape[0], -1))
+            grads.extend(_blocks(p.grad.reshape(p.shape[0], -1), groups))
             for t, out in ((p, params), (state["momentum_buffer"], bufs)):
                 matrix, is_copy = _as_matrix(t)
-                out.append(matrix)
+                out.extend(_blocks(matrix, groups))
                 if is_copy:
                     write_back.append((t, matrix))
         if len(params) == 0:
@@ -547,14 +565,6 @@ def is_muon_state_dict(state_dict: Mapping[str, Any]) -> bool:
     return any(_MUON_FLAG in g for g in state_dict.get("param_groups", []))
 
 
-_SELECTION_HINT = (
-    " If the state was saved under the older ndim-based parameter selection, "
-    "set OptimizationConfig.muon_parameter_selection to 'ndim' (with the same "
-    "adamw_names) to resume it; otherwise start the optimizer state fresh "
-    "instead of resuming it."
-)
-
-
 def check_muon_state_dict_compatible(
     optimizer: torch.optim.Optimizer, state_dict: Mapping[str, Any]
 ) -> None:
@@ -601,7 +611,8 @@ def check_muon_state_dict_compatible(
             raise ValueError(
                 "Muon optimizer state has a different group layout "
                 f"(flags {saved_flags}) than the current optimizer "
-                f"({current_flags}).{hint}{_SELECTION_HINT}"
+                f"({current_flags}).{hint} Start the optimizer state fresh "
+                "instead of resuming it."
             )
         saved_sizes = [len(g["params"]) for g in state_dict["param_groups"]]
         current_sizes = [len(g["params"]) for g in optimizer.param_groups]
@@ -609,7 +620,8 @@ def check_muon_state_dict_compatible(
             raise ValueError(
                 "Muon optimizer state assigns parameters to its groups "
                 f"differently (group sizes {saved_sizes}) than the current "
-                f"optimizer ({current_sizes}).{_SELECTION_HINT}"
+                f"optimizer ({current_sizes}). Start the optimizer state fresh "
+                "instead of resuming it."
             )
 
 

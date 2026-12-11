@@ -1,6 +1,7 @@
-"""Muon's "module_type" parameter selection on every registered architecture
-used with Muon: which matrices it leaves to AdamW, and where it differs from
-the "ndim" selection with the adamw_names list configs used to carry."""
+"""Muon's parameter selection on every registered architecture used with
+Muon: which matrices it leaves to AdamW, and where it differs from the former
+rule (every parameter with ndim >= 2 to Muon) with the adamw_names list
+configs used to carry."""
 
 import dataclasses
 import datetime
@@ -13,11 +14,12 @@ import torch.nn as nn
 import fme.ace  # noqa: F401  (registers the architectures)
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
-from fme.core.optimization import MuonParameterSelection, _split_muon_parameters
+from fme.core.grouped_weight_parameter import GroupedWeightParameter
+from fme.core.optimization import _muon_weight_ids, _split_muon_parameters
 from fme.core.registry.module import ModuleSelector
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 
-# the adamw_names list Muon configs carried for the "ndim" selection
+# the adamw_names list Muon configs carried under the former ndim >= 2 rule
 STANDARD_ADAMW_NAMES = (
     "pos_embed",
     "W_scale",
@@ -43,6 +45,15 @@ _LOCAL_NET = dict(
     context_pos_embed_dim=4,
 )
 
+# tau is a raw matrix; the others are zero-initialized projections marked
+# AdamW-only
+SWIN_CHANGED = (
+    "attn.tau",
+    "cpb_mlp.2.weight",
+    "adaln_scalar.1.weight",
+    "adaln_labels.1.weight",
+)
+
 
 @dataclasses.dataclass
 class _Case:
@@ -51,11 +62,14 @@ class _Case:
         type: Registered module type.
         config: Module config.
         raw_matrices: Substrings naming every parameter with ndim >= 2 that
-            is neither a Linear/Conv weight nor a SpectralFilterParameter
-            (all AdamW under "module_type").
-        changed: Substrings naming every parameter whose group under
-            "module_type" with no adamw_names differs from its group under
-            "ndim" with STANDARD_ADAMW_NAMES (all Muon -> AdamW).
+            is neither a Linear/Conv weight, a GroupedWeightParameter nor a
+            SpectralFilterParameter (all AdamW).
+        changed: Substrings naming every parameter whose group with no
+            adamw_names differs from its group under the former ndim >= 2
+            rule with STANDARD_ADAMW_NAMES (all Muon -> AdamW).
+        regrouped: Substrings naming every Muon parameter that Muon now
+            orthogonalizes per group (GroupedWeightParameter with groups > 1)
+            instead of as one (out_channels, -1) matrix.
         labels: Whether to build with label conditioning.
     """
 
@@ -63,6 +77,7 @@ class _Case:
     config: dict[str, Any]
     raw_matrices: tuple[str, ...]
     changed: tuple[str, ...] = ()
+    regrouped: tuple[str, ...] = ()
     labels: bool = False
 
 
@@ -100,14 +115,8 @@ CASES = {
     "noise_conditioned_sfno_local_global_norm": _Case(
         "NoiseConditionedSFNO",
         dict(_NC_SFNO, local_blocks=[1], global_layer_norm=True, affine_norms=True),
-        raw_matrices=(
-            "pos_embed",
-            "filter.bias",
-            "norm.weight",
-            "norm.bias",
-            "filter.filter.conv.weight",
-        ),
-        changed=("norm.weight", "norm.bias", "filter.filter.conv.weight"),
+        raw_matrices=("pos_embed", "filter.bias", "norm.weight", "norm.bias"),
+        changed=("norm.weight", "norm.bias"),
     ),
     "noise_conditioned_sfno_makani": _Case(
         "NoiseConditionedSFNO",
@@ -127,15 +136,14 @@ CASES = {
     "local_net": _Case(
         "LocalNet",
         _LOCAL_NET,
-        # block 0 is a DISCO convolution, block 1 a 1x1 Conv2d
-        raw_matrices=("pos_embed", "blocks.0.filter.filter.conv.weight"),
-        changed=("blocks.0.filter.filter.conv.weight",),
+        raw_matrices=("pos_embed",),
     ),
     "ankur_local_net": _Case(
         "AnkurLocalNet",
-        dict(embed_dim=8),
-        raw_matrices=("mlp.0.conv.weight",),
-        changed=("mlp.0.conv.weight",),
+        dict(embed_dim=6),
+        raw_matrices=(),
+        # DISCO convolution with groups=gcd(in_chans, out_chans) > 1
+        regrouped=("mlp.0.conv.weight",),
     ),
     "samudra": _Case(
         "Samudra",
@@ -157,13 +165,22 @@ CASES = {
         "SwinTransformer",
         _SWIN,
         raw_matrices=("attn.tau",),
-        changed=("attn.tau",),
+        # tau is raw; cpb_mlp.2 and adaln_*.1 are marked zero-initialized
+        changed=SWIN_CHANGED,
     ),
     "noise_conditioned_swin_transformer": _Case(
         "NoiseConditionedSwinTransformer",
         dict(_SWIN, noise_embed_dim=8),
         raw_matrices=("attn.tau",),
-        changed=("attn.tau",),
+        # tau is raw; cpb_mlp.2 and adaln_*.1 are marked zero-initialized
+        changed=SWIN_CHANGED,
+    ),
+    "swin_transformer_adaln": _Case(
+        "SwinTransformer",
+        dict(_SWIN, embed_dim_scalar=4),
+        raw_matrices=("attn.tau",),
+        changed=SWIN_CHANGED,
+        labels=True,
     ),
     "land_net": _Case(
         "LandNet",
@@ -196,21 +213,22 @@ def _matching(names, patterns: tuple[str, ...]) -> set[str]:
 
 
 def _groups(
-    module: nn.Module,
-    adamw_names: tuple[str, ...],
-    selection: MuonParameterSelection,
+    module: nn.Module, adamw_names: tuple[str, ...], muon_weight_ids: set[int]
 ) -> dict[str, str]:
-    muon, spectral, adamw = _split_muon_parameters([module], adamw_names, selection)
+    named_parameters = [(f"0.{n}", p) for n, p in module.named_parameters()]
+    muon, spectral, adamw = _split_muon_parameters(
+        named_parameters, adamw_names, muon_weight_ids
+    )
     group = {}
     for params, label in [(muon, "muon"), (spectral, "spectral"), (adamw, "adamw")]:
         group.update({id(p): label for p in params})
-    return {f"0.{name}": group[id(p)] for name, p in module.named_parameters()}
+    return {name: group[id(p)] for name, p in named_parameters}
 
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_raw_matrices_are_known(name: str):
-    """Every ndim >= 2 parameter is a Linear/Conv weight, a spectral filter
-    weight, or an expected raw matrix."""
+    """Every ndim >= 2 parameter is a Linear/Conv weight, a grouped or spectral
+    filter weight, or an expected raw matrix."""
     case = CASES[name]
     module = _build(case)
     layer_weights = {
@@ -223,7 +241,7 @@ def test_raw_matrices_are_known(name: str):
         for name, p in module.named_parameters()
         if p.ndim >= 2
         and id(p) not in layer_weights
-        and not isinstance(p, SpectralFilterParameter)
+        and not isinstance(p, SpectralFilterParameter | GroupedWeightParameter)
     }
     assert raw == _matching(raw, case.raw_matrices)
     for pattern in case.raw_matrices:
@@ -231,15 +249,24 @@ def test_raw_matrices_are_known(name: str):
 
 
 @pytest.mark.parametrize("name", list(CASES))
-def test_module_type_split_matches_ndim_with_standard_adamw_names(name: str):
-    """With no adamw_names, "module_type" groups parameters as "ndim" did with
-    the standard adamw_names, except the known changes (Muon -> AdamW)."""
+def test_split_matches_former_rule_with_standard_adamw_names(name: str):
+    """With no adamw_names, parameters are grouped as the former ndim >= 2
+    rule grouped them with the standard adamw_names, except the known
+    changes (Muon -> AdamW) and per-group orthogonalization of grouped
+    weights."""
     case = CASES[name]
     module = _build(case)
     names = [f"0.{n}" for n, _ in module.named_parameters()]
     standard = tuple(p for p in STANDARD_ADAMW_NAMES if _matching(names, (p,)))
-    new = _groups(module, (), "module_type")
-    old = _groups(module, standard, "ndim")
+    new = _groups(module, (), _muon_weight_ids([module]))
+    old = _groups(module, standard, {id(p) for p in module.parameters() if p.ndim >= 2})
     changed = {n for n in names if new[n] != old[n]}
     assert changed == _matching(names, case.changed)
     assert all(old[n] == "muon" and new[n] == "adamw" for n in changed)
+    regrouped = {
+        f"0.{n}"
+        for n, p in module.named_parameters()
+        if isinstance(p, GroupedWeightParameter) and p.groups > 1
+    }
+    assert regrouped == _matching(names, case.regrouped)
+    assert all(new[n] == "muon" for n in regrouped)

@@ -1,6 +1,7 @@
 import copy
 import logging
 import math
+import pickle
 from typing import Any
 
 import numpy as np
@@ -11,6 +12,8 @@ import torch.nn as nn
 import fme
 from fme.core import muon as fme_muon
 from fme.core.adamw_only import mark_adamw_only
+from fme.core.disco import DiscreteContinuousConvS2
+from fme.core.grouped_weight_parameter import GroupedWeightParameter
 from fme.core.muon import Muon, check_muon_state_dict_compatible
 from fme.core.optimization import Optimization, OptimizationConfig
 from fme.core.scheduler import SchedulerConfig
@@ -99,13 +102,15 @@ def test_muon_adamw_names_unmatched_raises():
 
 
 class _MixedNet(nn.Module):
-    """Layer weights, raw matrices and a marked zero-initialized projection."""
+    """Layer weights, raw matrices, a grouped weight and a marked
+    zero-initialized projection."""
 
     def __init__(self):
         super().__init__()
         self.linear = nn.Linear(4, 6)
         self.conv1d = nn.Conv1d(2, 3, kernel_size=3)
         self.conv3d = nn.Conv3d(2, 3, kernel_size=1, bias=False)
+        self.grouped = GroupedWeightParameter(torch.randn(4, 2, 3), groups=2)
         self.raw = nn.Parameter(torch.randn(3, 4))
         self.norm = nn.LayerNorm([2, 3])
         self.film = nn.Linear(4, 6, bias=False)
@@ -119,33 +124,20 @@ def _group_names(model: nn.Module, optimization: Optimization) -> set[str]:
     return {name for name, p in model.named_parameters() if id(p) in muon}
 
 
-def test_module_type_selection():
+def test_muon_selects_layer_and_grouped_weights():
     model = _MixedNet().to(fme.get_device())
     optimization = _build(model, _muon_config())
     assert _group_names(model, optimization) == {
         "linear.weight",
         "conv1d.weight",
         "conv3d.weight",
+        "grouped",
     }
 
 
-def test_ndim_selection_ignores_adamw_only_mark():
+def test_adamw_names_overrides_layer_weight_selection():
     model = _MixedNet().to(fme.get_device())
-    optimization = _build(model, _muon_config(muon_parameter_selection="ndim"))
-    assert _group_names(model, optimization) == {
-        "linear.weight",
-        "conv1d.weight",
-        "conv3d.weight",
-        "raw",
-        "norm.weight",
-        "norm.bias",
-        "film.weight",
-    }
-
-
-def test_adamw_names_overrides_module_type_selection():
-    model = _MixedNet().to(fme.get_device())
-    optimization = _build(model, _muon_config(adamw_names=["conv"]))
+    optimization = _build(model, _muon_config(adamw_names=["conv", "grouped"]))
     assert _group_names(model, optimization) == {"linear.weight"}
 
 
@@ -159,31 +151,20 @@ def test_muon_logs_parameter_split(caplog):
     model = _MixedNet().to(fme.get_device())
     with caplog.at_level(logging.INFO):
         _build(model, _muon_config())
-    assert "3 Muon, 0 spectral Muon, 6 AdamW parameters" in caplog.text
+    assert "4 Muon, 0 spectral Muon, 6 AdamW parameters" in caplog.text
     assert "['0.raw', '0.norm.weight', '0.norm.bias', '0.film.weight']" in caplog.text
 
 
-@pytest.mark.parametrize("finetune", [False, True])
-def test_load_ndim_selection_state_into_module_type_raises(finetune: bool):
-    """A state saved under the "ndim" selection has a different group
-    membership, and the error names the option that restores it."""
-    torch.manual_seed(0)
-    ndim_config = _muon_config(muon_parameter_selection="ndim")
-    model = _MixedNet().to(fme.get_device())
-    optimization = _build(model, ndim_config)
-    for p in model.parameters():
-        p.grad = torch.randn_like(p)
-    optimization.optimizer.step()
-    saved_state = copy.deepcopy(optimization.get_state())
-
-    optimization2 = _build(_MixedNet().to(fme.get_device()), _muon_config())
-    with pytest.raises(ValueError, match="muon_parameter_selection"):
-        if finetune:
-            optimization2.load_optimizer_state_for_finetuning(saved_state)
-        else:
-            optimization2.load_state(saved_state)
-    optimization3 = _build(_MixedNet().to(fme.get_device()), ndim_config)
-    optimization3.load_state(saved_state)
+def test_muon_warns_when_only_raw_matrices():
+    """A model whose matrices are all raw parameters gets no Muon updates
+    except its spectral weights, which is unexpected."""
+    model = nn.Module()
+    model.raw = nn.Parameter(torch.randn(3, 4))
+    model.spectral = SpectralFilterParameter(
+        torch.randn(3, 3, 2, 2), in_dim=0, out_dim=1
+    )
+    with pytest.warns(UserWarning, match="Muon updates no Linear/Conv weights"):
+        _build(model.to(fme.get_device()), _muon_config())
 
 
 def test_muon_state_with_swapped_members_raises():
@@ -194,13 +175,89 @@ def test_muon_state_with_swapped_members_raises():
     saved = Muon([a], [b], lr=0.02)
     a.grad, b.grad = torch.randn_like(a), torch.randn_like(b)
     saved.step()
-    with pytest.raises(ValueError, match="muon_parameter_selection"):
+    with pytest.raises(ValueError, match="assigns parameters to its groups"):
         check_muon_state_dict_compatible(Muon([b], [a], lr=0.02), saved.state_dict())
+
+
+def test_muon_state_with_different_group_sizes_raises():
+    a = nn.Parameter(torch.randn(3, 4))
+    b = nn.Parameter(torch.randn(3, 4))
+    c = nn.Parameter(torch.randn(3))
+    saved = Muon([a], [b, c], lr=0.02)
+    with pytest.raises(ValueError, match="assigns parameters to its groups"):
+        check_muon_state_dict_compatible(Muon([a, b], [c], lr=0.02), saved.state_dict())
+
+
+def test_grouped_weight_with_one_group_matches_plain_weight():
+    """groups=1 is the plain (out, -1) flattening."""
+    torch.manual_seed(0)
+    weight = torch.randn(6, 4, 3, device=fme.get_device())
+    plain = nn.Parameter(weight.clone())
+    grouped = GroupedWeightParameter(weight.clone(), groups=1)
+    optimizers = [Muon([p], [], lr=0.02, weight_decay=0.1) for p in (plain, grouped)]
+    for _ in range(3):
+        grad = torch.randn_like(weight)
+        plain.grad, grouped.grad = grad.clone(), grad.clone()
+        for optimizer in optimizers:
+            optimizer.step()
+    torch.testing.assert_close(grouped.detach(), plain.detach(), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("nesterov", [True, False])
+def test_grouped_weight_orthogonalizes_each_group(nesterov: bool):
+    """With groups > 1, each block of out // groups rows gets the Muon update
+    of its own (out // groups, -1) matrix, with the block's shape setting the
+    step-size adjustment."""
+    torch.manual_seed(0)
+    groups, out, in_per_group, k = 3, 6, 4, 5
+    weight = torch.randn(out, in_per_group, k, device=fme.get_device())
+    grouped = GroupedWeightParameter(weight.clone(), groups=groups)
+    blocks = [
+        nn.Parameter(block.clone())
+        for block in weight.view(groups, -1, in_per_group, k)
+    ]
+    kwargs: dict[str, Any] = dict(
+        lr=0.02, weight_decay=0.1, nesterov=nesterov, adjust_lr_fn="match_rms_adamw"
+    )
+    grouped_optimizer = Muon([grouped], [], **kwargs)
+    blocks_optimizer = Muon(blocks, [], **kwargs)
+    for _ in range(3):
+        grad = torch.randn_like(weight)
+        grouped.grad = grad.clone()
+        for block, block_grad in zip(blocks, grad.view(groups, -1, in_per_group, k)):
+            block.grad = block_grad.clone()
+        grouped_optimizer.step()
+        blocks_optimizer.step()
+    torch.testing.assert_close(grouped.detach(), torch.cat(blocks).detach())
+    assert grouped_optimizer.state[grouped]["momentum_buffer"].shape == weight.shape
+
+
+def test_grouped_weight_survives_deepcopy_and_pickle():
+    param = GroupedWeightParameter(torch.randn(4, 2, 3), groups=2)
+    for copied in (copy.deepcopy(param), pickle.loads(pickle.dumps(param))):
+        assert isinstance(copied, GroupedWeightParameter)
+        assert copied.groups == 2
+        torch.testing.assert_close(copied.detach(), param.detach())
+
+
+def test_grouped_weight_rejects_indivisible_groups():
+    with pytest.raises(ValueError, match="divide"):
+        GroupedWeightParameter(torch.randn(5, 2), groups=2)
+
+
+def test_disco_conv_weight_routes_to_muon():
+    conv = DiscreteContinuousConvS2(
+        4, 6, in_shape=(8, 16), out_shape=(8, 16), kernel_shape=(3, 3), groups=2
+    )
+    assert isinstance(conv.weight, GroupedWeightParameter)
+    assert conv.weight.groups == 2
+    optimization = _build(conv.to(fme.get_device()), _muon_config())
+    assert _group_names(conv, optimization) == {"weight"}
 
 
 def test_muon_requires_matrix_parameter():
     model = nn.LayerNorm(4).to(fme.get_device())
-    with pytest.raises(ValueError, match="at least one parameter with ndim >= 2"):
+    with pytest.raises(ValueError, match="no parameters to orthogonalize"):
         _build(model, _muon_config())
 
 
@@ -213,8 +270,6 @@ def test_muon_config_validation():
         _muon_config(kwargs={"adamw_lr": 1e-3, "adjust_lr_fn": "spectral"})
     with pytest.raises(ValueError, match="only used with optimizer_type='Muon'"):
         OptimizationConfig(optimizer_type="AdamW", adamw_names=["W_scale"])
-    with pytest.raises(ValueError, match="only used with optimizer_type='Muon'"):
-        OptimizationConfig(optimizer_type="AdamW", muon_parameter_selection="ndim")
 
 
 def test_muon_hyperparameters_from_kwargs():
