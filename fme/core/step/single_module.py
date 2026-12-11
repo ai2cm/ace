@@ -22,7 +22,7 @@ from fme.core.optimization import NullOptimization
 from fme.core.packer import Packer
 from fme.core.registry import CorrectorSelector, ModuleSelector
 from fme.core.step.args import StepArgs
-from fme.core.step.co2_band_olr import CO2BandOLRInput, CO2BandOLRInputConfig
+from fme.core.step.co2_band import CO2BandInput, CO2BandInputConfig
 from fme.core.step.global_mean_removal import (
     GlobalMeanRemoval,
     GlobalMeanRemovalConfigUnion,
@@ -116,11 +116,11 @@ class SingleModuleStepConfig(StepConfigABC):
             from fields before normalization and restoring them after
             denormalization. Supports shared (single reference field) or
             per-channel removal, with optional extra input channels.
-        co2_band_olr_input: Optional Step-derived, normalized clear-sky
+        co2_band_input: Optional Step-derived, normalized clear-sky
             estimate of the outgoing longwave flux in the CO2 band, or of the
             CO2 forcing relative to a reference concentration, given to the
             network as an additional input channel. See
-            ``CO2BandOLRInputConfig``.
+            ``CO2BandInputConfig``.
         input_dropout: Optional training-time input channel dropout. When set,
             a random subset of input channels is zeroed on each optimized
             training step, with the same mask broadcast across the whole
@@ -147,11 +147,11 @@ class SingleModuleStepConfig(StepConfigABC):
     include_channel_mask_inputs: bool = False
     global_mean_removal: GlobalMeanRemovalConfigUnion | None = None
     input_dropout: VariableMaskingConfig | None = None
-    co2_band_olr_input: CO2BandOLRInputConfig | None = None
+    co2_band_input: CO2BandInputConfig | None = None
 
     def __post_init__(self):
-        if self.co2_band_olr_input is not None:
-            self.co2_band_olr_input.validate_names(self.in_names)
+        if self.co2_band_input is not None:
+            self.co2_band_input.validate_names(self.in_names)
         self.crps_training = None  # unused, kept for backwards compatibility
         residual_prediction = self.residual_prediction
         if isinstance(residual_prediction, bool):
@@ -389,11 +389,11 @@ class SingleModuleStep(StepABC):
             )
         else:
             self._global_mean_removal = NoGlobalMeanRemoval()
-        self._co2_band_olr_input: CO2BandOLRInput | None = (
-            config.co2_band_olr_input.build(
+        self._co2_band_input: CO2BandInput | None = (
+            config.co2_band_input.build(
                 dataset_info.vertical_coordinate, config.in_names
             )
-            if config.co2_band_olr_input is not None
+            if config.co2_band_input is not None
             else None
         )
         # Synthetic GMR and band-flux channels are packed alongside real
@@ -402,8 +402,8 @@ class SingleModuleStep(StepABC):
         packed_in_names = (
             list(config.in_names) + self._global_mean_removal.extra_channel_names
         )
-        if self._co2_band_olr_input is not None:
-            packed_in_names += self._co2_band_olr_input.extra_channel_names
+        if self._co2_band_input is not None:
+            packed_in_names += self._co2_band_input.extra_channel_names
         # Build the runtime masking object once; build raises loud on a typo'd
         # group variable name (packed_in_names is the full maskable set: inputs
         # plus GMR extra sentinels).
@@ -530,12 +530,12 @@ class SingleModuleStep(StepABC):
     ) -> StepOutput:
         input_dropout_mask = self._draw_input_dropout_mask()
         data_mask = args.data_mask
-        if data_mask is not None and self._co2_band_olr_input is not None:
+        if data_mask is not None and self._co2_band_input is not None:
             # The derived channel is absent wherever one of its source inputs is,
             # so it is zeroed and flagged in the channel mask like them.
             data_mask = {
                 **data_mask,
-                **self._co2_band_olr_input.channel_mask(data_mask),
+                **self._co2_band_input.channel_mask(data_mask),
             }
 
         def network_call(input_norm: TensorDict) -> TensorDict:
@@ -593,8 +593,8 @@ class SingleModuleStep(StepABC):
             data_mask=args.data_mask,
             stepper_state=args.stepper_state,
             extra_normalized_inputs=(
-                self._co2_band_olr_input.extras_normalized
-                if self._co2_band_olr_input is not None
+                self._co2_band_input.extras_normalized
+                if self._co2_band_input is not None
                 else None
             ),
         )

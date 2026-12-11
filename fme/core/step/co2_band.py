@@ -6,9 +6,10 @@ concentration.
 Both use the exponential-band, emission-level model of Jeevanjee et al. (2021,
 J. Climate 34(23), "An Analytical Model for Spatially Varying Clear-Sky CO2
 Forcing"). The paper uses that model to derive the forcing; the band flux is
-obtained here by applying the same model across the band. The CO2 reference
-absorption
-coefficient decays exponentially away from band center,
+obtained here by applying the same model across the band.
+
+The CO2 reference absorption coefficient decays exponentially away from band
+center,
 
     kappa_ref(nu) = kappa_0 * exp(-|nu - nu_0| / l),
 
@@ -26,13 +27,15 @@ flux over a fixed interval of half-width W about nu_0 is
         + 2 (W - 2 l ln(p_s / p_0)) * pi B(nu_0, T_s).
 
 The forcing of concentration q relative to a reference q_ref is the reduction
-in this flux, F(q_ref) - F(q), in which the surface pressure and W cancel:
+in this flux, F(q_ref) - F(q), in which W and the limit p_s cancel:
 
     forcing = 2 l ln(q / q_ref) * [pi B(nu_0, T_s) - <pi B(nu_0, T)>],
 
 where <.> is the mean over ln p between p_0(q) and p_0(q_ref). This is the
 paper's forcing, with its stratospheric temperature taken as that mean; when
 both emission pressures lie in one model layer it is that layer's temperature.
+The surface pressure then enters only through the pressures of any layer
+interfaces between the two emission pressures.
 
 Water vapor is not represented. Temperature is taken as constant within each
 model layer, so both quantities are continuous in every input and no level is
@@ -217,7 +220,7 @@ def _emitting_thickness(
 
 
 @dataclasses.dataclass
-class CO2BandOLRInputConfig:
+class CO2BandInputConfig:
     """
     Give the network a Step-derived clear-sky estimate from the CO2 band as
     an additional input channel: the outgoing longwave flux in the band, or
@@ -255,11 +258,12 @@ class CO2BandOLRInputConfig:
             are named ``<prefix><k>`` for layer k, ordered top to bottom.
         band_half_width: Half-width of the spectral interval about the band
             center, in cm^-1. Only used when ``quantity`` is "flux", as the
-            forcing does not depend on it. Must exceed the half-width over which CO2 is
-            opaque, about 80 cm^-1 at 280 ppmv and 94 cm^-1 at 1120 ppmv for
-            a 1000 hPa surface.
-        channel_name: Name of the additional input channel. Must not be one
-            of the step's ``in_names``.
+            forcing does not depend on it. Must exceed the half-width over
+            which CO2 is opaque, about 80 cm^-1 at 280 ppmv and 94 cm^-1 at
+            1120 ppmv for a 1000 hPa surface.
+        channel_name: Name of the additional input channel, which must not be
+            one of the step's ``in_names``. Defaults to "co2_band_olr" for
+            the flux and "co2_band_forcing" for the forcing.
     """
 
     mean: float
@@ -271,9 +275,13 @@ class CO2BandOLRInputConfig:
     surface_pressure_name: str = "PRESsfc"
     air_temperature_prefix: str = "air_temperature_"
     band_half_width: float = 100.0
-    channel_name: str = "co2_band_olr"
+    channel_name: str | None = None
 
     def __post_init__(self):
+        if self.quantity not in ("flux", "forcing"):
+            raise ValueError(
+                f"quantity must be 'flux' or 'forcing', got '{self.quantity}'"
+            )
         if self.std <= 0:
             raise ValueError(f"std must be positive, got {self.std}")
         if self.reference_co2 <= 0:
@@ -285,6 +293,13 @@ class CO2BandOLRInputConfig:
                 f"band_half_width must be positive, got {self.band_half_width}"
             )
 
+    @property
+    def input_channel_name(self) -> str:
+        """Name of the additional input channel given to the network."""
+        if self.channel_name is not None:
+            return self.channel_name
+        return "co2_band_forcing" if self.quantity == "forcing" else "co2_band_olr"
+
     def air_temperature_names(self, n_layers: int) -> list[str]:
         return [f"{self.air_temperature_prefix}{k}" for k in range(n_layers)]
 
@@ -295,9 +310,9 @@ class CO2BandOLRInputConfig:
         Layer temperature names depend on the vertical coordinate, so they
         are checked in ``build``.
         """
-        if self.channel_name in in_names:
+        if self.input_channel_name in in_names:
             raise ValueError(
-                f"co2_band_olr_input channel_name '{self.channel_name}' must "
+                f"co2_band_input channel_name '{self.input_channel_name}' must "
                 "not be in in_names"
             )
         for name in (
@@ -306,35 +321,31 @@ class CO2BandOLRInputConfig:
             self.surface_pressure_name,
         ):
             if name not in in_names:
-                raise ValueError(
-                    f"co2_band_olr_input requires '{name}' to be in in_names"
-                )
+                raise ValueError(f"co2_band_input requires '{name}' to be in in_names")
 
     def build(
         self, vertical_coordinate: VerticalCoordinate, in_names: list[str]
-    ) -> "CO2BandOLRInput":
+    ) -> "CO2BandInput":
         # VerticalCoordinate is a union over coordinate types; only the hybrid
         # sigma-pressure one defines the interface pressures the flux needs.
         if not isinstance(vertical_coordinate, HybridSigmaPressureCoordinate):
             raise ValueError(
-                "co2_band_olr_input requires a hybrid sigma-pressure vertical "
+                "co2_band_input requires a hybrid sigma-pressure vertical "
                 f"coordinate, got {type(vertical_coordinate).__name__}"
             )
         n_layers = len(vertical_coordinate) - 1
         for name in self.air_temperature_names(n_layers):
             if name not in in_names:
-                raise ValueError(
-                    f"co2_band_olr_input requires '{name}' to be in in_names"
-                )
-        return CO2BandOLRInput(self, vertical_coordinate)
+                raise ValueError(f"co2_band_input requires '{name}' to be in in_names")
+        return CO2BandInput(self, vertical_coordinate)
 
 
-class CO2BandOLRInput:
+class CO2BandInput:
     """Computes the normalized CO2-band quantity given to the network."""
 
     def __init__(
         self,
-        config: CO2BandOLRInputConfig,
+        config: CO2BandInputConfig,
         vertical_coordinate: HybridSigmaPressureCoordinate,
     ):
         self._config = config
@@ -352,7 +363,7 @@ class CO2BandOLRInput:
     @property
     def extra_channel_names(self) -> list[str]:
         """Names of the input channels added beyond the step's in_names."""
-        return [self._config.channel_name]
+        return [self._config.input_channel_name]
 
     def channel_mask(self, data_mask: TensorMapping) -> dict[str, torch.Tensor]:
         """
@@ -374,7 +385,7 @@ class CO2BandOLRInput:
         ]
         if len(source_masks) == 0:
             return {}
-        return {self._config.channel_name: torch.stack(source_masks).all(dim=0)}
+        return {self._config.input_channel_name: torch.stack(source_masks).all(dim=0)}
 
     def value(self, input: TensorMapping) -> torch.Tensor:
         """The configured quantity in W m^-2 from denormalized step inputs."""
@@ -417,7 +428,7 @@ class CO2BandOLRInput:
             data_mask: Per-variable boolean masks of shape [batch], where
                 False marks a sample's variable as absent.
         """
-        name = self._config.channel_name
+        name = self._config.input_channel_name
         present = self.channel_mask(data_mask) if data_mask is not None else {}
         if name not in present:
             value = self.value(input)

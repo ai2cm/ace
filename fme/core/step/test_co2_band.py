@@ -13,9 +13,9 @@ from fme.core.normalizer import (
 )
 from fme.core.registry import ModuleSelector
 from fme.core.step.args import StepArgs
-from fme.core.step.co2_band_olr import (
+from fme.core.step.co2_band import (
     SPECTROSCOPIC_DECAY,
-    CO2BandOLRInputConfig,
+    CO2BandInputConfig,
     band_center_emission_pressure,
     co2_band_forcing,
     co2_band_olr,
@@ -148,7 +148,7 @@ def test_flux_is_continuous_as_emission_pressure_crosses_an_interface():
 
 
 def test_config_requires_inputs_to_be_in_names():
-    config = CO2BandOLRInputConfig(mean=50.0, std=10.0)
+    config = CO2BandInputConfig(mean=50.0, std=10.0)
     with pytest.raises(ValueError, match="global_mean_co2"):
         config.validate_names(["surface_temperature", "PRESsfc"])
     coordinate = HybridSigmaPressureCoordinate(ak=torch.tensor(AK), bk=torch.tensor(BK))
@@ -158,20 +158,34 @@ def test_config_requires_inputs_to_be_in_names():
 
 def test_additional_channel_name_must_not_be_an_input():
     with pytest.raises(ValueError, match="co2_band_olr"):
-        CO2BandOLRInputConfig(mean=50.0, std=10.0).validate_names(
+        CO2BandInputConfig(mean=50.0, std=10.0).validate_names(
             ["global_mean_co2", "surface_temperature", "PRESsfc", "co2_band_olr"]
         )
 
 
-def test_step_gives_network_the_normalized_flux_as_an_additional_channel():
+def test_quantity_must_be_flux_or_forcing():
+    with pytest.raises(ValueError, match="quantity"):
+        CO2BandInputConfig(mean=50.0, std=10.0, quantity="forcings")  # type: ignore[arg-type]  # the invalid value is the point of the test
+
+
+@pytest.mark.parametrize(
+    "quantity, channel_name",
+    [("flux", "co2_band_olr"), ("forcing", "co2_band_forcing")],
+)
+def test_step_gives_network_the_normalized_quantity_as_an_additional_channel(
+    quantity: Literal["flux", "forcing"], channel_name: str
+):
     coordinate = HybridSigmaPressureCoordinate(ak=torch.tensor(AK), bk=torch.tensor(BK))
-    config = CO2BandOLRInputConfig(mean=50.0, std=10.0)
+    config = CO2BandInputConfig(
+        mean=50.0, std=10.0, quantity=quantity, reference_co2=300e-6
+    )
     names = [
         "global_mean_co2",
         "surface_temperature",
         "PRESsfc",
     ] + config.air_temperature_names(8)
     derived = config.build(coordinate, names)
+    assert derived.extra_channel_names == [channel_name]
     shape = (2, 4, 8)
     device = fme.get_device()
     input = {
@@ -201,13 +215,30 @@ def test_step_gives_network_the_normalized_flux_as_an_additional_channel():
         residual_names=None,
         extra_normalized_inputs=derived.extras_normalized,
     )
-    expected = (derived.value(input) - 50.0) / 10.0
-    torch.testing.assert_close(seen["co2_band_olr"], expected)
-    assert seen["co2_band_olr"].std() > 0  # varies per column
+    # the expected value is computed without the object under test
+    columns = dict(
+        air_temperature=torch.stack(
+            [input[name] for name in config.air_temperature_names(8)], dim=-1
+        ),
+        surface_temperature=input["surface_temperature"],
+        interface_pressure=coordinate.to(str(device)).interface_pressure(
+            input["PRESsfc"]
+        ),
+        co2_volume_mixing_ratio=input["global_mean_co2"],
+    )
+    if quantity == "forcing":
+        value = co2_band_forcing(**columns, reference_co2_volume_mixing_ratio=300e-6)
+        assert 0.5 < value.mean() < 3.0
+    else:
+        value = co2_band_olr(**columns, band_half_width=100.0)
+        assert 30.0 < value.mean() < 60.0
+    torch.testing.assert_close(seen[channel_name], (value - 50.0) / 10.0)
+    assert seen[channel_name].std() > 0  # varies per column
     for name in names:  # the step's own inputs reach the network unchanged
         torch.testing.assert_close(seen[name], input[name])
 
 
+CHANNEL_NAMES = {"flux": "co2_band_olr", "forcing": "co2_band_forcing"}
 IN_NAMES = [
     "global_mean_co2",
     "surface_temperature",
@@ -236,9 +267,7 @@ def _build_step(
         normalization=NetworkAndLossNormalizationConfig(
             network=NormalizationConfig(means=MEANS, stds=STDS),
         ),
-        co2_band_olr_input=CO2BandOLRInputConfig(
-            mean=50.0, std=10.0, quantity=quantity
-        ),
+        co2_band_input=CO2BandInputConfig(mean=50.0, std=10.0, quantity=quantity),
         **step_config_kwargs,
     )
     return config.get_step(
@@ -280,8 +309,10 @@ def test_derived_channel_is_masked_when_a_source_input_is_masked(
     assert torch.isfinite(input["PRESsfc"].grad).all()
     (network_input,) = seen
     names = step.in_packer.names
-    flux = network_input[:, names.index("co2_band_olr")]
-    flux_mask = network_input[:, len(names) + names.index("co2_band_olr")]
+    channel = names.index(step.in_packer.names[-1])
+    assert names[channel] == CHANNEL_NAMES[quantity]
+    flux = network_input[:, channel]
+    flux_mask = network_input[:, len(names) + channel]
     assert torch.isfinite(network_input).all()
     assert (flux[0] == 0).all()
     assert (flux_mask[0] == 0).all()
@@ -295,7 +326,7 @@ def test_built_step_appends_the_derived_channel_to_the_network_inputs(
 ):
     img_shape = (8, 16)
     step = _build_step(img_shape, quantity)
-    assert step.in_packer.names == IN_NAMES + ["co2_band_olr"]
+    assert step.in_packer.names == IN_NAMES + [CHANNEL_NAMES[quantity]]
     assert set(step.input_names) == set(IN_NAMES)
     input = {
         name: MEANS[name]
