@@ -3,7 +3,12 @@ import unittest.mock
 import pytest
 import torch
 
-from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNO, isotropic_noise
+from fme.ace.registry.stochastic_sfno import (
+    NoiseConditionedSFNO,
+    NoiseConditionedSFNOBuilder,
+    isotropic_noise,
+)
+from fme.core.dataset_info import DatasetInfo
 from fme.core.device import get_device
 from fme.core.models.conditional_sfno.layers import Context
 from fme.core.sht import InverseRealSHT
@@ -91,9 +96,6 @@ def test_noise_conditioned_sfno_onehot_labels():
 
 
 def test_noise_conditioned_sfno_pos_embed_rank():
-    from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNOBuilder
-    from fme.core.dataset_info import DatasetInfo
-
     builder = NoiseConditionedSFNOBuilder(
         embed_dim=8, noise_embed_dim=4, num_layers=1, pos_embed_rank=2
     )
@@ -107,7 +109,5 @@ def test_noise_conditioned_sfno_pos_embed_rank():
 
 
 def test_noise_conditioned_sfno_pos_embed_rank_requires_pos_embed():
-    from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNOBuilder
-
     with pytest.raises(ValueError, match="requires pos_embed"):
         NoiseConditionedSFNOBuilder(pos_embed=False, pos_embed_rank=2)

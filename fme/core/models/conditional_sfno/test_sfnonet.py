@@ -12,7 +12,7 @@ from fme.core.testing.regression import validate_tensor
 
 from .layers import Context, ContextConfig
 from .s2convolutions import SpectralConvS2
-from .sfnonet import SFNONetConfig, get_lat_lon_sfnonet
+from .sfnonet import LowRankPositionalEmbedding, SFNONetConfig, get_lat_lon_sfnonet
 
 DIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -942,8 +942,6 @@ def test_low_rank_pos_embed_matches_full_embedding_it_represents():
 
 def test_low_rank_pos_embed_init_std_matches_full():
     torch.manual_seed(0)
-    from .sfnonet import LowRankPositionalEmbedding
-
     embedding = LowRankPositionalEmbedding(embed_dim=256, rank=8, img_shape=(64, 128))
     std = embedding(slice(None), slice(None)).std().item()
     assert std == pytest.approx(0.02, rel=0.1)
