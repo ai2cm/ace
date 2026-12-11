@@ -24,10 +24,9 @@ from fme.ace.models.healpix.healpix_encoder import UNetEncoderConfig
 from fme.ace.registry.hpx import HEALPixUNetBuilder
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
-from fme.core.grouped_weight_parameter import GroupedWeightParameter
-from fme.core.muon_selection import is_muon_weight
+from fme.core.muon_weight_parameter import MuonWeightParameter
 from fme.core.optimization import (
-    _MUON_CONV_TYPES,
+    _GROUPED_LAYER_TYPES,
     _muon_weight_groups,
     _split_muon_parameters,
 )
@@ -110,9 +109,8 @@ class _Case:
         type: Registered module type.
         config: Module config.
         raw_matrices: Substrings naming every parameter with ndim >= 2 that
-            is neither a Linear/Conv/ConvTranspose weight, the weight of a
-            layer marked with mark_muon_weight, a GroupedWeightParameter nor
-            a SpectralFilterParameter (all AdamW).
+            is neither a Linear/Conv/ConvTranspose/DISCO weight, a
+            MuonWeightParameter nor a SpectralFilterParameter (all AdamW).
         to_adamw: Substrings naming every parameter that the former ndim >= 2
             rule with STANDARD_ADAMW_NAMES put on Muon and that now goes to
             AdamW with no adamw_names.
@@ -121,9 +119,8 @@ class _Case:
             no adamw_names (as it did under the former rule with no
             adamw_names).
         regrouped: Substrings naming every Muon parameter that Muon now
-            orthogonalizes per group (a grouped convolution or
-            GroupedWeightParameter with groups > 1) instead of as one
-            (shape[0], -1) matrix.
+            orthogonalizes per group (a grouped convolution with groups > 1)
+            instead of as one (shape[0], -1) matrix.
         labels: Whether to build with label conditioning.
         build: Builds the module instead of the registered ``type``.
     """
@@ -307,21 +304,21 @@ def _groups(
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_raw_matrices_are_known(name: str):
-    """Every ndim >= 2 parameter is a layer weight, a grouped or spectral
-    filter weight, or an expected raw matrix."""
+    """Every ndim >= 2 parameter is a layer weight, a MuonWeightParameter, a
+    spectral filter weight, or an expected raw matrix."""
     case = CASES[name]
     module = _build(case)
     layer_weights = {
         id(m.weight)
         for m in module.modules()
-        if isinstance(m, (nn.Linear, *_MUON_CONV_TYPES)) or is_muon_weight(m)
+        if isinstance(m, (nn.Linear, *_GROUPED_LAYER_TYPES))
     }
     raw = {
         name
         for name, p in module.named_parameters()
         if p.ndim >= 2
         and id(p) not in layer_weights
-        and not isinstance(p, SpectralFilterParameter | GroupedWeightParameter)
+        and not isinstance(p, SpectralFilterParameter | MuonWeightParameter)
     }
     assert raw == _matching(raw, case.raw_matrices)
     for pattern in case.raw_matrices:
@@ -350,7 +347,7 @@ def test_split_matches_former_rule_with_standard_adamw_names(name: str):
     regrouped = {
         f"0.{n}"
         for n, p in module.named_parameters()
-        if getattr(p, "groups", weight_groups.get(id(p), 1)) > 1
+        if weight_groups.get(id(p), 1) > 1
     }
     assert regrouped == _matching(names, case.regrouped)
     assert all(new[n] == "muon" for n in regrouped)

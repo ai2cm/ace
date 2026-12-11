@@ -28,7 +28,7 @@ import numpy as np
 import torch
 from torch.nn.functional import silu
 
-from fme.core.muon_selection import mark_muon_weight
+from fme.core.muon_weight_parameter import MuonWeightParameter
 
 from .group_norm import get_group_norm
 
@@ -195,7 +195,6 @@ class Conv2d(torch.nn.Module):
             fused_conv_bias = False
 
         super().__init__()
-        mark_muon_weight(self)
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.up = up
@@ -213,9 +212,10 @@ class Conv2d(torch.nn.Module):
             fan_out=out_channels * kernel * kernel,
         )
         self.weight = (
-            torch.nn.Parameter(
+            MuonWeightParameter(
                 _weight_init([out_channels, in_channels, kernel, kernel], **init_kwargs)
-                * init_weight
+                * init_weight,
+                dims=((0,), (1, 2, 3)),
             )
             if kernel
             else None
@@ -369,13 +369,13 @@ class Linear(torch.nn.Module):
         amp_mode: bool = False,
     ):
         super().__init__()
-        mark_muon_weight(self)
         self.in_features = in_features
         self.out_features = out_features
         self.amp_mode = amp_mode
         init_kwargs = dict(mode=init_mode, fan_in=in_features, fan_out=out_features)
-        self.weight = torch.nn.Parameter(
-            _weight_init([out_features, in_features], **init_kwargs) * init_weight
+        self.weight = MuonWeightParameter(
+            _weight_init([out_features, in_features], **init_kwargs) * init_weight,
+            dims=((0,), (1,)),
         )
         self.bias = (
             torch.nn.Parameter(_weight_init([out_features], **init_kwargs) * init_bias)

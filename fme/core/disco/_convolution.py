@@ -13,8 +13,6 @@ from typing import final
 import torch
 import torch.nn as nn
 
-from fme.core.grouped_weight_parameter import GroupedWeightParameter
-
 from . import _filter_basis as _filter_basis_module
 from ._cache import lru_cache
 from ._disco_utils import _disco_s2_contraction_fft, _get_psi, _precompute_psi_banded
@@ -232,9 +230,8 @@ class DiscreteContinuousConv(nn.Module, metaclass=abc.ABCMeta):
             )
         self.groupsize = in_channels // self.groups
         scale = math.sqrt(1.0 / self.groupsize / self.kernel_size)
-        self.weight = GroupedWeightParameter(
-            scale * torch.randn(out_channels, self.groupsize, self.kernel_size),
-            groups=self.groups,
+        self.weight = nn.Parameter(
+            scale * torch.randn(out_channels, self.groupsize, self.kernel_size)
         )
 
         if bias:

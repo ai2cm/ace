@@ -52,15 +52,15 @@ and has no AdamW group. The ``Muon`` class applies the update to
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import torch
 
-from fme.core.grouped_weight_parameter import GroupedWeightParameter
+from fme.core.muon_weight_parameter import MuonWeightParameter
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 
 _MUON_FLAG = "use_muon"
-_ROW_GROUPS = "row_groups"
+_MATRIX_VIEWS = "matrix_views"
 _SPECTRAL_FLAG = "spectral"
 ADJUST_LR_FNS = (None, "original", "match_rms_adamw")
 
@@ -257,22 +257,96 @@ def spectral_muon(
         param.add_(ortho.to(param.dtype), alpha=-adjusted_lr)
 
 
-def _as_matrix(t: torch.Tensor) -> tuple[torch.Tensor, bool]:
-    """Return a ``(shape[0], -1)`` matrix of ``t`` and whether it is a copy
-    (``t`` not contiguous) that must be written back after an in-place update.
+class MatrixView(NamedTuple):
+    """How Muon views a parameter as a batch of matrices.
+
+    The parameter is reshaped to ``shape``; its axes ``rows`` form each
+    matrix's rows and its axes ``cols`` its columns, and every other axis
+    indexes independent matrices.
     """
-    if t.is_contiguous():
-        return t.view(t.shape[0], -1), False
-    return t.contiguous().view(t.shape[0], -1), True
+
+    shape: tuple[int, ...]
+    rows: tuple[int, ...]
+    cols: tuple[int, ...]
 
 
-def _blocks(matrix: torch.Tensor, groups: int) -> list[torch.Tensor]:
-    """Split a ``(rows, cols)`` matrix into ``groups`` views of
-    ``rows // groups`` consecutive rows.
+def folded_groups_view(shape: Sequence[int], groups: int = 1) -> MatrixView:
+    """View of a layer weight whose axis 0 holds ``groups`` contiguous blocks,
+    each acting only on its own group's inputs (e.g. a grouped convolution's
+    ``(out_channels, in_channels // groups, ...)`` weight): one
+    ``(shape[0] // groups, prod(shape[1:]))`` matrix per block. With
+    ``groups=1`` this is the usual ``(shape[0], -1)`` flattening.
     """
+    if groups < 1 or shape[0] % groups != 0:
+        raise ValueError(
+            f"groups={groups} must be positive and divide the first dimension "
+            f"of shape {tuple(shape)}."
+        )
     if groups == 1:
-        return [matrix]
-    return list(matrix.view(groups, -1, matrix.shape[1]).unbind(0))
+        return MatrixView(tuple(shape), (0,), tuple(range(1, len(shape))))
+    return MatrixView(
+        (groups, shape[0] // groups, *shape[1:]),
+        (1,),
+        tuple(range(2, len(shape) + 1)),
+    )
+
+
+def _default_view(param: torch.Tensor) -> MatrixView:
+    if isinstance(param, MuonWeightParameter):
+        return MatrixView(tuple(param.shape), param.row_dims, param.col_dims)
+    return folded_groups_view(param.shape)
+
+
+def _check_view(param: torch.Tensor, view: MatrixView) -> None:
+    ndim = len(view.shape)
+    dims = view.rows + view.cols
+    if (
+        math.prod(view.shape) != param.numel()
+        or len(view.rows) == 0
+        or len(view.cols) == 0
+        or len(set(dims)) != len(dims)
+        or not all(0 <= d < ndim for d in dims)
+    ):
+        raise ValueError(
+            f"Invalid Muon matrix view {view} for a parameter of shape "
+            f"{tuple(param.shape)}: the shape must have as many elements as "
+            "the parameter, and rows and cols must be non-empty, distinct "
+            "axes of it."
+        )
+
+
+def _layout(view: MatrixView) -> tuple[tuple[int, ...], tuple[int, int, int]]:
+    """The axis order (batch, rows, cols) of ``view.shape`` and the
+    ``(batch, rows, cols)`` sizes of the matrix batch.
+    """
+    used = view.rows + view.cols
+    batch = tuple(d for d in range(len(view.shape)) if d not in used)
+    order = batch + view.rows + view.cols
+    b, r, c = (
+        math.prod(view.shape[d] for d in dims) for dims in (batch, view.rows, view.cols)
+    )
+    return order, (b, r, c)
+
+
+def _as_matrices(t: torch.Tensor, view: MatrixView) -> tuple[torch.Tensor, bool]:
+    """Return ``t`` as a ``(batch, rows, cols)`` tensor and whether it is a
+    copy that must be written back (with :func:`_write_back`) after an
+    in-place update.
+    """
+    order, sizes = _layout(view)
+    if t.is_contiguous() and order == tuple(range(len(order))):
+        return t.view(sizes), False
+    return t.reshape(view.shape).permute(order).reshape(sizes), True
+
+
+def _write_back(t: torch.Tensor, matrices: torch.Tensor, view: MatrixView) -> None:
+    """Copy a ``(batch, rows, cols)`` tensor from :func:`_as_matrices` into
+    ``t``.
+    """
+    order, _ = _layout(view)
+    permuted = matrices.reshape([view.shape[d] for d in order])
+    inverse = [order.index(d) for d in range(len(order))]
+    t.copy_(permuted.permute(inverse).reshape(t.shape))
 
 
 def adam_update(
@@ -310,7 +384,7 @@ class Muon(torch.optim.Optimizer):
     Gradient-norm clipping barely changes the Muon update's size (it is
     orthogonalized), so it matters mainly for the AdamW group.
 
-    ``adjust_lr_fn`` scales the step for the flattened shape ``(A, B)``:
+    ``adjust_lr_fn`` scales the step for each matrix's shape ``(A, B)``:
     ``"original"``/``None`` uses ``lr * sqrt(max(1, A / B))``,
     ``"match_rms_adamw"`` uses ``lr * 0.2 * sqrt(max(A, B))`` (about 10x
     larger for Samudra's conv kernels). Weight decay uses the unadjusted
@@ -318,13 +392,14 @@ class Muon(torch.optim.Optimizer):
 
     Args:
         muon_params: Parameters with ``ndim >= 2`` to update with Muon, each
-            flattened to ``(shape[0], -1)`` and orthogonalized per block of
-            ``shape[0] // groups`` rows (see ``muon_groups``).
+            viewed as a batch of matrices that are orthogonalized separately
+            (see ``muon_views``).
         adamw_params: Parameters to update with AdamW.
-        muon_groups: Number of row blocks of each of ``muon_params``, e.g. a
-            grouped convolution's ``groups``. An entry of None (or no
-            sequence) means the parameter's ``groups`` if it is a
-            :class:`GroupedWeightParameter`, else 1.
+        muon_views: The :class:`MatrixView` of each of ``muon_params``, e.g.
+            :func:`folded_groups_view` for a grouped convolution's weight. An
+            entry of None (or no sequence) means the dims of a
+            :class:`MuonWeightParameter`, else the ``(shape[0], -1)``
+            flattening.
         spectral_params: Spectral filter weights, each a
             :class:`SpectralFilterParameter`, to update with per-mode
             complex Muon. Shares the Muon group's lr, momentum,
@@ -357,21 +432,19 @@ class Muon(torch.optim.Optimizer):
         adamw_eps: float = 1e-8,
         adamw_weight_decay: float = 0.0,
         spectral_params: Iterable[torch.nn.Parameter] = (),
-        muon_groups: Sequence[int | None] | None = None,
+        muon_views: Sequence[MatrixView | None] | None = None,
     ):
         muon_params = list(muon_params)
-        if muon_groups is None:
-            muon_groups = [None] * len(muon_params)
-        if len(muon_groups) != len(muon_params):
+        if muon_views is None:
+            muon_views = [None] * len(muon_params)
+        if len(muon_views) != len(muon_params):
             raise ValueError(
-                f"Muon got {len(muon_groups)} muon_groups for "
+                f"Muon got {len(muon_views)} muon_views for "
                 f"{len(muon_params)} muon_params."
             )
-        row_groups = [
-            (p.groups if isinstance(p, GroupedWeightParameter) else 1)
-            if groups is None
-            else groups
-            for p, groups in zip(muon_params, muon_groups)
+        views = [
+            _default_view(p) if view is None else MatrixView(*view)
+            for p, view in zip(muon_params, muon_views)
         ]
         adamw_params = list(adamw_params)
         spectral_params = list(spectral_params)
@@ -383,7 +456,7 @@ class Muon(torch.optim.Optimizer):
         if len(muon_params) == 0 and len(spectral_params) == 0:
             raise ValueError(
                 "Muon has no parameters to orthogonalize: no nn.Linear/nn.Conv "
-                "or mark_muon_weight layer weight, GroupedWeightParameter or "
+                "or DISCO layer weight, MuonWeightParameter or "
                 "SpectralFilterParameter was selected for it."
             )
         for p in muon_params:
@@ -396,12 +469,8 @@ class Muon(torch.optim.Optimizer):
                     "Muon does not support complex parameters; route them to "
                     "the AdamW group."
                 )
-        for p, groups in zip(muon_params, row_groups):
-            if groups < 1 or p.shape[0] % groups != 0:
-                raise ValueError(
-                    f"Muon groups={groups} must be positive and divide the "
-                    f"first dimension of shape {tuple(p.shape)}."
-                )
+        for p, view in zip(muon_params, views):
+            _check_view(p, view)
         for p in spectral_params:
             if not isinstance(p, SpectralFilterParameter):
                 raise ValueError(
@@ -429,7 +498,8 @@ class Muon(torch.optim.Optimizer):
                 "weight_decay": weight_decay,
                 "ns_steps": ns_steps,
                 "adjust_lr_fn": adjust_lr_fn,
-                _ROW_GROUPS: row_groups,
+                # plain tuples, so the saved state needs no fme classes
+                _MATRIX_VIEWS: [tuple(view) for view in views],
                 _MUON_FLAG: True,
                 _SPECTRAL_FLAG: False,
             }
@@ -470,13 +540,13 @@ class Muon(torch.optim.Optimizer):
                 group.setdefault("adjust_lr_fn", None)
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        # The row groups follow the current model's layers, not the saved
+        # The matrix views follow the current model's layers, not the saved
         # state (which may predate them).
-        row_groups = [group.get(_ROW_GROUPS) for group in self.param_groups]
+        views = [group.get(_MATRIX_VIEWS) for group in self.param_groups]
         super().load_state_dict(state_dict)
-        for group, groups in zip(self.param_groups, row_groups):
-            if groups is not None:
-                group[_ROW_GROUPS] = groups
+        for group, group_views in zip(self.param_groups, views):
+            if group_views is not None:
+                group[_MATRIX_VIEWS] = group_views
 
     @torch.no_grad()
     def step(self, closure=None):
@@ -498,10 +568,11 @@ class Muon(torch.optim.Optimizer):
         params: list[torch.Tensor] = []
         grads: list[torch.Tensor] = []
         bufs: list[torch.Tensor] = []
-        # (original, matrix copy) pairs to write back after the update
-        write_back: list[tuple[torch.Tensor, torch.Tensor]] = []
-        row_groups = group.get(_ROW_GROUPS, [1] * len(group["params"]))
-        for p, groups in zip(group["params"], row_groups):
+        # (original, matrices copy, view) to write back after the update
+        write_back: list[tuple[torch.Tensor, torch.Tensor, MatrixView]] = []
+        views = group.get(_MATRIX_VIEWS) or [_default_view(p) for p in group["params"]]
+        for p, view_tuple in zip(group["params"], views):
+            view = MatrixView(*view_tuple)
             if p.grad is None:
                 continue
             state = self.state[p]
@@ -517,12 +588,12 @@ class Muon(torch.optim.Optimizer):
                     "Muon with nesterov=False does not support bfloat16 parameters."
                 )
             # muon reads the gradient only, so a copy is fine.
-            grads.extend(_blocks(p.grad.reshape(p.shape[0], -1), groups))
+            grads.extend(_as_matrices(p.grad, view)[0].unbind(0))
             for t, out in ((p, params), (state["momentum_buffer"], bufs)):
-                matrix, is_copy = _as_matrix(t)
-                out.extend(_blocks(matrix, groups))
+                matrices, is_copy = _as_matrices(t, view)
+                out.extend(matrices.unbind(0))
                 if is_copy:
-                    write_back.append((t, matrix))
+                    write_back.append((t, matrices, view))
         if len(params) == 0:
             return
         muon(
@@ -538,8 +609,8 @@ class Muon(torch.optim.Optimizer):
             eps=EPS,
             adjust_lr_fn=group["adjust_lr_fn"],
         )
-        for t, matrix in write_back:
-            t.copy_(matrix.view(t.shape))
+        for t, matrices, view in write_back:
+            _write_back(t, matrices, view)
 
     def _spectral_muon_step(self, group: dict[str, Any]) -> None:
         params: list[SpectralFilterParameter] = []
