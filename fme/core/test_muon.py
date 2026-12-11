@@ -280,6 +280,26 @@ def test_muon_weight_parameter_with_multi_dim_cols():
     torch.testing.assert_close(param.detach(), expected)
 
 
+def test_muon_weight_parameter_non_contiguous_with_size_one_batch_dim():
+    """A non-contiguous weight whose permuted view needs no copy is updated
+    through the view, like the same weight stored contiguously."""
+    torch.manual_seed(0)
+    weight = torch.randn(6, 1, 4, device=fme.get_device())
+    non_contiguous = weight.transpose(0, 2).contiguous().transpose(0, 2)
+    assert not non_contiguous.is_contiguous()
+    params = [
+        MuonWeightParameter(
+            w.clone(memory_format=torch.preserve_format), dims=((0,), (2,))
+        )
+        for w in (weight, non_contiguous)
+    ]
+    grads = [[torch.randn_like(weight)] for _ in range(3)]
+    for param in params:
+        _muon_steps([param], grads, **_STEP_KWARGS)
+    assert not params[1].is_contiguous()
+    torch.testing.assert_close(params[1].detach(), params[0].detach())
+
+
 def test_muon_weight_parameter_with_leading_dims_matches_plain_weight():
     """dims=((0,), (1, 2)) is the plain (out, -1) flattening."""
     torch.manual_seed(0)

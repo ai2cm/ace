@@ -22,6 +22,7 @@ from fme.ace.models.healpix.healpix_blocks import (
 from fme.ace.models.healpix.healpix_decoder import UNetDecoderConfig
 from fme.ace.models.healpix.healpix_encoder import UNetEncoderConfig
 from fme.ace.registry.hpx import HEALPixUNetBuilder
+from fme.ace.step.fcn3 import FCN3Config
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
 from fme.core.muon_weight_parameter import MuonWeightParameter
@@ -96,6 +97,31 @@ def _healpix_unet() -> nn.Module:
     return HEALPixUNetBuilder(
         encoder=encoder, decoder=decoder, hpx_padding_mode="karlbauer"
     )._build(input_channels=3, output_channels=3)
+
+
+def _dataset_info(labels: set[str]) -> DatasetInfo:
+    return DatasetInfo(
+        horizontal_coordinates=LatLonCoordinates(
+            lat=torch.linspace(-80, 80, 16), lon=torch.linspace(0, 350, 32)
+        ),
+        vertical_coordinate=HybridSigmaPressureCoordinate(
+            ak=torch.arange(7), bk=torch.arange(7)
+        ),
+        timestep=datetime.timedelta(hours=6),
+        all_labels=labels,
+    )
+
+
+def _fcn3() -> nn.Module:
+    return FCN3Config(scale_factor=2, num_layers=2).build(
+        n_atmo_channels=4,
+        n_atmo_groups=2,
+        n_surf_channels=2,
+        n_aux_channels=2,
+        n_atmo_diagnostic_channels=1,
+        n_surf_diagnostic_channels=1,
+        dataset_info=_dataset_info(labels=set()),
+    )
 
 
 def _downscaling_unet(builder) -> nn.Module:
@@ -248,6 +274,19 @@ CASES = {
         raw_matrices=("pos_embed",),
     ),
     "healpix_unet": _Case("HEALPixUNet", {}, raw_matrices=(), build=_healpix_unet),
+    "fcn3": _Case(
+        "FCN3",
+        {},
+        raw_matrices=(),
+        # grouped DISCO encoder/decoders and the depthwise layer_scale conv
+        regrouped=(
+            "aux_encoder.conv.weight",
+            "atmo_decoder.conv.weight",
+            "surf_decoder.conv.weight",
+            "layer_scale.weight",
+        ),
+        build=_fcn3,
+    ),
     "downscaling_song_unet": _Case(
         "UNetDiffusionSong",
         _UNET,
@@ -269,16 +308,7 @@ def _build(case: _Case) -> nn.Module:
     if case.build is not None:
         return case.build()
     labels = {"a", "b"} if case.labels else set()
-    dataset_info = DatasetInfo(
-        horizontal_coordinates=LatLonCoordinates(
-            lat=torch.linspace(-80, 80, 16), lon=torch.linspace(0, 350, 32)
-        ),
-        vertical_coordinate=HybridSigmaPressureCoordinate(
-            ak=torch.arange(7), bk=torch.arange(7)
-        ),
-        timestep=datetime.timedelta(hours=6),
-        all_labels=labels,
-    )
+    dataset_info = _dataset_info(labels)
     selector = ModuleSelector(
         type=case.type, config=case.config, conditional=case.labels
     )

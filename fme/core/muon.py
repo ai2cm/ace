@@ -334,9 +334,12 @@ def _as_matrices(t: torch.Tensor, view: MatrixView) -> tuple[torch.Tensor, bool]
     in-place update.
     """
     order, sizes = _layout(view)
-    if t.is_contiguous() and order == tuple(range(len(order))):
-        return t.view(sizes), False
-    return t.reshape(view.shape).permute(order).reshape(sizes), True
+    matrices = t.reshape(view.shape).permute(order).reshape(sizes)
+    # reshape copies only when it must; a view (also of a non-contiguous t,
+    # e.g. when the permuted axes have size 1) already writes through to t,
+    # and copying it back onto t would be an overlapping copy.
+    is_copy = matrices.untyped_storage().data_ptr() != t.untyped_storage().data_ptr()
+    return matrices, is_copy
 
 
 def _write_back(t: torch.Tensor, matrices: torch.Tensor, view: MatrixView) -> None:
@@ -570,8 +573,7 @@ class Muon(torch.optim.Optimizer):
         bufs: list[torch.Tensor] = []
         # (original, matrices copy, view) to write back after the update
         write_back: list[tuple[torch.Tensor, torch.Tensor, MatrixView]] = []
-        views = group.get(_MATRIX_VIEWS) or [_default_view(p) for p in group["params"]]
-        for p, view_tuple in zip(group["params"], views):
+        for p, view_tuple in zip(group["params"], group[_MATRIX_VIEWS], strict=True):
             view = MatrixView(*view_tuple)
             if p.grad is None:
                 continue
