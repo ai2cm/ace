@@ -88,3 +88,26 @@ def test_noise_conditioned_sfno_onehot_labels():
     args, _ = mock_sfno.call_args
     context = args[1]
     assert context.labels.shape == (batch_size, n_labels)
+
+
+def test_noise_conditioned_sfno_pos_embed_rank():
+    from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNOBuilder
+    from fme.core.dataset_info import DatasetInfo
+
+    builder = NoiseConditionedSFNOBuilder(
+        embed_dim=8, noise_embed_dim=4, num_layers=1, pos_embed_rank=2
+    )
+    model = builder.build(
+        n_in_channels=3, n_out_channels=3, dataset_info=DatasetInfo(img_shape=(9, 18))
+    )
+    sfno = model.conditional_model
+    assert sfno.pos_embed is None
+    assert sfno.low_rank_pos_embed is not None
+    assert sfno.low_rank_pos_embed.basis.shape == (2, 9, 18)
+
+
+def test_noise_conditioned_sfno_pos_embed_rank_requires_pos_embed():
+    from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNOBuilder
+
+    with pytest.raises(ValueError, match="requires pos_embed"):
+        NoiseConditionedSFNOBuilder(pos_embed=False, pos_embed_rank=2)
