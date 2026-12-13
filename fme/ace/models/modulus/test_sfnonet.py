@@ -1,5 +1,6 @@
 import os
 
+import pytest
 import torch
 
 from fme.core.device import get_device
@@ -34,3 +35,34 @@ def test_sfnonet_output_is_unchanged():
         output,
         os.path.join(DIR, "testdata/test_sfnonet_output_is_unchanged.pt"),
     )
+
+
+@pytest.mark.parametrize("checkpointing", [1, 2, 3])
+def test_checkpointing_gradients_match_uncheckpointed(checkpointing):
+    torch.manual_seed(0)
+    device = get_device()
+    x = torch.randn(2, 2, 9, 18, device=device)
+    outputs = []
+    gradients = []
+    for level in (0, checkpointing):
+        torch.manual_seed(0)
+        model = SphericalFourierNeuralOperatorNet(
+            params=None,
+            embed_dim=8,
+            num_layers=2,
+            img_shape=(9, 18),
+            in_chans=2,
+            out_chans=3,
+            checkpointing=level,
+        ).to(device)
+        output = model(x)
+        output.square().mean().backward()
+        outputs.append(output.detach())
+        gradients.append({name: param.grad for name, param in model.named_parameters()})
+
+    torch.testing.assert_close(outputs[1], outputs[0])
+    for name, reference in gradients[0].items():
+        assert reference is not None, f"missing reference gradient for {name}"
+        torch.testing.assert_close(
+            gradients[1][name], reference, msg=f"gradient for {name}"
+        )
