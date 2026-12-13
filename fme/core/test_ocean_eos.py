@@ -6,6 +6,7 @@ from fme.core.ocean_eos import (
     RHO_0,
     boussinesq_pressure,
     interface_to_center_depth,
+    mixed_layer_depth,
     wright97_anomaly,
 )
 
@@ -69,3 +70,16 @@ def test_pressure_helpers():
     z = interface_to_center_depth(idepth)
     torch.testing.assert_close(z, torch.tensor([5.0, 20.0], dtype=torch.float64))
     torch.testing.assert_close(boussinesq_pressure(z), RHO_0 * G_EARTH * z)
+
+
+def test_mixed_layer_depth_skips_masked_level_below_sea_floor():
+    f64 = torch.float64
+    idepth = torch.tensor([0.0, 10.0, 20.0, 30.0], dtype=f64)
+    deptho = torch.tensor([15.0], dtype=f64)
+    mask = torch.ones(1, 3, dtype=f64)  # level 2 is ocean but below deptho
+    thetao = torch.full((1, 3), 10.0, dtype=f64)
+    so = torch.tensor([[35.0, 35.0, 35.05]], dtype=f64)  # crossing only on level 2
+    mld = mixed_layer_depth(
+        thetao, so, idepth, mask, deptho, delta_rho_threshold=0.03, ref_layer=0
+    )
+    torch.testing.assert_close(mld, deptho)
