@@ -1599,7 +1599,13 @@ def test_count_parameters(module_list, expected_num_parameters):
 
 @pytest.mark.parametrize(
     "checkpoint_save_epochs,expected_save_epochs",
-    [(None, []), (Slice(start=-2), [3, 4]), (Slice(step=2), [0, 2, 4])],
+    [
+        (None, []),
+        (Slice(start=-2), [3, 4]),
+        (Slice(step=2), [0, 2, 4]),
+        ([], []),
+        ([1, 3, 4], [1, 3, 4]),
+    ],
 )
 def test_epoch_checkpoint_enabled(checkpoint_save_epochs, expected_save_epochs):
     max_epochs = 4

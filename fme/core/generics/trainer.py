@@ -150,9 +150,10 @@ class TrainerParams:
             progress.
         segment_epochs: Exit after training for at most this many epochs in
             the current job, without exceeding ``max_epochs``.
-        checkpoint_save_epochs: How often to save epoch-based checkpoints.
+        checkpoint_save_epochs: How often to save epoch-based checkpoints,
+            as a Slice over epochs or an explicit list of epochs.
         ema_checkpoint_save_epochs: How often to save epoch-based EMA
-            checkpoints.
+            checkpoints, as a Slice over epochs or an explicit list of epochs.
         evaluate_before_training: Whether to run validation and inline
             inference before any training is done.
         save_best_inference_epoch_checkpoints: Whether to save a separate
@@ -170,8 +171,8 @@ class TrainerParams:
     train_evaluation_batches: int
     checkpoint_every_n_batches: int
     segment_epochs: int | None
-    checkpoint_save_epochs: Slice | None
-    ema_checkpoint_save_epochs: Slice | None
+    checkpoint_save_epochs: Slice | list[int] | None
+    ema_checkpoint_save_epochs: Slice | list[int] | None
     evaluate_before_training: bool
     save_best_inference_epoch_checkpoints: bool
     lr_tuning: LRTuningConfig | None
@@ -1006,8 +1007,10 @@ def count_parameters(modules: torch.nn.ModuleList) -> int:
 
 
 def epoch_checkpoint_enabled(
-    epoch: int, max_epochs: int, save_epochs: Slice | None
+    epoch: int, max_epochs: int, save_epochs: Slice | list[int] | None
 ) -> bool:
     if save_epochs is None:
         return False
+    if isinstance(save_epochs, list):
+        return epoch in save_epochs
     return epoch in range(max_epochs + 1)[save_epochs.slice]

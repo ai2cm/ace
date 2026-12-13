@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import dacite
 import pytest
+import yaml
 
 from fme.ace.aggregator.inference.main import InferenceEvaluatorAggregatorConfig
 from fme.ace.aggregator.inference.time_mean import TimeMeanMetricConfig
@@ -621,3 +622,19 @@ class TestGetInferenceCallback:
                 entries,
                 [InferenceSummary(logs={"a/other_metric": 1.0}, loss=None)],
             )
+
+
+@pytest.mark.parametrize(
+    "save_epochs",
+    [None, Slice(start=2, step=3), [2, 3, 5]],
+)
+def test_checkpoint_save_epochs_round_trip(tmp_path, save_epochs):
+    config = dataclasses.replace(
+        _make_train_config(tmp_path, inference=_make_inference_config()),
+        checkpoint_save_epochs=save_epochs,
+        ema_checkpoint_save_epochs=save_epochs,
+    )
+    data = yaml.safe_load(yaml.safe_dump(dataclasses.asdict(config)))
+    parsed = dacite.from_dict(TrainConfig, data, config=dacite.Config(strict=True))
+    assert parsed.checkpoint_save_epochs == save_epochs
+    assert parsed.ema_checkpoint_save_epochs == save_epochs
