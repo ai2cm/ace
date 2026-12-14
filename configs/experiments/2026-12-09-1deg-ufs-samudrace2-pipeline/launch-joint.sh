@@ -25,8 +25,14 @@ VARIANT="${VARIANT:-}"   # ftjoint-ufssst: make_ftjoint_config.py; ufssst: uncou
 JOB="samudra-ufs1deg-era5-${OTAG}-jointpairs-helical${VARIANT:+-$VARIANT}${TAG:+-$TAG}"
 case "$VARIANT" in ftjoint*) JOB=${JOB/-helical/} ;; esac   # ftjoint-ufssst: the two-stage recipe's joint stage (make_ftjoint_config.py), not the helical schedules
 CFG="${SCRIPT_PATH}/ufs1deg-era5-samudrace2-jointpairs${VARIANT:+-$VARIANT}${EXISTING_RESULTS_DS:+-resume}.yaml"
+DESC="SamudrACE2 joint-pairs recipe with helical schedules (ocean / joint pairs / uncoupled atmosphere${VARIANT:+ over replay SST})"
+if [ "$VARIANT" = alt ]; then   # alternating stage 2 control (make_alt_config.py): OTAG=samudrace2-o2a2-fto-then VARIANT=alt
+  JOB="samudra-ufs1deg-era5-${OTAG}-alt${TAG:+-$TAG}"
+  CFG="${SCRIPT_PATH}/ufs1deg-era5-samudrace2-fto-then-alt${EXISTING_RESULTS_DS:+-resume}.yaml"
+  DESC="SamudrACE2 weights, ALTERNATING stage 2 (control for the joint-pairs tropical-cyclone loss)"
+fi
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
-  --description "1deg UFS + ERA5 coupled FT, SamudrACE2 joint-pairs recipe with helical schedules (ocean / joint pairs / uncoupled atmosphere${VARIANT:+ over replay SST}), atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
+  --description "1deg UFS + ERA5 coupled FT, ${DESC}, atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
   --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
   --workspace ai2/ace --priority "$PRIORITY" --min-runtime "$MIN_RUNTIME" \
   $(for C in $CLUSTERS; do printf -- "--cluster %s " "$C"; done) \
