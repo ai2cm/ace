@@ -7,16 +7,28 @@ Advanced inference
 Data writer configuration
 =========================
 
-This section provides an example of how to use the
-:class:`fme.ace.DataWriterConfig` section of the inference configuration.
-The data writer configuration is used to specify how the output from an
-inference run is saved to disk. For flexibility, it is recommended to use
-the ``files`` section, which allows for different output files to be written
-with different frequencies and different variables. For example, the following
-configuration will write the monthly means of all available variables to a
-netCDF file called ``monthly_means.nc``, while also writing the daily mean
-(assuming a 6-hour time step model) values of the ``total_water_path``
-and ``TMP2m`` variables to a zarr dataset called ``daily_mean.zarr``:
+The :class:`fme.ace.DataWriterConfig` section of the inference configuration
+specifies how the output from an inference run is saved to disk. Output files
+are configured through ``files``, a list of :class:`fme.ace.FileWriterConfig`
+entries. Each entry chooses its variables (``names``), time aggregation
+(``time_coarsen``) and format (netCDF or zarr). By default an entry writes
+both the predictions and the target data, to ``<label>_predictions`` and
+``<label>_target``. With ``save_reference: false`` it writes only the
+predictions, to a file named after its ``label``.
+
+The ``save_prediction_files`` and ``save_monthly_files`` options are
+deprecated and will be removed in a future release. They default to ``true``,
+so set them to ``false`` when configuring outputs through ``files``.
+
+The following configuration writes:
+
+- monthly means of all available variables to the netCDF files
+  ``monthly_mean_predictions.nc`` and ``monthly_mean_target.nc``;
+- daily means (for a model with a 6-hour time step) of ``total_water_path``
+  and ``TMP2m`` to the zarr stores ``daily_mean_predictions.zarr`` and
+  ``daily_mean_target.zarr``;
+- uncoarsened ``PRATEsfc`` predictions at every time step to the zarr store
+  ``precip_6hourly.zarr``, without the target data.
 
 .. literalinclude:: data-writer-example.yaml
    :language: yaml
@@ -113,3 +125,26 @@ out from training.
 By adjusting the :class:`~fme.ace.DataWriterConfig` section of the inference config,
 this strategy can be used to customize the frequency or other aspects of the output
 saved from each run segment.
+
+Multi-GPU inference
+===================
+
+Inference and evaluation can be run across multiple GPUs using ``torchrun``.
+Initial conditions are automatically sharded across data-parallel ranks:
+
+.. code-block:: bash
+
+    torchrun --nproc_per_node $N_GPU -m fme.ace.inference config-inference.yaml
+
+The same works for the evaluator:
+
+.. code-block:: bash
+
+    torchrun --nproc_per_node $N_GPU -m fme.ace.evaluator config-evaluator.yaml
+
+No configuration changes are needed, but the number of initial conditions must be
+divisible by the number of GPUs.
+
+Output files are identical regardless of GPU count. NetCDF writers automatically
+gather data to a single rank before writing, while zarr writers write in parallel
+with each rank writing to its own region of the shared store.
