@@ -1,7 +1,7 @@
 import abc
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, final
 
 import torch
 
@@ -69,6 +69,7 @@ class AreaWeightsProviderABC(abc.ABC):
     @abc.abstractmethod
     def get_state(self) -> dict[str, Any] | None: ...
 
+    @final
     def merge(self, other: "AreaWeightsProviderABC") -> "AreaWeightsProviderABC":
         """Combine the providers of two datasets merged along variables.
 
@@ -121,11 +122,7 @@ def _allclose(a: torch.Tensor, b: torch.Tensor) -> bool:
     return torch.allclose(a.cpu(), b.cpu().to(a.dtype), rtol=_RTOL, atol=0.0)
 
 
-def _check_2d_finite(name: str, tensor: torch.Tensor) -> None:
-    if tensor.ndim != 2:
-        raise ValueError(
-            f"{name} must be 2-D (lat, lon), got shape {tuple(tensor.shape)}"
-        )
+def _check_finite(name: str, tensor: torch.Tensor) -> None:
     if not torch.isfinite(tensor).all():
         raise ValueError(f"{name} must be finite.")
 
@@ -149,7 +146,7 @@ class OceanAreaWeightsProvider(AreaWeightsProviderABC):
     area; names in ``PER_CELL_AREA_NAMES`` (values per unit total cell area)
     over the total area of cells with any ocean. In both cases
     ``area_weighted_sum(x, name) * SPHERE_AREA_M2`` is the global integral of
-    x in m2.
+    x, in units of x times m2.
 
     Args:
         areacello: 2-D (lat, lon) cell area, finite.
@@ -158,8 +155,8 @@ class OceanAreaWeightsProvider(AreaWeightsProviderABC):
     """
 
     def __init__(self, areacello: torch.Tensor, sea_surface_fraction: torch.Tensor):
-        _check_2d_finite("areacello", areacello)
-        _check_2d_finite("sea_surface_fraction", sea_surface_fraction)
+        _check_finite("areacello", areacello)
+        _check_finite("sea_surface_fraction", sea_surface_fraction)
         if areacello.shape != sea_surface_fraction.shape:
             raise ValueError(
                 f"areacello shape {tuple(areacello.shape)} differs from "

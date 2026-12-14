@@ -96,7 +96,6 @@ def test_get_area_weights_per_name():
 @pytest.mark.parametrize(
     "areacello, sea_surface_fraction",
     [
-        (torch.ones(2, NLAT, NLON), torch.ones(2, NLAT, NLON)),
         (torch.tensor([[float("nan")]]), torch.tensor([[1.0]])),
         (torch.ones(NLAT, NLON), torch.ones(NLAT, NLON + 1)),
     ],
@@ -235,8 +234,12 @@ def test_healpix_rejects_provider():
     coordinates = HEALPixCoordinates(
         face=torch.arange(12), width=torch.arange(2), height=torch.arange(2)
     )
+    provider = OceanAreaWeightsProvider(
+        torch.ones(coordinates.shape, dtype=torch.float64),
+        torch.ones(coordinates.shape, dtype=torch.float64),
+    )
     with pytest.raises(NotImplementedError):
-        coordinates.get_gridded_operations(area_weights_provider=_provider())
+        coordinates.get_gridded_operations(area_weights_provider=provider)
 
 
 def test_equality_compares_both_statics():

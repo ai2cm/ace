@@ -1454,6 +1454,18 @@ def test__get_area_weights_provider_raises(problem):
         _get_area_weights_provider(statics, torch.float32, shape)
 
 
+@pytest.mark.parametrize(
+    "dtype, expected", [(None, torch.float32), (torch.float64, torch.float64)]
+)
+def test__get_area_weights_provider_dtype(dtype, expected):
+    statics = _area_weights_statics().astype("float32")
+    provider = _get_area_weights_provider(statics, dtype, (4, 8))
+    for name in ("foo", "hfds_total_area"):
+        weights = provider.get_area_weights(name)
+        assert weights is not None
+        assert weights.dtype == expected
+
+
 @pytest.mark.parametrize("strict", [True, False])
 def test_dataset_properties_update_requires_equal_area_weights_providers(strict):
     statics = _area_weights_statics()

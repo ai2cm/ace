@@ -392,7 +392,7 @@ def _get_area_weights_provider(
                 f"'{name}' has shape {tuple(ds[name].shape)}, expected the "
                 f"horizontal grid shape {tuple(horizontal_shape)}."
             )
-        tensors[name] = torch.as_tensor(ds[name].values, dtype=torch.float64)
+        tensors[name] = torch.as_tensor(ds[name].values, dtype=dtype)
     sea_surface_fraction = tensors["sea_surface_fraction"]
     if not torch.isfinite(sea_surface_fraction).all():
         raise ValueError("'sea_surface_fraction' has non-finite values.")
@@ -402,9 +402,6 @@ def _get_area_weights_provider(
         raise ValueError(
             "'areacello' has non-finite values where sea_surface_fraction > 0."
         )
-    if dtype is not None:
-        areacello = areacello.to(dtype)
-        sea_surface_fraction = sea_surface_fraction.to(dtype)
     return OceanAreaWeightsProvider(areacello, sea_surface_fraction)
 
 
