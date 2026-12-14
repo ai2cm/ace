@@ -29,9 +29,9 @@ from fme.ace.train.train_config import (
     _get_validation_callback,
 )
 from fme.core.area_weights_provider import (
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
     store_null_reason,
 )
 from fme.core.coordinates import LatLonCoordinates, NullVerticalCoordinate
@@ -633,15 +633,15 @@ class TestGetInferenceCallback:
             )
 
 
-def _area_weights_provider(seed: int) -> AreaWeightsProvider:
+def _area_weights_provider(seed: int) -> OceanAreaWeightsProvider:
     generator = torch.Generator().manual_seed(seed)
     areacello = 1e10 * (0.5 + torch.rand(4, 8, generator=generator))
-    return AreaWeightsProvider(areacello, torch.rand(4, 8, generator=generator))
+    return OceanAreaWeightsProvider(areacello, torch.rand(4, 8, generator=generator))
 
 
 @pytest.mark.parametrize(
     "training_provider",
-    [NullAreaWeightsProvider, _area_weights_provider(1)],
+    [CosLatAreaWeightsProvider, _area_weights_provider(1)],
     ids=["null", "provider"],
 )
 def test_inline_inference_uses_training_area_weights(
@@ -663,8 +663,8 @@ def test_inline_inference_uses_training_area_weights(
         InlineInferenceConfig, "get_inference_data", return_value=inference_data
     ):
         ((_, _, dataset_info, _),) = config._get_inference_data({}, training_provider)
-    if training_provider.is_null:
-        assert dataset_info.area_weights_provider.is_null
+    if training_provider == CosLatAreaWeightsProvider:
+        assert dataset_info.area_weights_provider == CosLatAreaWeightsProvider
     else:
         assert dataset_info.area_weights_provider == training_provider
 

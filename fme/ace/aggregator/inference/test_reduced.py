@@ -9,7 +9,7 @@ from fme.ace.aggregator.inference.reduced import (
     MeanAggregator,
     SingleTargetMeanAggregator,
 )
-from fme.core.area_weights_provider import AreaWeightsProvider
+from fme.core.area_weights_provider import OceanAreaWeightsProvider
 from fme.core.constants import SPHERE_AREA_M2
 from fme.core.device import get_device
 from fme.core.gridded_ops import LatLonOperations
@@ -126,7 +126,7 @@ def test_mean_aggregator_reduction_area_closes_totals():
     areacello = 1e10 * (0.5 + torch.rand(nlat, nlon, dtype=torch.float64))
     s = torch.rand(nlat, nlon, dtype=torch.float64)
     s[:, 0] = 0.0
-    provider = AreaWeightsProvider(areacello, s)
+    provider = OceanAreaWeightsProvider(areacello, s)
     ops = LatLonOperations(
         torch.ones(nlat, nlon), area_weights_provider=provider.to(get_device())
     )
@@ -164,7 +164,9 @@ def test_mean_aggregators_log_area_weighting_on_first_slice(with_provider: bool)
     if with_provider:
         ops = LatLonOperations(
             torch.ones(nlat, nlon),
-            area_weights_provider=AreaWeightsProvider(areacello, s).to(get_device()),
+            area_weights_provider=OceanAreaWeightsProvider(areacello, s).to(
+                get_device()
+            ),
         )
         marker, area = "per_name", float(areacello.sum())
     else:

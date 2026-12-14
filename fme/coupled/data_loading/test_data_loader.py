@@ -16,7 +16,10 @@ from fme.ace.data_loading.inference import ExplicitIndices, ForcingDataLoaderCon
 from fme.ace.data_loading.test_data_loader import _get_coords
 from fme.ace.requirements import DataRequirements, PrognosticStateDataRequirements
 from fme.ace.testing import save_stats_netcdfs
-from fme.core.area_weights_provider import AreaWeightsProvider, NullAreaWeightsProvider
+from fme.core.area_weights_provider import (
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
+)
 from fme.core.coordinates import (
     HorizontalCoordinates,
     OptionalDepthCoordinate,
@@ -568,7 +571,7 @@ def test_coupled_dataset_info_has_ocean_area_weights_provider(tmp_path):
     sea_surface_fraction = torch.as_tensor(
         ocean_ds["sea_surface_fraction"].values, dtype=torch.float64
     )
-    expected = AreaWeightsProvider(
+    expected = OceanAreaWeightsProvider(
         torch.where(sea_surface_fraction > 0, areacello, 0.0), sea_surface_fraction
     )
     requirements = CoupledDataRequirements(
@@ -603,7 +606,9 @@ def test_coupled_dataset_info_has_ocean_area_weights_provider(tmp_path):
     )
     for dataset_info in (train_data.dataset_info, inference_data.dataset_info):
         assert dataset_info.ocean.area_weights_provider == expected
-        assert dataset_info.atmosphere.area_weights_provider == NullAreaWeightsProvider
+        assert (
+            dataset_info.atmosphere.area_weights_provider == CosLatAreaWeightsProvider
+        )
 
 
 def test_coupled_data_loader_merge_no_concat(tmp_path):

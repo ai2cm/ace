@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from fme.core import AtmosphereData, metrics
-from fme.core.area_weights_provider import AreaWeightsProvider
+from fme.core.area_weights_provider import OceanAreaWeightsProvider
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
 from fme.core.derived_variables import total_water_path_budget_residual
@@ -817,14 +817,14 @@ def test_atmosphere_corrector_uses_area_weights_provider():
     input_data, gen_data, forcing_data, vertical_coord = _get_corrector_test_input(
         tensor_shape
     )
-    provider = AreaWeightsProvider(
+    provider = OceanAreaWeightsProvider(
         torch.rand(tensor_shape[-2:]), torch.rand(tensor_shape[-2:])
     )
     config = AtmosphereCorrectorConfig(zero_global_mean_moisture_advection=True)
     name = "tendency_of_total_water_path_due_to_advection"
 
     def dataset_info(
-        area_weights_provider: AreaWeightsProvider | None,
+        area_weights_provider: OceanAreaWeightsProvider | None,
     ) -> DatasetInfo:
         return DatasetInfo(
             horizontal_coordinates=LatLonCoordinates(

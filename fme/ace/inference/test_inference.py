@@ -35,8 +35,9 @@ from fme.ace.stepper import StepperConfig
 from fme.ace.testing import DimSizes, FV3GFSData, add_ocean_area_statics
 from fme.core.area_weights_provider import (
     CHECKPOINT_KEY,
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
     checkpoint_null_reason,
 )
 from fme.core.coordinates import (
@@ -335,7 +336,7 @@ def test_inference_area_weights_come_from_checkpoint(
         horizontal_coords=data.horizontal_coords,
         nz_interface=4,
         area_weights_provider=(
-            AreaWeightsProvider(
+            OceanAreaWeightsProvider(
                 torch.as_tensor(areacello), torch.as_tensor(sea_surface_fraction)
             )
             if checkpoint_has_provider
@@ -390,7 +391,7 @@ def test_inference_area_weights_come_from_checkpoint(
         first_log = wandb.get_logs()[0]
     [(logged_provider, null_reason, source, realm)] = logged
     assert (source, realm) == ("checkpoint", None)
-    assert logged_provider.is_null != checkpoint_has_provider
+    assert (logged_provider == CosLatAreaWeightsProvider) != checkpoint_has_provider
     if not checkpoint_has_provider:
         assert null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 

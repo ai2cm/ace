@@ -14,7 +14,7 @@ import torch
 import xarray as xr
 from xarray.coding.times import CFDatetimeCoder
 
-from fme.core.area_weights_provider import NullAreaWeightsProvider
+from fme.core.area_weights_provider import CosLatAreaWeightsProvider
 from fme.core.constants import SPHERE_AREA_M2
 from fme.core.coordinates import (
     DepthCoordinate,
@@ -1426,7 +1426,7 @@ def test_dataset_properties_no_area_weights_provider(mock_monthly_netcdfs):
     mock_data: MockData = mock_monthly_netcdfs
     config = XarrayDataConfig(data_path=mock_data.tmpdir)
     dataset = xarray_dataset_constructor(config, mock_data.var_names.all_names, 2)
-    assert dataset.properties.area_weights_provider is NullAreaWeightsProvider
+    assert dataset.properties.area_weights_provider is CosLatAreaWeightsProvider
     assert dataset.properties.area_weights_missing == (
         "areacello",
         "sea_surface_fraction",
@@ -1437,7 +1437,7 @@ def test__get_area_weights_provider_needs_both_names():
     statics = _area_weights_statics()
     for name in ("areacello", "sea_surface_fraction"):
         provider = _get_area_weights_provider(statics.drop_vars(name), None, (4, 8))
-        assert provider is NullAreaWeightsProvider
+        assert provider is CosLatAreaWeightsProvider
 
 
 @pytest.mark.parametrize("problem", ["time", "shape", "nan"])

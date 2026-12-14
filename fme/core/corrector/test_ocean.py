@@ -7,9 +7,9 @@ import torch
 
 from fme import get_device
 from fme.core.area_weights_provider import (
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
 )
 from fme.core.constants import (
     DENSITY_OF_SEA_WATER_CM4,
@@ -1359,7 +1359,7 @@ def _single_weight_provider(
     """Provider restored from a checkpoint that stores one weight
     areacello * sea_surface_fraction / SPHERE_AREA_M2 for every variable."""
     state = {"area_weights": areacello * sea_surface_fraction / SPHERE_AREA_M2}
-    return AreaWeightsProvider.from_state(state)
+    return OceanAreaWeightsProvider.from_state(state)
 
 
 def _areacello_m2(nlat: int, nlon: int) -> torch.Tensor:
@@ -1572,8 +1572,8 @@ def test_corrector_ocean_area_weights_follow_provider(
     areacello = _areacello_m2(*s.shape)
     provider = {
         "single_weight": _single_weight_provider(areacello, s),
-        "per_name": AreaWeightsProvider(areacello, s),
-        "null": NullAreaWeightsProvider,
+        "per_name": OceanAreaWeightsProvider(areacello, s),
+        "null": CosLatAreaWeightsProvider,
     }[kind]
     config = OceanCorrectorConfig(
         ocean_heat_content_correction=OceanHeatContentBudgetConfig(
@@ -1616,7 +1616,7 @@ def test_ocean_heat_content_correction_from_checkpoint_provider(
     provider = (
         _single_weight_provider(areacello, s)
         if single_weight
-        else AreaWeightsProvider(areacello, s)
+        else OceanAreaWeightsProvider(areacello, s)
     )
     dt = 5 * 86400.0
     config = OceanCorrectorConfig(
@@ -1667,7 +1667,7 @@ def test_legacy_checkpoint_corrector_matches_pr_head(unaccounted_heating: float)
     dt = 5 * 86400.0
     reference_zos = -0.00013
     state = _ohc_case_dataset_info(
-        case, AreaWeightsProvider(areacello, s), dt
+        case, OceanAreaWeightsProvider(areacello, s), dt
     ).get_state()
     state["area_weights_provider"] = {"area_weights": areacello * s / SPHERE_AREA_M2}
     dataset_info = DatasetInfo.from_state(state)
@@ -1794,7 +1794,7 @@ def test_ocean_salt_content_correction_under_per_name_area_weights(
     s = torch.rand(nlat, nlon, dtype=torch.float64) * ocean_mask
     s[0, :] = 1.0
     areacello = _areacello_m2(nlat, nlon)
-    provider = AreaWeightsProvider(areacello, s).to(DEVICE)
+    provider = OceanAreaWeightsProvider(areacello, s).to(DEVICE)
     dataset_info = _salt_dataset_info(ocean_mask, layer_thickness, provider)
     constant, reference_salinity = 3e-9, 34.5
     # the sea surface height budget needs weight_by_sea_surface_fraction
@@ -1842,7 +1842,7 @@ def test_zos_global_mean_correction_under_per_name_area_weights(with_zos_mask):
     mask = (s > 0).to(s.dtype)
     nlat, nlon = mask.shape
     areacello = _areacello_m2(nlat, nlon).to(DEVICE)
-    provider = AreaWeightsProvider(areacello, s.double()).to(DEVICE)
+    provider = OceanAreaWeightsProvider(areacello, s.double()).to(DEVICE)
     masks = {"mask_2d": mask}
     if with_zos_mask:
         zos_mask = mask.clone()

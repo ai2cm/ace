@@ -17,6 +17,7 @@ from fme.ace.testing import add_ocean_area_statics
 from fme.core.area_weights_provider import (
     CHECKPOINT_KEY,
     AreaWeightsProviderABC,
+    CosLatAreaWeightsProvider,
     checkpoint_null_reason,
 )
 from fme.core.dataset.xarray import XarrayDataConfig
@@ -412,7 +413,7 @@ def test_inference_area_weights_come_from_checkpoint(
     if checkpoint_has_provider:
         assert ocean_provider == provider
     else:
-        assert ocean_provider.is_null
+        assert ocean_provider == CosLatAreaWeightsProvider
         assert ocean_null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 
 

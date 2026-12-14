@@ -19,7 +19,8 @@ from fme.ace.stepper.derived_forcings import DerivedForcingsConfig
 from fme.ace.testing import add_ocean_area_statics
 from fme.core.area_weights_provider import (
     CHECKPOINT_KEY,
-    AreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
     checkpoint_null_reason,
 )
 from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig
@@ -570,14 +571,14 @@ def test_evaluator_inference(
 
 def ocean_area_statics(
     shape: tuple[int, int],
-) -> tuple[np.ndarray, np.ndarray, AreaWeightsProvider]:
+) -> tuple[np.ndarray, np.ndarray, OceanAreaWeightsProvider]:
     """areacello, sea_surface_fraction (zero in the first longitude column)
     and the provider built from them."""
     rng = np.random.default_rng(0)
     areacello = 1e10 * (0.5 + rng.random(shape))
     sea_surface_fraction = rng.random(shape)
     sea_surface_fraction[:, 0] = 0.0
-    provider = AreaWeightsProvider(
+    provider = OceanAreaWeightsProvider(
         torch.as_tensor(areacello), torch.as_tensor(sea_surface_fraction)
     )
     return areacello, sea_surface_fraction, provider
@@ -655,7 +656,7 @@ def test_evaluator_area_weights_come_from_checkpoint(
     if checkpoint_has_provider:
         assert ocean_provider == provider
     else:
-        assert ocean_provider.is_null
+        assert ocean_provider == CosLatAreaWeightsProvider
         assert ocean_null_reason == checkpoint_null_reason({CHECKPOINT_KEY: None})
 
 

@@ -8,7 +8,7 @@ from torch import nn
 from fme.core import metrics
 from fme.core.area_weights_provider import (
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
     area_weighting_label,
 )
 from fme.core.constants import SPHERE_AREA_M2
@@ -309,7 +309,7 @@ class LatLonOperations(GriddedOperations):
         area_weights: torch.Tensor,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
         grid: str = "legendre-gauss",
-        area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
     ):
         """
         Args:
@@ -325,7 +325,7 @@ class LatLonOperations(GriddedOperations):
         nlat, nlon = area_weights.shape[-2], area_weights.shape[-1]
         h_slice, w_slice = dist.get_local_slices((nlat, nlon))
         self._area_weights_provider = area_weights_provider
-        if area_weights_provider.is_null:
+        if area_weights_provider == CosLatAreaWeightsProvider:
             global_weights = {LATITUDE_WEIGHT_KEY: self._cpu_area_global}
         else:
             global_weights = {}
@@ -383,7 +383,7 @@ class LatLonOperations(GriddedOperations):
         return regional_weights * area_weights
 
     def _weight_key(self, name: str | None) -> str:
-        if self._area_weights_provider.is_null:
+        if self._area_weights_provider == CosLatAreaWeightsProvider:
             return LATITUDE_WEIGHT_KEY
         return self._area_weights_provider.weight_key(name)
 

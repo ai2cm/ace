@@ -29,7 +29,7 @@ PER_CELL_AREA_NAMES = frozenset(
 PER_CELL_AREA_PREFIXES = ("interval_average_sea_ice_fraction",)
 
 AREA_WEIGHT_NAMES = ("areacello", "sea_surface_fraction")
-"""Dataset variables an ``AreaWeightsProvider`` is built from."""
+"""Dataset variables an ``OceanAreaWeightsProvider`` is built from."""
 
 CHECKPOINT_KEY = "area_weights_provider"
 """Key of the provider state in a serialized ``DatasetInfo``."""
@@ -45,12 +45,6 @@ def is_per_cell_area(name: str | None) -> bool:
 
 
 class AreaWeightsProviderABC(abc.ABC):
-    @property
-    @abc.abstractmethod
-    def is_null(self) -> bool:
-        """True if reductions use latitude weights."""
-        ...
-
     @abc.abstractmethod
     def weights_by_key(self) -> Mapping[str, torch.Tensor]:
         """2-D (lat, lon) weights, keyed by ``weight_key``. Empty if null."""
@@ -65,7 +59,7 @@ class AreaWeightsProviderABC(abc.ABC):
         """2-D (lat, lon) weights for a variable name, or None for latitude
         weights.
         """
-        if self.is_null:
+        if self == CosLatAreaWeightsProvider:
             return None
         return self.weights_by_key()[self.weight_key(name)]
 
@@ -80,9 +74,9 @@ class AreaWeightsProviderABC(abc.ABC):
 
         Null + P -> P, P + P -> P, P + Q (unequal) -> ValueError.
         """
-        if other.is_null:
+        if other == CosLatAreaWeightsProvider:
             return self
-        if self.is_null:
+        if self == CosLatAreaWeightsProvider:
             return other
         if self != other:
             raise ValueError(
@@ -92,34 +86,32 @@ class AreaWeightsProviderABC(abc.ABC):
         return self
 
 
-class _NullAreaWeightsProvider(AreaWeightsProviderABC):
-    @property
-    def is_null(self) -> bool:
-        return True
+class _CosLatAreaWeightsProvider(AreaWeightsProviderABC):
+    """Holds no weights; ``LatLonOperations`` supplies the cos(lat) weights."""
 
     def weights_by_key(self) -> Mapping[str, torch.Tensor]:
         return {}
 
     def weight_key(self, name: str | None) -> str:
-        raise ValueError("NullAreaWeightsProvider has no weights.")
+        raise ValueError("CosLatAreaWeightsProvider has no weights.")
 
-    def to(self, device: str) -> "_NullAreaWeightsProvider":
+    def to(self, device: str) -> "_CosLatAreaWeightsProvider":
         return self
 
     def get_state(self) -> None:
         return None
 
     def __eq__(self, other) -> bool:
-        return isinstance(other, _NullAreaWeightsProvider)
+        return isinstance(other, _CosLatAreaWeightsProvider)
 
     def __hash__(self) -> int:
-        return hash(_NullAreaWeightsProvider)
+        return hash(_CosLatAreaWeightsProvider)
 
     def __repr__(self) -> str:
-        return "NullAreaWeightsProvider"
+        return "CosLatAreaWeightsProvider"
 
 
-NullAreaWeightsProvider = _NullAreaWeightsProvider()
+CosLatAreaWeightsProvider = _CosLatAreaWeightsProvider()
 
 
 def _allclose(a: torch.Tensor, b: torch.Tensor) -> bool:
@@ -138,7 +130,7 @@ def _check_2d_finite(name: str, tensor: torch.Tensor) -> None:
         raise ValueError(f"{name} must be finite.")
 
 
-class AreaWeightsProvider(AreaWeightsProviderABC):
+class OceanAreaWeightsProvider(AreaWeightsProviderABC):
     """
     Per-variable area weights for area-weighted reductions on a lat-lon grid.
 
@@ -181,18 +173,14 @@ class AreaWeightsProvider(AreaWeightsProviderABC):
             CELL_KEY: areacello * wet / SPHERE_AREA_M2,
         }
 
-    @property
-    def is_null(self) -> bool:
-        return False
-
     def weights_by_key(self) -> Mapping[str, torch.Tensor]:
         return self._weights
 
     def weight_key(self, name: str | None) -> str:
         return CELL_KEY if is_per_cell_area(name) else OCEAN_KEY
 
-    def to(self, device: str) -> "AreaWeightsProvider":
-        return AreaWeightsProvider(
+    def to(self, device: str) -> "OceanAreaWeightsProvider":
+        return OceanAreaWeightsProvider(
             self._areacello.to(device), self._sea_surface_fraction.to(device)
         )
 
@@ -203,7 +191,7 @@ class AreaWeightsProvider(AreaWeightsProviderABC):
         }
 
     @classmethod
-    def from_state(cls, state: dict[str, Any]) -> "AreaWeightsProvider":
+    def from_state(cls, state: dict[str, Any]) -> "OceanAreaWeightsProvider":
         if "area_weights" in state:  # for SamudrACE2-CM4 p40e5561 ckpts
             area_weights = state["area_weights"].to(get_device(), copy=True)
             return cls(
@@ -215,19 +203,19 @@ class AreaWeightsProvider(AreaWeightsProviderABC):
         )
 
     def __eq__(self, other) -> bool:
-        if not isinstance(other, AreaWeightsProvider):
+        if not isinstance(other, OceanAreaWeightsProvider):
             return False
         return _allclose(self._areacello, other._areacello) and _allclose(
             self._sea_surface_fraction, other._sea_surface_fraction
         )
 
     def __repr__(self) -> str:
-        return f"AreaWeightsProvider(shape={tuple(self._areacello.shape)})"
+        return f"OceanAreaWeightsProvider(shape={tuple(self._areacello.shape)})"
 
 
 def area_weighting_label(provider: AreaWeightsProviderABC) -> str:
     """Short label of how a provider weights area-weighted reductions."""
-    if provider.is_null:
+    if provider == CosLatAreaWeightsProvider:
         return "cos_lat"
     return "per_name"
 
@@ -258,7 +246,7 @@ def area_weighting_message(
 ) -> str:
     """One-line description of the area weights a realm uses and why."""
     label = area_weighting_label(provider)
-    if provider.is_null:
+    if provider == CosLatAreaWeightsProvider:
         reason = null_reason or "no area weights were given"
         weights = f"cos(lat), because {reason}"
     else:

@@ -4,9 +4,9 @@ import pytest
 import torch
 
 from fme.core.area_weights_provider import (
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
 )
 from fme.core.coordinates import LatLonCoordinates, NullVerticalCoordinate
 from fme.core.dataset.merged import MergedXarrayDataset, TimePaddedMergedDataset
@@ -350,14 +350,14 @@ def _dataset_with_area_weights(
 
 def test_merged_area_weights_provider():
     areacello, sea_surface_fraction = torch.rand(2, 3), torch.rand(2, 3)
-    p = AreaWeightsProvider(areacello, sea_surface_fraction)
-    q = AreaWeightsProvider(2 * areacello, sea_surface_fraction)
-    null = NullAreaWeightsProvider
+    p = OceanAreaWeightsProvider(areacello, sea_surface_fraction)
+    q = OceanAreaWeightsProvider(2 * areacello, sea_surface_fraction)
+    null = CosLatAreaWeightsProvider
     for providers, expected in [
         ((null, null), null),
         ((null, p), p),
         ((p, null), p),
-        ((p, AreaWeightsProvider(areacello.clone(), sea_surface_fraction)), p),
+        ((p, OceanAreaWeightsProvider(areacello.clone(), sea_surface_fraction)), p),
     ]:
         merged = MergedXarrayDataset(
             [
@@ -374,7 +374,7 @@ def test_merged_area_weights_provider():
 
 
 def test_merged_area_weights_missing_is_names_no_source_has():
-    null = NullAreaWeightsProvider
+    null = CosLatAreaWeightsProvider
     for missing, expected in [
         ((("areacello",), ("areacello", "sea_surface_fraction")), ("areacello",)),
         ((("areacello",), ("sea_surface_fraction",)), ()),

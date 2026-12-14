@@ -12,7 +12,7 @@ import torch
 from fme.core import metrics
 from fme.core.area_weights_provider import (
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
 )
 from fme.core.constants import EARTH_RADIUS, GRAVITY
 from fme.core.dataset_info_errors import MissingDatasetInfo
@@ -570,7 +570,7 @@ class HorizontalCoordinates(abc.ABC):
     def get_gridded_operations(
         self,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
-        area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
     ) -> GriddedOperations:
         pass
 
@@ -693,7 +693,7 @@ class LatLonCoordinates(HorizontalCoordinates):
     def get_gridded_operations(
         self,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
-        area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
     ) -> LatLonOperations:
         return LatLonOperations(
             self.area_weights,
@@ -837,7 +837,7 @@ class HEALPixCoordinates(HorizontalCoordinates):
     def get_gridded_operations(
         self,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
-        area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
     ) -> HEALPixOperations:
         # this code is necessary because when no masks are in a given dataset, we return
         # an empty SpatialMaskProvider instead of the NullSpatialMaskProvider.
@@ -856,7 +856,7 @@ class HEALPixCoordinates(HorizontalCoordinates):
                 "Use NullSpatialMaskProvider when getting gridded operations "
                 "for HEALPixCoordinates."
             )
-        if not area_weights_provider.is_null:
+        if area_weights_provider != CosLatAreaWeightsProvider:
             raise NotImplementedError(
                 "HEALPixCoordinates does not support an area weights provider."
             )

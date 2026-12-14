@@ -4,7 +4,7 @@ import warnings
 from fme.core.area_weights_provider import (
     AREA_WEIGHT_NAMES,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
 )
 from fme.core.coordinates import HorizontalCoordinates, VerticalCoordinate
 from fme.core.dataset.data_typing import VariableMetadata
@@ -22,7 +22,7 @@ class DatasetProperties:
         timestep: datetime.timedelta | None,
         is_remote: bool,
         all_labels: set[str] | None,
-        area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
         area_weights_missing: tuple[str, ...] = AREA_WEIGHT_NAMES,
     ):
         self.variable_metadata = variable_metadata

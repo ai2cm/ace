@@ -6,9 +6,9 @@ import pytest
 import torch
 
 from fme.core.area_weights_provider import (
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
 )
 from fme.core.coordinates import (
     DepthCoordinate,
@@ -491,9 +491,9 @@ def _area_weights_dataset_info(
     )
 
 
-def _area_weights_provider(seed: int = 0) -> AreaWeightsProvider:
+def _area_weights_provider(seed: int = 0) -> OceanAreaWeightsProvider:
     torch.manual_seed(seed)
-    return AreaWeightsProvider(
+    return OceanAreaWeightsProvider(
         torch.rand(4, 8, device=get_device()), torch.rand(4, 8, device=get_device())
     )
 
@@ -517,7 +517,7 @@ def test_dataset_info_state_without_area_weights_provider_loads_unchanged():
     del state["area_weights_provider"]  # as in checkpoints from before the key
     reloaded = DatasetInfo.from_state(state)
     assert reloaded == dataset_info
-    assert reloaded.area_weights_provider is NullAreaWeightsProvider
+    assert reloaded.area_weights_provider is CosLatAreaWeightsProvider
     x = torch.randn(2, 4, 8, device=get_device())
     latitude_ops = reloaded.horizontal_coordinates.get_gridded_operations()
     torch.testing.assert_close(
@@ -528,7 +528,7 @@ def test_dataset_info_state_without_area_weights_provider_loads_unchanged():
 
 def test_dataset_info_null_area_weights_provider_stored_as_none():
     assert _area_weights_dataset_info(
-        NullAreaWeightsProvider
+        CosLatAreaWeightsProvider
     ) == _area_weights_dataset_info(None)
 
 
@@ -541,11 +541,11 @@ def test_assert_compatible_with_ignores_area_weights_provider():
 @pytest.mark.parametrize(
     "state, expected_type",
     [
-        (None, type(NullAreaWeightsProvider)),
-        ({"area_weights": torch.rand(4, 8)}, AreaWeightsProvider),
+        (None, type(CosLatAreaWeightsProvider)),
+        ({"area_weights": torch.rand(4, 8)}, OceanAreaWeightsProvider),
         (
             {"areacello": torch.rand(4, 8), "sea_surface_fraction": torch.rand(4, 8)},
-            AreaWeightsProvider,
+            OceanAreaWeightsProvider,
         ),
     ],
 )
@@ -562,7 +562,7 @@ def test_with_area_weights_provider():
     replaced = dataset_info.with_area_weights_provider(provider)
     assert replaced.area_weights_provider == provider
     assert replaced == _area_weights_dataset_info(provider)
-    assert dataset_info.area_weights_provider is NullAreaWeightsProvider
+    assert dataset_info.area_weights_provider is CosLatAreaWeightsProvider
 
 
 @pytest.mark.parametrize(
@@ -594,7 +594,7 @@ def test_from_state_area_weights_null_reason(caplog, state_edit, expected_reason
 def test_with_area_weights_provider_null_reason():
     dataset_info = _area_weights_dataset_info(_area_weights_provider())
     replaced = dataset_info.with_area_weights_provider(
-        NullAreaWeightsProvider, "some reason"
+        CosLatAreaWeightsProvider, "some reason"
     )
     assert replaced.area_weights_null_reason == "some reason"
     assert replaced == _area_weights_dataset_info(None)

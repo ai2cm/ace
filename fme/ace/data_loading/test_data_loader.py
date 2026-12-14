@@ -31,7 +31,7 @@ from fme.ace.data_loading.inference import (
 )
 from fme.ace.data_loading.perturbation import PerturbationSelector, SSTPerturbation
 from fme.ace.requirements import DataRequirements, PrognosticStateDataRequirements
-from fme.core.area_weights_provider import AreaWeightsProvider
+from fme.core.area_weights_provider import OceanAreaWeightsProvider
 from fme.core.coordinates import (
     HybridSigmaPressureCoordinate,
     LatLonCoordinates,
@@ -1328,7 +1328,7 @@ def _global_properties():
         timestep=timestep,
         is_remote=False,
         all_labels=None,
-        area_weights_provider=AreaWeightsProvider(
+        area_weights_provider=OceanAreaWeightsProvider(
             torch.rand(n_lat, n_lon), torch.rand(n_lat, n_lon)
         ),
     )

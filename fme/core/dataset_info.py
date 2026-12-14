@@ -7,9 +7,9 @@ import torch
 
 from fme.core.area_weights_provider import (
     CHECKPOINT_KEY,
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
     checkpoint_null_reason,
     log_area_weighting,
 )
@@ -69,7 +69,10 @@ class DatasetInfo:
         if all_labels is None:
             all_labels = set()
         self._all_labels = all_labels
-        if area_weights_provider is None or area_weights_provider.is_null:
+        if (
+            area_weights_provider is None
+            or area_weights_provider == CosLatAreaWeightsProvider
+        ):
             self._area_weights_provider: AreaWeightsProviderABC | None = None
             self._area_weights_null_reason = area_weights_null_reason
         else:
@@ -246,7 +249,7 @@ class DatasetInfo:
     @property
     def area_weights_provider(self) -> AreaWeightsProviderABC:
         if self._area_weights_provider is None:
-            return NullAreaWeightsProvider
+            return CosLatAreaWeightsProvider
         return self._area_weights_provider
 
     @property
@@ -391,9 +394,11 @@ class DatasetInfo:
             spatial_mask_provider = None
         area_weights_state = state.get(CHECKPOINT_KEY)
         if area_weights_state is None:
-            area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider
+            area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider
         else:
-            area_weights_provider = AreaWeightsProvider.from_state(area_weights_state)
+            area_weights_provider = OceanAreaWeightsProvider.from_state(
+                area_weights_state
+            )
         if state.get("timestep") is not None:
             timestep = decode_timestep(state["timestep"])
         else:

@@ -5,6 +5,7 @@ from typing import Any, Literal, Protocol
 
 import torch
 
+from fme.core.area_weights_provider import CosLatAreaWeightsProvider
 from fme.core.atmosphere_data import AtmosphereData
 from fme.core.constants import (
     FREEZING_TEMPERATURE_KELVIN,
@@ -527,7 +528,8 @@ class OceanCorrectorConfig(CorrectorConfigABC):
             dataset_info.ocean_vertical_coordinate,
             dataset_info.timestep,
             spatial_mask_provider=spatial_mask_provider,
-            ocean_area_weights=not dataset_info.area_weights_provider.is_null,
+            ocean_area_weights=dataset_info.area_weights_provider
+            != CosLatAreaWeightsProvider,
         )
 
     def _build(

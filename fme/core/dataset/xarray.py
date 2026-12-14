@@ -21,9 +21,9 @@ from xarray.coding.times import CFDatetimeCoder
 
 from fme.core.area_weights_provider import (
     AREA_WEIGHT_NAMES,
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
 )
 from fme.core.coordinates import (
     DepthCoordinate,
@@ -373,7 +373,7 @@ def _get_area_weights_provider(
     """Get the ocean area weights provider from a dataset.
 
     Active only when the dataset holds both "areacello" and
-    "sea_surface_fraction"; otherwise NullAreaWeightsProvider.
+    "sea_surface_fraction"; otherwise CosLatAreaWeightsProvider.
 
     Args:
         ds: Dataset to get the cell area and sea surface fraction from.
@@ -382,7 +382,7 @@ def _get_area_weights_provider(
         horizontal_shape: Shape of the dataset's horizontal grid.
     """
     if not all(name in ds.data_vars for name in AREA_WEIGHT_NAMES):
-        return NullAreaWeightsProvider
+        return CosLatAreaWeightsProvider
     tensors = {}
     for name in AREA_WEIGHT_NAMES:
         if "time" in ds[name].dims:
@@ -405,7 +405,7 @@ def _get_area_weights_provider(
     if dtype is not None:
         areacello = areacello.to(dtype)
         sea_surface_fraction = sea_surface_fraction.to(dtype)
-    return AreaWeightsProvider(areacello, sea_surface_fraction)
+    return OceanAreaWeightsProvider(areacello, sea_surface_fraction)
 
 
 @dataclasses.dataclass

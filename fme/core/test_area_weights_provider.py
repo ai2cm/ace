@@ -1,13 +1,15 @@
+import copy
 import logging
+import pickle
 
 import pytest
 import torch
 
 from fme.core.area_weights_provider import (
     PER_CELL_AREA_NAMES,
-    AreaWeightsProvider,
     AreaWeightsProviderABC,
-    NullAreaWeightsProvider,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
     area_weighting_label,
     checkpoint_null_reason,
     is_per_cell_area,
@@ -42,8 +44,8 @@ def _statics() -> tuple[torch.Tensor, torch.Tensor]:
     return areacello, sea_surface_fraction
 
 
-def _provider() -> AreaWeightsProvider:
-    return AreaWeightsProvider(*_statics())
+def _provider() -> OceanAreaWeightsProvider:
+    return OceanAreaWeightsProvider(*_statics())
 
 
 def _weights(provider: AreaWeightsProviderABC, name: str | None) -> torch.Tensor:
@@ -78,7 +80,7 @@ def test_is_per_cell_area(name, expected):
 
 def test_get_area_weights_per_name():
     areacello, s = _statics()
-    provider = AreaWeightsProvider(areacello, s)
+    provider = OceanAreaWeightsProvider(areacello, s)
     wet = (s > 0).double()
     torch.testing.assert_close(
         _weights(provider, PER_CELL_NAME) * SPHERE_AREA_M2, areacello * wet
@@ -88,7 +90,7 @@ def test_get_area_weights_per_name():
             _weights(provider, name) * SPHERE_AREA_M2, areacello * s
         )
     assert (_weights(provider, PER_CELL_NAME)[s == 0] == 0).all()
-    assert NullAreaWeightsProvider.get_area_weights(PER_CELL_NAME) is None
+    assert CosLatAreaWeightsProvider.get_area_weights(PER_CELL_NAME) is None
 
 
 @pytest.mark.parametrize(
@@ -101,7 +103,7 @@ def test_get_area_weights_per_name():
 )
 def test_provider_rejects_invalid_statics(areacello, sea_surface_fraction):
     with pytest.raises(ValueError):
-        AreaWeightsProvider(areacello, sea_surface_fraction)
+        OceanAreaWeightsProvider(areacello, sea_surface_fraction)
 
 
 def test_mean_times_area_is_total():
@@ -183,7 +185,7 @@ def test_null_provider_keeps_latitude_weights():
     x = torch.randn(2, NLAT, NLON)
     without = coordinates.get_gridded_operations()
     with_null = coordinates.get_gridded_operations(
-        area_weights_provider=NullAreaWeightsProvider
+        area_weights_provider=CosLatAreaWeightsProvider
     )
     torch.testing.assert_close(
         with_null.area_weighted_mean(x, name=PER_CELL_NAME),
@@ -198,8 +200,31 @@ def test_null_provider_keeps_latitude_weights():
     )
 
 
+@pytest.mark.parametrize(
+    "copy_provider",
+    [copy.deepcopy, lambda provider: pickle.loads(pickle.dumps(provider))],
+    ids=["deepcopy", "pickle"],
+)
+def test_copied_cos_lat_provider_keeps_latitude_weights(copy_provider):
+    provider = copy_provider(CosLatAreaWeightsProvider)
+    assert provider is not CosLatAreaWeightsProvider
+    assert provider.get_area_weights(OCEAN_NAME) is None
+    assert area_weighting_label(provider) == "cos_lat"
+    p = _provider()
+    assert p.merge(provider) is p
+    assert provider.merge(p) is p
+    coordinates = _coordinates()
+    x = torch.randn(2, NLAT, NLON)
+    torch.testing.assert_close(
+        coordinates.get_gridded_operations(
+            area_weights_provider=provider
+        ).area_weighted_mean(x, name=PER_CELL_NAME),
+        coordinates.get_gridded_operations().area_weighted_mean(x),
+    )
+
+
 def test_provider_shape_must_match_grid():
-    provider = AreaWeightsProvider(
+    provider = OceanAreaWeightsProvider(
         torch.ones(NLAT + 1, NLON), torch.ones(NLAT + 1, NLON)
     )
     with pytest.raises(ValueError, match="shape"):
@@ -216,22 +241,22 @@ def test_healpix_rejects_provider():
 
 def test_equality_compares_both_statics():
     areacello, s = _statics()
-    p = AreaWeightsProvider(areacello, s)
-    assert p == AreaWeightsProvider(areacello.clone(), s.clone())
+    p = OceanAreaWeightsProvider(areacello, s)
+    assert p == OceanAreaWeightsProvider(areacello.clone(), s.clone())
     s_other = s.clone()
     s_other[0, 0] = 0.5
-    assert p != AreaWeightsProvider(areacello, s_other)
+    assert p != OceanAreaWeightsProvider(areacello, s_other)
 
 
 def test_merge():
     areacello, s = _statics()
     p = _provider()
-    q = AreaWeightsProvider(2 * areacello, s)
-    assert NullAreaWeightsProvider.merge(NullAreaWeightsProvider) is (
-        NullAreaWeightsProvider
+    q = OceanAreaWeightsProvider(2 * areacello, s)
+    assert CosLatAreaWeightsProvider.merge(CosLatAreaWeightsProvider) is (
+        CosLatAreaWeightsProvider
     )
-    assert NullAreaWeightsProvider.merge(p) is p
-    assert p.merge(NullAreaWeightsProvider) is p
+    assert CosLatAreaWeightsProvider.merge(p) is p
+    assert p.merge(CosLatAreaWeightsProvider) is p
     assert p.merge(_provider()) is p
     with pytest.raises(ValueError, match="different area weights"):
         p.merge(q)
@@ -241,7 +266,7 @@ def test_state_round_trip():
     p = _provider()
     state = p.get_state()
     assert set(state) == {"areacello", "sea_surface_fraction"}
-    reloaded = AreaWeightsProvider.from_state(state)
+    reloaded = OceanAreaWeightsProvider.from_state(state)
     assert reloaded == p
     assert _weights(reloaded, OCEAN_NAME).device == get_device()
 
@@ -249,13 +274,13 @@ def test_state_round_trip():
 def test_area_weights_state_restores_one_weight_for_every_name():
     areacello, s = _statics()
     weights = areacello * s / SPHERE_AREA_M2
-    provider = AreaWeightsProvider.from_state({"area_weights": weights})
+    provider = OceanAreaWeightsProvider.from_state({"area_weights": weights})
     for name in [PER_CELL_NAME, OCEAN_NAME, None]:
         torch.testing.assert_close(_weights(provider, name).cpu(), weights)
 
 
 def test_area_weighting_label():
-    assert area_weighting_label(NullAreaWeightsProvider) == "cos_lat"
+    assert area_weighting_label(CosLatAreaWeightsProvider) == "cos_lat"
     assert area_weighting_label(_provider()) == "per_name"
 
 
@@ -345,8 +370,8 @@ _PER_NAME = (
 def test_log_area_weighting(caplog, kind, null_reason, source, realm, expected):
     areacello, s = _statics()
     provider: AreaWeightsProviderABC = {
-        "per_name": AreaWeightsProvider(areacello, s),
-        "null": NullAreaWeightsProvider,
+        "per_name": OceanAreaWeightsProvider(areacello, s),
+        "null": CosLatAreaWeightsProvider,
     }[kind]
     with caplog.at_level(logging.INFO):
         log_area_weighting(provider, null_reason, source, realm)
