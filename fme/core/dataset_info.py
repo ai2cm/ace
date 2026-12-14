@@ -7,11 +7,8 @@ import torch
 
 from fme.core.area_weights_provider import (
     CHECKPOINT_KEY,
-    PER_CELL_AREA_NAMES,
-    PER_CELL_AREA_PREFIXES,
     AreaWeightsProvider,
     AreaWeightsProviderABC,
-    LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
     checkpoint_null_reason,
     log_area_weighting,
@@ -187,14 +184,7 @@ class DatasetInfo:
     def gridded_operations(self) -> GriddedOperations:
         return self.get_gridded_operations()
 
-    def get_gridded_operations(
-        self, use_area_weights_provider: bool = True
-    ) -> GriddedOperations:
-        """
-        Args:
-            use_area_weights_provider: If False, area-weighted reductions use
-                latitude weights even when an area weights provider is present.
-        """
+    def get_gridded_operations(self) -> GriddedOperations:
         if self._gridded_operations is not None:
             return self._gridded_operations
         if self._horizontal_coordinates is None:
@@ -203,12 +193,8 @@ class DatasetInfo:
             mp: SpatialMaskProviderABC = NullSpatialMaskProvider
         else:
             mp = self._spatial_mask_provider
-        if use_area_weights_provider:
-            awp = self.area_weights_provider
-        else:
-            awp = NullAreaWeightsProvider
         return self._horizontal_coordinates.get_gridded_operations(
-            spatial_mask_provider=mp, area_weights_provider=awp
+            spatial_mask_provider=mp, area_weights_provider=self.area_weights_provider
         )
 
     @property
@@ -406,18 +392,8 @@ class DatasetInfo:
         area_weights_state = state.get(CHECKPOINT_KEY)
         if area_weights_state is None:
             area_weights_provider: AreaWeightsProviderABC = NullAreaWeightsProvider
-        elif "areacello" in area_weights_state:
-            area_weights_provider = AreaWeightsProvider.from_state(area_weights_state)
         else:
-            logging.warning(
-                "Restoring area weights that apply areacello * sea_surface_fraction "
-                "to every variable; means of variables per unit total cell area "
-                f"count the sea surface fraction twice: {sorted(PER_CELL_AREA_NAMES)} "
-                f"and names starting with {PER_CELL_AREA_PREFIXES}."
-            )
-            area_weights_provider = LegacyAreaWeightsProvider.from_state(
-                area_weights_state
-            )
+            area_weights_provider = AreaWeightsProvider.from_state(area_weights_state)
         if state.get("timestep") is not None:
             timestep = decode_timestep(state["timestep"])
         else:

@@ -204,6 +204,11 @@ class AreaWeightsProvider(AreaWeightsProviderABC):
 
     @classmethod
     def from_state(cls, state: dict[str, Any]) -> "AreaWeightsProvider":
+        if "area_weights" in state:  # for SamudrACE2-CM4 p40e5561 ckpts
+            area_weights = state["area_weights"].to(get_device(), copy=True)
+            return cls(
+                area_weights * SPHERE_AREA_M2, (area_weights > 0).to(area_weights.dtype)
+            )
         return cls(
             state["areacello"].to(get_device(), copy=True),
             state["sea_surface_fraction"].to(get_device(), copy=True),
@@ -220,57 +225,10 @@ class AreaWeightsProvider(AreaWeightsProviderABC):
         return f"AreaWeightsProvider(shape={tuple(self._areacello.shape)})"
 
 
-class LegacyAreaWeightsProvider(AreaWeightsProviderABC):
-    """
-    Area weights restored from a checkpoint that stores one weight
-    ``areacello * sea_surface_fraction / SPHERE_AREA_M2`` for every variable.
-
-    Names whose values are per unit total cell area (``PER_CELL_AREA_NAMES``)
-    count the sea surface fraction twice under these weights.
-
-    Args:
-        area_weights: 2-D (lat, lon) tensor of non-negative, finite weights.
-    """
-
-    def __init__(self, area_weights: torch.Tensor):
-        _check_2d_finite("area_weights", area_weights)
-        self._area_weights = area_weights
-
-    @property
-    def is_null(self) -> bool:
-        return False
-
-    def weights_by_key(self) -> Mapping[str, torch.Tensor]:
-        return {OCEAN_KEY: self._area_weights}
-
-    def weight_key(self, name: str | None) -> str:
-        return OCEAN_KEY
-
-    def to(self, device: str) -> "LegacyAreaWeightsProvider":
-        return LegacyAreaWeightsProvider(self._area_weights.to(device))
-
-    def get_state(self) -> dict[str, Any]:
-        return {"area_weights": self._area_weights}
-
-    @classmethod
-    def from_state(cls, state: dict[str, Any]) -> "LegacyAreaWeightsProvider":
-        return cls(state["area_weights"].to(get_device(), copy=True))
-
-    def __eq__(self, other) -> bool:
-        if not isinstance(other, LegacyAreaWeightsProvider):
-            return False
-        return _allclose(self._area_weights, other._area_weights)
-
-    def __repr__(self) -> str:
-        return f"LegacyAreaWeightsProvider(shape={tuple(self._area_weights.shape)})"
-
-
 def area_weighting_label(provider: AreaWeightsProviderABC) -> str:
     """Short label of how a provider weights area-weighted reductions."""
     if provider.is_null:
         return "cos_lat"
-    if isinstance(provider, LegacyAreaWeightsProvider):
-        return "ocean_area_all_names"
     return "per_name"
 
 
@@ -303,11 +261,6 @@ def area_weighting_message(
     if provider.is_null:
         reason = null_reason or "no area weights were given"
         weights = f"cos(lat), because {reason}"
-    elif isinstance(provider, LegacyAreaWeightsProvider):
-        weights = (
-            "areacello x sea_surface_fraction for every name "
-            "(checkpoint from before per-name weights)"
-        )
     else:
         weights = (
             "areacello x sea_surface_fraction; per-cell-area names "

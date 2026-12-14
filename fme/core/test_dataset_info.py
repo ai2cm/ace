@@ -8,7 +8,6 @@ import torch
 from fme.core.area_weights_provider import (
     AreaWeightsProvider,
     AreaWeightsProviderABC,
-    LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
 )
 from fme.core.coordinates import (
@@ -533,22 +532,6 @@ def test_dataset_info_null_area_weights_provider_stored_as_none():
     ) == _area_weights_dataset_info(None)
 
 
-def test_get_gridded_operations_without_area_weights_provider():
-    dataset_info = _area_weights_dataset_info(_area_weights_provider())
-    x = torch.randn(2, 4, 8, device=get_device())
-    latitude_ops = dataset_info.horizontal_coordinates.get_gridded_operations()
-    latitude_mean = latitude_ops.area_weighted_mean(x)
-    torch.testing.assert_close(
-        dataset_info.get_gridded_operations(
-            use_area_weights_provider=False
-        ).area_weighted_mean(x),
-        latitude_mean,
-    )
-    assert not torch.allclose(
-        dataset_info.gridded_operations.area_weighted_mean(x), latitude_mean
-    )
-
-
 def test_assert_compatible_with_ignores_area_weights_provider():
     info_a = _area_weights_dataset_info(_area_weights_provider(0))
     info_a.assert_compatible_with(_area_weights_dataset_info(_area_weights_provider(1)))
@@ -559,21 +542,18 @@ def test_assert_compatible_with_ignores_area_weights_provider():
     "state, expected_type",
     [
         (None, type(NullAreaWeightsProvider)),
-        ({"area_weights": torch.rand(4, 8)}, LegacyAreaWeightsProvider),
+        ({"area_weights": torch.rand(4, 8)}, AreaWeightsProvider),
         (
             {"areacello": torch.rand(4, 8), "sea_surface_fraction": torch.rand(4, 8)},
             AreaWeightsProvider,
         ),
     ],
 )
-def test_from_state_restores_provider_by_format(caplog, state, expected_type):
+def test_from_state_restores_provider_by_format(state, expected_type):
     dataset_info_state = _area_weights_dataset_info(None).get_state()
     dataset_info_state["area_weights_provider"] = state
-    with caplog.at_level(logging.WARNING):
-        reloaded = DatasetInfo.from_state(dataset_info_state)
+    reloaded = DatasetInfo.from_state(dataset_info_state)
     assert type(reloaded.area_weights_provider) is expected_type
-    warned = "hfds_total_area" in caplog.text
-    assert warned == (expected_type is LegacyAreaWeightsProvider)
 
 
 def test_with_area_weights_provider():

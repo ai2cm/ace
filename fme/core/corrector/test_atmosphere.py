@@ -811,7 +811,7 @@ def test_atmosphere_corrector_empty_delta_when_nothing_modified():
         torch.testing.assert_close(result.corrected[name], gen_data[name])
 
 
-def test_atmosphere_corrector_ignores_area_weights_provider():
+def test_atmosphere_corrector_uses_area_weights_provider():
     torch.manual_seed(0)
     tensor_shape = (1, 5, 5)
     input_data, gen_data, forcing_data, vertical_coord = _get_corrector_test_input(
@@ -841,9 +841,14 @@ def test_atmosphere_corrector_ignores_area_weights_provider():
         return result.corrected[name]
 
     with_provider = dataset_info(provider)
-    torch.testing.assert_close(corrected(with_provider), corrected(dataset_info(None)))
-    # guard: under the provider weights the corrected field is not zero-mean
+    without_provider = dataset_info(None)
     provider_mean = with_provider.gridded_operations.area_weighted_mean(
         corrected(with_provider)
     )
-    assert provider_mean.abs().max() > 1e-9
+    torch.testing.assert_close(
+        provider_mean, torch.zeros_like(provider_mean), atol=1e-9, rtol=0
+    )
+    latitude_mean = without_provider.gridded_operations.area_weighted_mean(
+        corrected(with_provider)
+    )
+    assert latitude_mean.abs().max() > 1e-9

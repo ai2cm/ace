@@ -5,7 +5,6 @@ from typing import Any, Literal, Protocol
 
 import torch
 
-from fme.core.area_weights_provider import LegacyAreaWeightsProvider
 from fme.core.atmosphere_data import AtmosphereData
 from fme.core.constants import (
     FREEZING_TEMPERATURE_KELVIN,
@@ -139,8 +138,7 @@ class OceanHeatContentBudgetConfig:
             into the ocean when conserving the heat content. This can be useful
             for correcting errors in heat budget in target data. The same
             additional heating is imposed at all time steps and grid cells.
-            With a checkpoint's legacy area weights provider (one weight for
-            every variable), it is a rate per unit ocean area.
+            With an area weights provider, it is a rate per unit ocean area.
 
     """
 
@@ -205,9 +203,7 @@ class OceanSaltContentBudgetConfig:
         weight_by_sea_surface_fraction: Weight the column salt content, and
             the area the constant term applies over, by the sea surface
             fraction. If False, the salt sums use the whole area of every
-            cell with ocean: cell areas with an area weights provider, and
-            latitude weights with a checkpoint's legacy area weights provider
-            (whose single weight includes the sea surface fraction).
+            cell with ocean.
     """
 
     method: Literal["scaled_salinity"]
@@ -258,9 +254,8 @@ class ZosGlobalMeanCorrectionConfig:
 
     The global mean is weighted by cell area times ``sea_surface_fraction``
     (taken from forcing data) over the 2-D ocean mask (``mask_2d``), so
-    fractional coastal cells count by their ocean fraction. With a
-    checkpoint's legacy area weights provider, the mean is over the ``zos``
-    mask as before.
+    fractional coastal cells count by their ocean fraction. With an area
+    weights provider, the mean is over the ``zos`` mask.
 
     Parameters:
         reference_global_mean: Target global mean of ``zos`` in m.
@@ -527,17 +522,12 @@ class OceanCorrectorConfig(CorrectorConfigABC):
             spatial_mask_provider = dataset_info.spatial_mask_provider
         except MissingDatasetInfo:
             spatial_mask_provider = NullSpatialMaskProvider
-        # Checkpoints from before per-variable area weights keep the
-        # correction they were trained with.
-        legacy = isinstance(
-            dataset_info.area_weights_provider, LegacyAreaWeightsProvider
-        )
         return self._build(
-            dataset_info.get_gridded_operations(use_area_weights_provider=not legacy),
+            dataset_info.gridded_operations,
             dataset_info.ocean_vertical_coordinate,
             dataset_info.timestep,
             spatial_mask_provider=spatial_mask_provider,
-            ocean_area_operations=dataset_info.gridded_operations if legacy else None,
+            ocean_area_weights=not dataset_info.area_weights_provider.is_null,
         )
 
     def _build(
@@ -546,31 +536,21 @@ class OceanCorrectorConfig(CorrectorConfigABC):
         vertical_coordinate: HasOceanDepthIntegral | None,
         timestep: datetime.timedelta,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
-        ocean_area_operations: GriddedOperations | None = None,
+        ocean_area_weights: bool = False,
     ) -> "OceanCorrector":
         """
         Args:
-            gridded_operations: Operations for the global means and sums:
-                latitude weights without an area weights provider or with a
-                legacy one, per-variable weights with an
-                ``AreaWeightsProvider``.
+            gridded_operations: Operations for the global means and sums.
             vertical_coordinate: Ocean depth coordinate for column integrals.
             timestep: Model timestep.
             spatial_mask_provider: Masks for the salt budget.
-            ocean_area_operations: Operations of a ``LegacyAreaWeightsProvider``
-                (weight cell area times sea surface fraction for every
-                variable), given only for checkpoints that store one. If
-                given, the heat content, salt content (when weighted by the
-                sea surface fraction) and zos corrections use them and drop
-                their own sea surface fraction factor.
+            ocean_area_weights: True if ``gridded_operations`` weight
+                per-ocean-area names by cell area times sea surface fraction.
+                The heat content, salt content (when weighted by the sea
+                surface fraction) and zos corrections then drop their own sea
+                surface fraction factor.
         """
-        ocean_area_weights = ocean_area_operations is not None
-        global_mean_operations = (
-            gridded_operations
-            if ocean_area_operations is None
-            else ocean_area_operations
-        )
-        area_weighted_mean = global_mean_operations.area_weighted_mean
+        area_weighted_mean = gridded_operations.area_weighted_mean
         timestep_seconds = timestep.total_seconds()
         corrections: list[Correction] = []
         if len(self.force_positive_names) > 0:
@@ -607,14 +587,9 @@ class OceanCorrectorConfig(CorrectorConfigABC):
             salt_ocean_area_weights = (
                 ocean_area_weights and salt_config.weight_by_sea_surface_fraction
             )
-            salt_operations = (
-                global_mean_operations
-                if salt_ocean_area_weights
-                else gridded_operations
-            )
             corrections.append(
                 OceanSaltContentCorrection(
-                    salt_operations.area_weighted_sum,
+                    gridded_operations.area_weighted_sum,
                     vertical_coordinate,
                     timestep_seconds,
                     salt_config.method,
@@ -742,11 +717,10 @@ def _force_conserve_ocean_heat_content(
     content per unit ocean area and F the net energy flux into the ocean
     (including unaccounted heating) per unit total cell area.
 
-    ``ocean_area_weights`` is set only for checkpoints with a
-    ``LegacyAreaWeightsProvider``. If set, ``area_weighted_mean`` already
-    weights by a * s, so H and F / s enter without the factor s; F / s is 0
-    where s = 0. The unaccounted heating is then per unit ocean area, not
-    total cell area.
+    If ``ocean_area_weights`` is set, ``area_weighted_mean`` weights
+    per-ocean-area names by a * s, so H and F / s enter without the factor s;
+    F / s is 0 where s = 0. The unaccounted heating is then per unit ocean
+    area, not total cell area.
     """
     if method != "scaled_temperature":
         raise NotImplementedError(
@@ -765,8 +739,6 @@ def _force_conserve_ocean_heat_content(
     gen = OceanData(gen_data, vertical_coordinate)
     forcing = OceanData(forcing_data)
     sea_surface_fraction = forcing.sea_surface_fraction
-    # legacy weights are the same for every name; otherwise the integrands
-    # are per unit total cell area and reduce under a per-cell-area name
     reduction_name = (
         "ocean_heat_content"
         if ocean_area_weights
@@ -895,10 +867,9 @@ def _force_conserve_ocean_salt_content(
     """Scale the generated salinity to close the global ocean salt content
     budget.
 
-    ``ocean_area_weights`` is set only for checkpoints with a
-    ``LegacyAreaWeightsProvider``. If set, ``area_weighted_sum`` already
-    weights by cell area times sea surface fraction, so no sea surface
-    fraction factor is applied here.
+    If ``ocean_area_weights`` is set, ``area_weighted_sum`` weights
+    per-ocean-area names by cell area times sea surface fraction, so no sea
+    surface fraction factor is applied here.
     """
     if method != "scaled_salinity":
         raise NotImplementedError(
@@ -908,11 +879,14 @@ def _force_conserve_ocean_salt_content(
     gen = OceanData(gen_data, vertical_coordinate)
     forcing = OceanData(forcing_data)
     dtype = torch.float64 if use_float64 else gen.data["so_0"].dtype
+    reduction_name = (
+        "sea_water_salinity" if ocean_area_weights else "ocean_salt_content"
+    )
 
     def global_total(data: torch.Tensor) -> torch.Tensor:
         # area weights are cell areas as a fraction of the sphere, so scaling
         # the weighted sum by 4 pi R**2 gives the total over the ocean
-        weighted_sum = area_weighted_sum(data, keepdim=True, name="ocean_salt_content")
+        weighted_sum = area_weighted_sum(data, keepdim=True, name=reduction_name)
         return weighted_sum * SPHERE_AREA_M2
 
     if weight_by_sea_surface_fraction and not ocean_area_weights:

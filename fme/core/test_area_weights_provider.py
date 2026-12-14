@@ -7,7 +7,6 @@ from fme.core.area_weights_provider import (
     PER_CELL_AREA_NAMES,
     AreaWeightsProvider,
     AreaWeightsProviderABC,
-    LegacyAreaWeightsProvider,
     NullAreaWeightsProvider,
     area_weighting_label,
     checkpoint_null_reason,
@@ -222,7 +221,6 @@ def test_equality_compares_both_statics():
     s_other = s.clone()
     s_other[0, 0] = 0.5
     assert p != AreaWeightsProvider(areacello, s_other)
-    assert p != LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2)
 
 
 def test_merge():
@@ -248,21 +246,17 @@ def test_state_round_trip():
     assert _weights(reloaded, OCEAN_NAME).device == get_device()
 
 
-def test_legacy_state_restores_one_weight_for_every_name():
+def test_area_weights_state_restores_one_weight_for_every_name():
     areacello, s = _statics()
     weights = areacello * s / SPHERE_AREA_M2
-    provider = LegacyAreaWeightsProvider.from_state({"area_weights": weights})
+    provider = AreaWeightsProvider.from_state({"area_weights": weights})
     for name in [PER_CELL_NAME, OCEAN_NAME, None]:
         torch.testing.assert_close(_weights(provider, name).cpu(), weights)
-    assert set(provider.get_state()) == {"area_weights"}
 
 
 def test_area_weighting_label():
-    areacello, s = _statics()
     assert area_weighting_label(NullAreaWeightsProvider) == "cos_lat"
     assert area_weighting_label(_provider()) == "per_name"
-    legacy = LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2)
-    assert area_weighting_label(legacy) == "ocean_area_all_names"
 
 
 _PER_NAME = (
@@ -287,16 +281,6 @@ _PER_NAME = (
             "checkpoint",
             None,
             f"Area weights (from checkpoint): {_PER_NAME}",
-        ),
-        (
-            "legacy",
-            None,
-            "checkpoint",
-            "ocean",
-            "Area weights (ocean, from checkpoint): "
-            "area_weighting=ocean_area_all_names, areacello x "
-            "sea_surface_fraction for every name (checkpoint from before "
-            "per-name weights).",
         ),
         (
             "null",
@@ -362,7 +346,6 @@ def test_log_area_weighting(caplog, kind, null_reason, source, realm, expected):
     areacello, s = _statics()
     provider: AreaWeightsProviderABC = {
         "per_name": AreaWeightsProvider(areacello, s),
-        "legacy": LegacyAreaWeightsProvider(areacello * s / SPHERE_AREA_M2),
         "null": NullAreaWeightsProvider,
     }[kind]
     with caplog.at_level(logging.INFO):
