@@ -403,8 +403,7 @@ def test_inference_area_weights_come_from_checkpoint(
     config_filename = tmp_path / "config.yaml"
     with open(config_filename, "w") as f:
         yaml.dump(dataclasses.asdict(config), f)
-    with mock_wandb() as wandb:
-        wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
+    with mock_wandb():
         main(yaml_config=str(config_filename))
     assert set(logged) == {"atmosphere", "ocean"}
     assert len(logged["atmosphere"]) == 1

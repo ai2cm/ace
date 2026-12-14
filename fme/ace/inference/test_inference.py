@@ -386,7 +386,6 @@ def test_inference_area_weights_come_from_checkpoint(
         lambda *args: logged.append(args),
     )
     with mock_wandb() as wandb:
-        wandb.configure(log_to_wandb=True, metrics_log_dir=str(tmp_path / "metrics"))
         main(yaml_config=str(config_filename))
         first_log = wandb.get_logs()[0]
     [(logged_provider, null_reason, source, realm)] = logged
