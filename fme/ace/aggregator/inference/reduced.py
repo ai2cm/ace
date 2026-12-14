@@ -67,27 +67,6 @@ def get_reduction_areas_m2(
         return {}
 
 
-def get_area_weighting_logs(
-    label: str,
-    gridded_operations: GriddedOperations,
-    series_data: list[SeriesData],
-) -> dict[str, float]:
-    """Per-variable reduction areas and a marker of the area weighting."""
-    logs = {
-        f"{label}/reduction_area_m2/{name}": area
-        for name, area in get_reduction_areas_m2(
-            gridded_operations, series_data
-        ).items()
-    }
-    if gridded_operations.area_weighting is not None:
-        logs[f"{label}/area_weighting/{gridded_operations.area_weighting}"] = 1.0
-    return logs
-
-
-def _is_first_slice(step_slice: slice | None) -> bool:
-    return step_slice is None or not step_slice.start
-
-
 def series_data_to_dataset(
     series_data: list[SeriesData],
     variable_metadata: Mapping[str, VariableMetadata],
@@ -382,18 +361,14 @@ class MeanAggregator:
             label: Label to prepend to all log keys.
             step_slice: Slice of forecast steps to log.
         """
-        logs: dict[str, Table | float] = {}
-        series = self._get_series_data(step_slice)
+        logs = {}
         series_data: dict[str, np.ndarray] = {
-            datum.get_wandb_key(): datum.data for datum in series
+            datum.get_wandb_key(): datum.data
+            for datum in self._get_series_data(step_slice)
         }
         init_step = 0 if step_slice is None else step_slice.start
         table = data_to_table(series_data, init_step)
         logs[f"{label}/series"] = table
-        if _is_first_slice(step_slice):
-            logs.update(
-                get_area_weighting_logs(label, self._gridded_operations, series)
-            )
         return logs
 
     @torch.no_grad()
@@ -547,16 +522,14 @@ class SingleTargetMeanAggregator:
             label: Label to prepend to all log keys.
             step_slice: Slice of forecast steps to log.
         """
-        logs: dict[str, Table | float] = {}
-        series = self._get_series_data(step_slice)
+        logs = {}
         series_data: dict[str, np.ndarray] = {
-            datum.get_wandb_key(): datum.data for datum in series
+            datum.get_wandb_key(): datum.data
+            for datum in self._get_series_data(step_slice)
         }
         init_step = 0 if step_slice is None else step_slice.start
         table = data_to_table(series_data, init_step)
         logs[f"{label}/series"] = table
-        if _is_first_slice(step_slice):
-            logs.update(get_area_weighting_logs(label, self._ops, series))
         return logs
 
     @torch.no_grad()

@@ -35,6 +35,7 @@ from fme.ace.stepper import (
     load_stepper_config_with_override,
 )
 from fme.ace.stepper.single_module import StepperConfig
+from fme.core.area_weights_provider import warn_if_store_lacks_area_weights
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import is_local, makedirs, open_dataset_via_inter_filesystem_copy
 from fme.core.dataset.data_typing import VariableMetadata
@@ -443,13 +444,11 @@ def run_inference_from_config(config: InferenceConfig):
             stepper_metadata=stepper.training_variable_metadata,
             stepper_all_names=stepper_config.all_names,
         )
-        dataset_info = data.dataset_info.update_variable_metadata(
-            variable_metadata
-        ).with_area_weights_provider(
+        dataset_info = data.dataset_info.update_variable_metadata(variable_metadata)
+        warn_if_store_lacks_area_weights(
             stepper.training_dataset_info.area_weights_provider,
-            stepper.training_dataset_info.area_weights_null_reason,
+            data.dataset_info.area_weights_provider,
         )
-        dataset_info.log_area_weighting(source="checkpoint")
         aggregator = config.aggregator.build(
             dataset_info=dataset_info,
             n_timesteps=config.n_forward_steps + stepper.n_ic_timesteps,

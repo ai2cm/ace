@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 import torch
 
 import fme
@@ -10,7 +9,6 @@ from fme.ace.aggregator.inference.reduced import (
     SingleTargetMeanAggregator,
 )
 from fme.core.area_weights_provider import OceanAreaWeightsProvider
-from fme.core.constants import SPHERE_AREA_M2
 from fme.core.device import get_device
 from fme.core.gridded_ops import LatLonOperations
 from fme.core.typing_ import TensorDict, TensorMapping
@@ -153,49 +151,4 @@ def test_mean_aggregator_reduction_area_closes_totals():
         total = (areacello * f * data[name].cpu()).sum(dim=(-2, -1)).mean(dim=0)
         np.testing.assert_allclose(
             da.values * da.attrs["reduction_area_m2"], total.numpy(), rtol=1e-10
-        )
-
-
-@pytest.mark.parametrize("with_provider", [True, False])
-def test_mean_aggregators_log_area_weighting_on_first_slice(with_provider: bool):
-    n_sample, n_time, nlat, nlon = 2, 3, 4, 8
-    areacello = torch.full((nlat, nlon), 2e10, dtype=torch.float64)
-    s = torch.ones(nlat, nlon, dtype=torch.float64)
-    if with_provider:
-        ops = LatLonOperations(
-            torch.ones(nlat, nlon),
-            area_weights_provider=OceanAreaWeightsProvider(areacello, s).to(
-                get_device()
-            ),
-        )
-        marker, area = "per_name", float(areacello.sum())
-    else:
-        ops = LatLonOperations(torch.ones(nlat, nlon))
-        marker, area = "cos_lat", SPHERE_AREA_M2 * nlat * nlon
-    data = {"a": torch.randn(n_sample, n_time, nlat, nlon, device=get_device())}
-    mean_agg = MeanAggregator(ops, target="denorm", n_timesteps=n_time)
-    _record_mean_aggregator(mean_agg, data, n_time, n_sample)
-    single_agg = SingleTargetMeanAggregator(ops, n_timesteps=n_time)
-    single_agg.record_batch(
-        InferenceBatchData(
-            prediction=data,
-            prediction_norm={},
-            target=None,
-            target_norm=None,
-            time=make_dummy_time(n_sample, n_time),
-            i_time_start=0,
-        )
-    )
-    aggregators: list[MeanAggregator | SingleTargetMeanAggregator] = [
-        mean_agg,
-        single_agg,
-    ]
-    for agg in aggregators:
-        first = agg.get_logs(label="mean", step_slice=slice(0, 1))
-        assert first[f"mean/area_weighting/{marker}"] == 1.0
-        np.testing.assert_allclose(first["mean/reduction_area_m2/a"], area, rtol=1e-6)
-        later = agg.get_logs(label="mean", step_slice=slice(1, 2))
-        assert not any("area_weighting" in k or "reduction_area" in k for k in later)
-        assert agg.get_dataset()["weighted_mean_gen-a"].attrs["area_weighting"] == (
-            marker
         )

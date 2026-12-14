@@ -1392,45 +1392,20 @@ def test_dataset_properties_area_weights_provider(tmp_path):
     config = XarrayDataConfig(data_path=str(tmp_path))
     dataset = xarray_dataset_constructor(config, ["foo"], 2)
     provider = dataset.properties.area_weights_provider
-    assert dataset.properties.area_weights_missing == ()
-    state = provider.get_state()
-    assert state is not None
-    assert set(state) == {"areacello", "sea_surface_fraction"}
-    area_weights = provider.get_area_weights("foo")
-    assert area_weights is not None
+    area_weights = provider.weights_by_key()[provider.weight_key("foo")]
     expected = statics["areacello"] * statics["sea_surface_fraction"] / SPHERE_AREA_M2
     np.testing.assert_allclose(area_weights.cpu().numpy(), expected.values, rtol=1e-6)
 
 
 def test__get_area_weights_provider_fills_areacello_where_no_ocean():
-    statics = _area_weights_statics()
+    statics = _area_weights_statics().astype("float32")
     statics["sea_surface_fraction"][1, 1] = 0.0
     statics["areacello"][1, 1] = np.nan
-    provider = _get_area_weights_provider(statics, torch.float32, (4, 8))
-    for name in ("foo", "hfds_total_area"):
-        weights = provider.get_area_weights(name)
-        assert weights is not None
+    provider = _get_area_weights_provider(statics, torch.float64, (4, 8))
+    for weights in provider.weights_by_key().values():
+        assert weights.dtype == torch.float64
         assert torch.isfinite(weights).all()
         assert weights[1, 1] == 0.0
-
-
-def test__get_area_weights_provider_raises_on_nan_areacello_over_ocean():
-    statics = _area_weights_statics()
-    statics["sea_surface_fraction"][1, 1] = 0.5
-    statics["areacello"][1, 1] = np.nan
-    with pytest.raises(ValueError, match="areacello"):
-        _get_area_weights_provider(statics, torch.float32, (4, 8))
-
-
-def test_dataset_properties_no_area_weights_provider(mock_monthly_netcdfs):
-    mock_data: MockData = mock_monthly_netcdfs
-    config = XarrayDataConfig(data_path=mock_data.tmpdir)
-    dataset = xarray_dataset_constructor(config, mock_data.var_names.all_names, 2)
-    assert dataset.properties.area_weights_provider is CosLatAreaWeightsProvider
-    assert dataset.properties.area_weights_missing == (
-        "areacello",
-        "sea_surface_fraction",
-    )
 
 
 def test__get_area_weights_provider_needs_both_names():
@@ -1440,7 +1415,7 @@ def test__get_area_weights_provider_needs_both_names():
         assert provider is CosLatAreaWeightsProvider
 
 
-@pytest.mark.parametrize("problem", ["time", "shape", "nan"])
+@pytest.mark.parametrize("problem", ["time", "shape", "nan", "nan_over_ocean"])
 def test__get_area_weights_provider_raises(problem):
     statics = _area_weights_statics()
     shape: tuple[int, ...] = (4, 8)
@@ -1448,26 +1423,16 @@ def test__get_area_weights_provider_raises(problem):
         statics["areacello"] = statics["areacello"].expand_dims(time=2)
     elif problem == "shape":
         shape = (4, 9)
-    else:
+    elif problem == "nan":
         statics["sea_surface_fraction"][1, 1] = np.nan
+    else:
+        statics["sea_surface_fraction"][1, 1] = 0.5
+        statics["areacello"][1, 1] = np.nan
     with pytest.raises(ValueError):
         _get_area_weights_provider(statics, torch.float32, shape)
 
 
-@pytest.mark.parametrize(
-    "dtype, expected", [(None, torch.float32), (torch.float64, torch.float64)]
-)
-def test__get_area_weights_provider_dtype(dtype, expected):
-    statics = _area_weights_statics().astype("float32")
-    provider = _get_area_weights_provider(statics, dtype, (4, 8))
-    for name in ("foo", "hfds_total_area"):
-        weights = provider.get_area_weights(name)
-        assert weights is not None
-        assert weights.dtype == expected
-
-
-@pytest.mark.parametrize("strict", [True, False])
-def test_dataset_properties_update_requires_equal_area_weights_providers(strict):
+def test_dataset_properties_update_requires_equal_area_weights_providers():
     statics = _area_weights_statics()
     other_statics = statics.copy(deep=True)
     other_statics["areacello"] = 2.0 * other_statics["areacello"]
@@ -1486,10 +1451,6 @@ def test_dataset_properties_update_requires_equal_area_weights_providers(strict)
             area_weights_provider=_get_area_weights_provider(ds, None, (4, 8)),
         )
 
-    properties(statics).update(properties(statics), strict=strict)
-    if strict:
-        with pytest.raises(ValueError, match="area weights"):
-            properties(statics).update(properties(other_statics), strict=strict)
-    else:
-        with pytest.warns(UserWarning, match="area weights"):
-            properties(statics).update(properties(other_statics), strict=strict)
+    properties(statics).update(properties(statics))
+    with pytest.raises(ValueError, match="area weights"):
+        properties(statics).update(properties(other_statics))

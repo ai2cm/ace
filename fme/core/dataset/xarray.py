@@ -394,8 +394,6 @@ def _get_area_weights_provider(
             )
         tensors[name] = torch.as_tensor(ds[name].values, dtype=dtype)
     sea_surface_fraction = tensors["sea_surface_fraction"]
-    if not torch.isfinite(sea_surface_fraction).all():
-        raise ValueError("'sea_surface_fraction' has non-finite values.")
     # cells with no ocean have zero weight, so their areacello is not needed
     areacello = torch.where(sea_surface_fraction > 0, tensors["areacello"], 0.0)
     if not torch.isfinite(areacello).all():
@@ -632,9 +630,6 @@ class XarrayDataset(DatasetABC):
         self._area_weights_provider = _get_area_weights_provider(
             first_dataset, self.dtype, self._horizontal_coordinates.shape
         )
-        self._area_weights_missing = tuple(
-            name for name in AREA_WEIGHT_NAMES if name not in first_dataset.data_vars
-        )
         (
             self._time_dependent_names,
             self._time_invariant_names,
@@ -777,7 +772,6 @@ class XarrayDataset(DatasetABC):
             self._is_remote,
             self._labels,
             area_weights_provider=self._area_weights_provider,
-            area_weights_missing=self._area_weights_missing,
         )
 
     @property

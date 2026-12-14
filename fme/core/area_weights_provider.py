@@ -1,6 +1,6 @@
 import abc
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, final
 
 import torch
@@ -54,14 +54,6 @@ class AreaWeightsProviderABC(abc.ABC):
     def weight_key(self, name: str | None) -> str:
         """Key in ``weights_by_key`` of the weights for a variable name."""
         ...
-
-    def get_area_weights(self, name: str | None) -> torch.Tensor | None:
-        """2-D (lat, lon) weights for a variable name, or None for latitude
-        weights.
-        """
-        if self == CosLatAreaWeightsProvider:
-            return None
-        return self.weights_by_key()[self.weight_key(name)]
 
     @abc.abstractmethod
     def to(self, device: str) -> "AreaWeightsProviderABC": ...
@@ -217,48 +209,14 @@ def area_weighting_label(provider: AreaWeightsProviderABC) -> str:
     return "per_name"
 
 
-def store_null_reason(missing_names: Sequence[str]) -> str:
-    """Why a dataset store gives latitude weights, from the area weight names
-    it lacks.
-    """
-    if not missing_names:
-        return (
-            "areacello and sea_surface_fraction are in different merged source datasets"
-        )
-    return f"the dataset lacks {' and '.join(missing_names)}"
+STORE_LACKS_AREA_WEIGHTS = (
+    "The checkpoint has ocean area weights but the dataset lacks areacello or "
+    "sea_surface_fraction; inference metrics use cos(lat) weights."
+)
 
 
-def checkpoint_null_reason(dataset_info_state: Mapping[str, Any]) -> str:
-    """Why a checkpoint's dataset info gives latitude weights."""
-    if CHECKPOINT_KEY not in dataset_info_state:
-        return f"the checkpoint has no {CHECKPOINT_KEY}"
-    return f"the checkpoint's {CHECKPOINT_KEY} is None"
-
-
-def area_weighting_message(
-    provider: AreaWeightsProviderABC,
-    null_reason: str | None,
-    source: str,
-    realm: str | None = None,
-) -> str:
-    """One-line description of the area weights a realm uses and why."""
-    label = area_weighting_label(provider)
-    if provider == CosLatAreaWeightsProvider:
-        reason = null_reason or "no area weights were given"
-        weights = f"cos(lat), because {reason}"
-    else:
-        weights = (
-            "areacello x sea_surface_fraction; per-cell-area names "
-            "areacello x 1[sea_surface_fraction > 0]"
-        )
-    where = f"{realm}, from {source}" if realm else f"from {source}"
-    return f"Area weights ({where}): area_weighting={label}, {weights}."
-
-
-def log_area_weighting(
-    provider: AreaWeightsProviderABC,
-    null_reason: str | None,
-    source: str,
-    realm: str | None = None,
+def warn_if_store_lacks_area_weights(
+    checkpoint: AreaWeightsProviderABC, store: AreaWeightsProviderABC
 ) -> None:
-    logging.info(area_weighting_message(provider, null_reason, source, realm))
+    if checkpoint != CosLatAreaWeightsProvider and store == CosLatAreaWeightsProvider:
+        logging.warning(STORE_LACKS_AREA_WEIGHTS)

@@ -479,7 +479,7 @@ class TestOceanVerticalCoordinate:
 
 
 def _area_weights_dataset_info(
-    area_weights_provider: AreaWeightsProviderABC | None,
+    area_weights_provider: AreaWeightsProviderABC,
 ) -> DatasetInfo:
     return DatasetInfo(
         horizontal_coordinates=LatLonCoordinates(
@@ -502,7 +502,7 @@ def test_dataset_info_area_weights_provider_round_trip():
     dataset_info = _area_weights_dataset_info(_area_weights_provider())
     reloaded = DatasetInfo.from_state(dataset_info.get_state())
     assert reloaded == dataset_info
-    assert reloaded != _area_weights_dataset_info(None)
+    assert reloaded != _area_weights_dataset_info(CosLatAreaWeightsProvider)
     x = torch.randn(2, 4, 8, device=get_device())
     torch.testing.assert_close(
         reloaded.gridded_operations.area_weighted_mean(x),
@@ -511,7 +511,7 @@ def test_dataset_info_area_weights_provider_round_trip():
 
 
 def test_dataset_info_state_without_area_weights_provider_loads_unchanged():
-    dataset_info = _area_weights_dataset_info(None)
+    dataset_info = _area_weights_dataset_info(CosLatAreaWeightsProvider)
     state = dataset_info.get_state()
     assert state["area_weights_provider"] is None
     del state["area_weights_provider"]  # as in checkpoints from before the key
@@ -526,79 +526,7 @@ def test_dataset_info_state_without_area_weights_provider_loads_unchanged():
     )
 
 
-def test_dataset_info_null_area_weights_provider_stored_as_none():
-    assert _area_weights_dataset_info(
-        CosLatAreaWeightsProvider
-    ) == _area_weights_dataset_info(None)
-
-
 def test_assert_compatible_with_ignores_area_weights_provider():
     info_a = _area_weights_dataset_info(_area_weights_provider(0))
     info_a.assert_compatible_with(_area_weights_dataset_info(_area_weights_provider(1)))
-    info_a.assert_compatible_with(_area_weights_dataset_info(None))
-
-
-@pytest.mark.parametrize(
-    "state, expected_type",
-    [
-        (None, type(CosLatAreaWeightsProvider)),
-        ({"area_weights": torch.rand(4, 8)}, OceanAreaWeightsProvider),
-        (
-            {"areacello": torch.rand(4, 8), "sea_surface_fraction": torch.rand(4, 8)},
-            OceanAreaWeightsProvider,
-        ),
-    ],
-)
-def test_from_state_restores_provider_by_format(state, expected_type):
-    dataset_info_state = _area_weights_dataset_info(None).get_state()
-    dataset_info_state["area_weights_provider"] = state
-    reloaded = DatasetInfo.from_state(dataset_info_state)
-    assert type(reloaded.area_weights_provider) is expected_type
-
-
-def test_with_area_weights_provider():
-    provider = _area_weights_provider()
-    dataset_info = _area_weights_dataset_info(None)
-    replaced = dataset_info.with_area_weights_provider(provider)
-    assert replaced.area_weights_provider == provider
-    assert replaced == _area_weights_dataset_info(provider)
-    assert dataset_info.area_weights_provider is CosLatAreaWeightsProvider
-
-
-@pytest.mark.parametrize(
-    "state_edit, expected_reason",
-    [
-        ("delete", "the checkpoint has no area_weights_provider"),
-        ("none", "the checkpoint's area_weights_provider is None"),
-        ("keep", None),
-    ],
-)
-def test_from_state_area_weights_null_reason(caplog, state_edit, expected_reason):
-    provider = None if state_edit != "keep" else _area_weights_provider()
-    state = _area_weights_dataset_info(provider).get_state()
-    if state_edit == "delete":
-        del state["area_weights_provider"]
-    reloaded = DatasetInfo.from_state(state)
-    assert reloaded.area_weights_null_reason == expected_reason
-    carried = reloaded.update_variable_metadata({})
-    assert carried.area_weights_null_reason == expected_reason
-    with caplog.at_level(logging.INFO):
-        carried.log_area_weighting(source="checkpoint", realm="ocean")
-    [record] = [r for r in caplog.records if r.getMessage().startswith("Area")]
-    if expected_reason is None:
-        assert "area_weighting=per_name" in record.getMessage()
-    else:
-        assert record.getMessage().endswith(f"because {expected_reason}.")
-
-
-def test_with_area_weights_provider_null_reason():
-    dataset_info = _area_weights_dataset_info(_area_weights_provider())
-    replaced = dataset_info.with_area_weights_provider(
-        CosLatAreaWeightsProvider, "some reason"
-    )
-    assert replaced.area_weights_null_reason == "some reason"
-    assert replaced == _area_weights_dataset_info(None)
-    restored = replaced.with_area_weights_provider(
-        _area_weights_provider(), "some reason"
-    )
-    assert restored.area_weights_null_reason is None
+    info_a.assert_compatible_with(_area_weights_dataset_info(CosLatAreaWeightsProvider))

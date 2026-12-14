@@ -58,6 +58,7 @@ from .inference import (
     CoupledForcingDataLoaderConfig,
     InferenceDataLoaderConfig,
     InferenceDataset,
+    _make_dummy_ocean_forcing,
 )
 
 N_LAT = 16
@@ -556,7 +557,8 @@ def test_zarr_engine_used_false_inference():
 
 def test_coupled_dataset_info_has_ocean_area_weights_provider(tmp_path):
     """Ocean statics areacello and sea_surface_fraction reach the training and
-    inference DatasetInfo; the atmosphere has none."""
+    inference DatasetInfo, and the checkpoint's ocean provider reaches the
+    dummy ocean forcing; the atmosphere has none."""
     ocean_names = ["bar"]
     atmos_names = ["foo"]
     mock_data = create_coupled_data_on_disk(
@@ -609,6 +611,13 @@ def test_coupled_dataset_info_has_ocean_area_weights_provider(tmp_path):
         assert (
             dataset_info.atmosphere.area_weights_provider == CosLatAreaWeightsProvider
         )
+    _, dummy_ocean_properties = _make_dummy_ocean_forcing(
+        train_data.dataset_info,
+        inference_data.initial_time,
+        total_coupled_steps=1,
+        ocean_reqs=requirements.ocean_requirements,
+    )
+    assert dummy_ocean_properties.area_weights_provider == expected
 
 
 def test_coupled_data_loader_merge_no_concat(tmp_path):

@@ -10,8 +10,6 @@ from fme.core.area_weights_provider import (
     AreaWeightsProviderABC,
     CosLatAreaWeightsProvider,
     OceanAreaWeightsProvider,
-    checkpoint_null_reason,
-    log_area_weighting,
 )
 from fme.core.atmosphere_data import HasAtmosphereVerticalIntegral
 from fme.core.coordinates import (
@@ -58,8 +56,7 @@ class DatasetInfo:
         gridded_operations: GriddedOperations | None = None,
         img_shape: tuple[int, int] | None = None,
         all_labels: set[str] | None = None,
-        area_weights_provider: AreaWeightsProviderABC | None = None,
-        area_weights_null_reason: str | None = None,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
     ):
         self._horizontal_coordinates = horizontal_coordinates
         self._vertical_coordinate = vertical_coordinate
@@ -69,15 +66,7 @@ class DatasetInfo:
         if all_labels is None:
             all_labels = set()
         self._all_labels = all_labels
-        if (
-            area_weights_provider is None
-            or area_weights_provider == CosLatAreaWeightsProvider
-        ):
-            self._area_weights_provider: AreaWeightsProviderABC | None = None
-            self._area_weights_null_reason = area_weights_null_reason
-        else:
-            self._area_weights_provider = area_weights_provider
-            self._area_weights_null_reason = None
+        self._area_weights_provider = area_weights_provider
 
         # The gridded_operations and img_shape arguments are only provided for backwards
         # compatibility with older serialized states that have these attributes instead
@@ -185,9 +174,6 @@ class DatasetInfo:
 
     @property
     def gridded_operations(self) -> GriddedOperations:
-        return self.get_gridded_operations()
-
-    def get_gridded_operations(self) -> GriddedOperations:
         if self._gridded_operations is not None:
             return self._gridded_operations
         if self._horizontal_coordinates is None:
@@ -248,19 +234,7 @@ class DatasetInfo:
 
     @property
     def area_weights_provider(self) -> AreaWeightsProviderABC:
-        if self._area_weights_provider is None:
-            return CosLatAreaWeightsProvider
         return self._area_weights_provider
-
-    @property
-    def area_weights_null_reason(self) -> str | None:
-        """Why the area weights are latitude weights, if they are."""
-        return self._area_weights_null_reason
-
-    def log_area_weighting(self, source: str, realm: str | None = None) -> None:
-        log_area_weighting(
-            self.area_weights_provider, self._area_weights_null_reason, source, realm
-        )
 
     @property
     def timestep(self) -> datetime.timedelta:
@@ -290,29 +264,6 @@ class DatasetInfo:
             img_shape=self._img_shape,
             all_labels=self._all_labels,
             area_weights_provider=self._area_weights_provider,
-            area_weights_null_reason=self._area_weights_null_reason,
-        )
-
-    def with_area_weights_provider(
-        self,
-        area_weights_provider: AreaWeightsProviderABC,
-        area_weights_null_reason: str | None = None,
-    ) -> "DatasetInfo":
-        """
-        Return a new DatasetInfo with the area weights provider, and the
-        reason it is null, replaced.
-        """
-        return DatasetInfo(
-            horizontal_coordinates=self._horizontal_coordinates,
-            vertical_coordinate=self._vertical_coordinate,
-            spatial_mask_provider=self._spatial_mask_provider,
-            timestep=self._timestep,
-            variable_metadata=self._variable_metadata,
-            gridded_operations=self._gridded_operations,
-            img_shape=self._img_shape,
-            all_labels=self._all_labels,
-            area_weights_provider=area_weights_provider,
-            area_weights_null_reason=area_weights_null_reason,
         )
 
     def get_state(self) -> dict[str, Any]:
@@ -414,7 +365,6 @@ class DatasetInfo:
             img_shape=img_shape,
             all_labels=set(state.get("all_labels", [])),
             area_weights_provider=area_weights_provider,
-            area_weights_null_reason=checkpoint_null_reason(state),
         )
 
 

@@ -328,7 +328,6 @@ def test_time_padded_merged_empty_raises():
 def _dataset_with_area_weights(
     varname: str,
     area_weights_provider: AreaWeightsProviderABC,
-    area_weights_missing: tuple[str, ...] = ("areacello", "sea_surface_fraction"),
 ) -> MockDataset:
     properties = DatasetProperties(
         variable_metadata={},
@@ -341,7 +340,6 @@ def _dataset_with_area_weights(
         is_remote=False,
         all_labels=None,
         area_weights_provider=area_weights_provider,
-        area_weights_missing=area_weights_missing,
     )
     return MockDataset.new(
         n_times=4, varnames=[varname], sample_n_times=2, properties=properties
@@ -351,7 +349,6 @@ def _dataset_with_area_weights(
 def test_merged_area_weights_provider():
     areacello, sea_surface_fraction = torch.rand(2, 3), torch.rand(2, 3)
     p = OceanAreaWeightsProvider(areacello, sea_surface_fraction)
-    q = OceanAreaWeightsProvider(2 * areacello, sea_surface_fraction)
     null = CosLatAreaWeightsProvider
     for providers, expected in [
         ((null, null), null),
@@ -366,27 +363,12 @@ def test_merged_area_weights_provider():
             ]
         )
         assert merged.properties.area_weights_provider == expected
-    merged = MergedXarrayDataset(
-        [_dataset_with_area_weights("a", p), _dataset_with_area_weights("b", q)]
-    )
-    with pytest.raises(ValueError, match="different area weights"):
-        merged.properties
-
-
-def test_merged_area_weights_missing_is_names_no_source_has():
-    null = CosLatAreaWeightsProvider
-    for missing, expected in [
-        ((("areacello",), ("areacello", "sea_surface_fraction")), ("areacello",)),
-        ((("areacello",), ("sea_surface_fraction",)), ()),
-        (
-            (("areacello", "sea_surface_fraction"),) * 2,
-            ("areacello", "sea_surface_fraction"),
-        ),
+    for q in [
+        OceanAreaWeightsProvider(2 * areacello, sea_surface_fraction),
+        OceanAreaWeightsProvider(areacello, sea_surface_fraction / 2),
     ]:
         merged = MergedXarrayDataset(
-            [
-                _dataset_with_area_weights(f"var_{i}", null, names)
-                for i, names in enumerate(missing)
-            ]
+            [_dataset_with_area_weights("a", p), _dataset_with_area_weights("b", q)]
         )
-        assert merged.properties.area_weights_missing == expected
+        with pytest.raises(ValueError, match="different area weights"):
+            merged.properties

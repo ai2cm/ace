@@ -328,14 +328,10 @@ class LatLonOperations(GriddedOperations):
         if area_weights_provider == CosLatAreaWeightsProvider:
             global_weights = {LATITUDE_WEIGHT_KEY: self._cpu_area_global}
         else:
-            global_weights = {}
-            for key, weights in area_weights_provider.weights_by_key().items():
-                if tuple(weights.shape) != (nlat, nlon):
-                    raise ValueError(
-                        f"Area weights provider shape {tuple(weights.shape)} "
-                        f"does not match grid shape {(nlat, nlon)}."
-                    )
-                global_weights[key] = weights.to("cpu", copy=True)
+            global_weights = {
+                key: weights.to("cpu", copy=True)
+                for key, weights in area_weights_provider.weights_by_key().items()
+            }
         self._cpu_area = {
             key: weights[..., h_slice, w_slice].contiguous()
             for key, weights in global_weights.items()

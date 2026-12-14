@@ -8,9 +8,7 @@ import pytest
 import torch
 
 from fme.core import AtmosphereData, metrics
-from fme.core.area_weights_provider import OceanAreaWeightsProvider
-from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
-from fme.core.dataset_info import DatasetInfo
+from fme.core.coordinates import HybridSigmaPressureCoordinate
 from fme.core.derived_variables import total_water_path_budget_residual
 from fme.core.gridded_ops import GriddedOperations, HEALPixOperations, LatLonOperations
 from fme.core.typing_ import TensorMapping
@@ -809,46 +807,3 @@ def test_atmosphere_corrector_empty_delta_when_nothing_modified():
     assert set(result.modified_names) == set()
     for name in gen_data:
         torch.testing.assert_close(result.corrected[name], gen_data[name])
-
-
-def test_atmosphere_corrector_uses_area_weights_provider():
-    torch.manual_seed(0)
-    tensor_shape = (1, 5, 5)
-    input_data, gen_data, forcing_data, vertical_coord = _get_corrector_test_input(
-        tensor_shape
-    )
-    provider = OceanAreaWeightsProvider(
-        torch.rand(tensor_shape[-2:]), torch.rand(tensor_shape[-2:])
-    )
-    config = AtmosphereCorrectorConfig(zero_global_mean_moisture_advection=True)
-    name = "tendency_of_total_water_path_due_to_advection"
-
-    def dataset_info(
-        area_weights_provider: OceanAreaWeightsProvider | None,
-    ) -> DatasetInfo:
-        return DatasetInfo(
-            horizontal_coordinates=LatLonCoordinates(
-                lat=torch.linspace(-60.0, 60.0, tensor_shape[-2]),
-                lon=torch.arange(tensor_shape[-1]) * 72.0,
-            ),
-            vertical_coordinate=vertical_coord,
-            timestep=datetime.timedelta(seconds=3600),
-            area_weights_provider=area_weights_provider,
-        )
-
-    def corrected(info: DatasetInfo) -> torch.Tensor:
-        result = config.get_corrector(info)(input_data, gen_data, forcing_data, None)
-        return result.corrected[name]
-
-    with_provider = dataset_info(provider)
-    without_provider = dataset_info(None)
-    provider_mean = with_provider.gridded_operations.area_weighted_mean(
-        corrected(with_provider)
-    )
-    torch.testing.assert_close(
-        provider_mean, torch.zeros_like(provider_mean), atol=1e-9, rtol=0
-    )
-    latitude_mean = without_provider.gridded_operations.area_weighted_mean(
-        corrected(with_provider)
-    )
-    assert latitude_mean.abs().max() > 1e-9
