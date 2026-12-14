@@ -211,7 +211,7 @@ stepper_training:
     loss_weight: 1.0
     loss:
       type: EnsembleLoss
-      kwargs: &id001
+      kwargs:
         crps_weight: 0.9
         energy_score_weight: 0.1
   atmosphere:
@@ -257,25 +257,6 @@ stepper_training:
     ocean: 1.0
     joint: 1.0
     uncoupled_atmosphere: 0.0
-  uncoupled_atmosphere:
-    loss:
-      type: EnsembleLoss
-      kwargs: *id001
-      weights:
-        h500: 5
-    n_steps:
-      outcomes:
-      - steps: 1
-        probability: 0.6
-      - steps: 2
-        probability: 0.2
-      - steps: 4
-        probability: 0.1
-      - steps: 12
-        probability: 0.05
-      - steps: 20
-        probability: 0.05
-    optimize_last_step_only: true
 stepper:
   sst_name: sst
   ocean_fraction_prediction:
@@ -747,68 +728,3 @@ stepper:
           - northward_surface_wind_stress
 seed: 0
 checkpoint_every_n_batches: 100
-train_loader_uncoupled_atmosphere:
-  batch_size: 8
-  num_data_workers: 4
-  prefetch_factor: 2
-  time_buffer: 10
-  dataset:
-    merge:
-    - concat:
-      - data_path: /climate-default
-        file_pattern: 2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr
-        engine: zarr
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2001-12-31T18:00:00'
-      - data_path: /climate-default
-        file_pattern: 2026-12-07-ufs-replay-sst-atmos-forcing-1deg-6h-1994-2023.zarr
-        engine: zarr
-        subset:
-          start_time: '2012-01-01T18:00:00'
-          stop_time: '2021-12-31T18:00:00'
-    - concat:
-      - data_path: /era5frac
-        file_pattern: 2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
-        engine: zarr
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2001-12-31T18:00:00'
-      - data_path: /era5frac
-        file_pattern: 2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
-        engine: zarr
-        subset:
-          start_time: '2012-01-01T18:00:00'
-          stop_time: '2021-12-31T18:00:00'
-    - concat:
-      - data_path: /climate-default
-        file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
-        engine: zarr
-        overwrite:
-          multiply_scalar:
-            PRMSL: 0.01
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2001-12-31T18:00:00'
-      - data_path: /climate-default
-        file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
-        engine: zarr
-        overwrite:
-          multiply_scalar:
-            PRMSL: 0.01
-        subset:
-          start_time: '2012-01-01T18:00:00'
-          stop_time: '2021-12-31T18:00:00'
-    - concat:
-      - data_path: /climate-default
-        file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
-        engine: zarr
-        subset:
-          start_time: '1994-01-05T18:00:00'
-          stop_time: '2001-12-31T18:00:00'
-      - data_path: /climate-default
-        file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
-        engine: zarr
-        subset:
-          start_time: '2012-01-01T18:00:00'
-          stop_time: '2021-12-31T18:00:00'

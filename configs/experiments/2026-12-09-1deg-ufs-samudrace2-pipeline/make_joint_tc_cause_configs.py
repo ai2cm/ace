@@ -28,6 +28,9 @@ def uncoupledonly(cfg):
 
 def jointonly(cfg):
     cfg["stepper_training"]["objective_per_batch"] = {"ocean": 1.0, "joint": 1.0, "uncoupled_atmosphere": 0.0}
+    # the trainer requires the uncoupled block and its loader to be absent when the weight is zero
+    del cfg["stepper_training"]["uncoupled_atmosphere"]
+    del cfg["train_loader_uncoupled_atmosphere"]
 
 
 def co2const(cfg):

@@ -383,6 +383,10 @@ class OverwriteConfig:
 
     def apply(self, tensors: TensorDict) -> TensorDict:
         for var, fill_value in self.constant.items():
+            if var not in tensors:
+                # the variable was not requested from this dataset (e.g. a
+                # forcing absent from the coupled trainer's target-only build)
+                continue
             data = tensors[var]
             tensors[var] = torch.ones_like(data) * torch.tensor(
                 fill_value, dtype=data.dtype, device=data.device
