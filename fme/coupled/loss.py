@@ -17,11 +17,19 @@ class JointPair:
         ocean_step: 0-indexed ocean step.
         atmosphere_step: 0-indexed atmosphere step.
         n_inner_steps: Atmosphere steps per ocean step.
+        cross_gradient: Whether the gradient flows across the pair's direct
+            edge. False detaches the edge, so each pair step's loss reaches
+            only its own component.
+        atmosphere_loss: Whether the pair's atmosphere step loss is part of
+            ``L_joint``. False leaves the ocean step loss alone, which reaches
+            the atmosphere only across the direct edge.
     """
 
     ocean_step: int
     atmosphere_step: int
     n_inner_steps: int
+    cross_gradient: bool = True
+    atmosphere_loss: bool = True
 
     def __post_init__(self):
         if self.atmosphere_step // self.n_inner_steps not in (
@@ -35,13 +43,21 @@ class JointPair:
             )
 
     @classmethod
-    def from_config(cls, pair: Sequence[int], n_inner_steps: int) -> "JointPair":
+    def from_config(
+        cls,
+        pair: Sequence[int],
+        n_inner_steps: int,
+        cross_gradient: bool = True,
+        atmosphere_loss: bool = True,
+    ) -> "JointPair":
         """Build from a 1-indexed ``[i_O, i_A]`` config entry."""
         ocean_step, atmosphere_step = pair
         return cls(
             ocean_step=ocean_step - 1,
             atmosphere_step=atmosphere_step - 1,
             n_inner_steps=n_inner_steps,
+            cross_gradient=cross_gradient,
+            atmosphere_loss=atmosphere_loss,
         )
 
     @property

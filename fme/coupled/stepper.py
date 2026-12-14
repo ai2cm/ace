@@ -1401,6 +1401,7 @@ class CoupledStepper:
                 )
                 ocean_later_pair_step = (
                     joint_pair is not None
+                    and joint_pair.cross_gradient
                     and joint_pair.ocean_is_later
                     and atmos_step_num == joint_pair.atmosphere_step
                 )
@@ -1471,6 +1472,7 @@ class CoupledStepper:
             }
             if (
                 joint_pair is not None
+                and joint_pair.cross_gradient
                 and not joint_pair.ocean_is_later
                 and i_outer == joint_pair.ocean_step
             ):
@@ -2037,6 +2039,13 @@ class CoupledTrainStepperConfig:
             step's forcing window or the next one. Without
             ``objective_per_batch``, every batch adds one pair's loss to the
             schedules' losses.
+        joint_ablation: Diagnostic switch on the joint objective.
+            ``no_cross_gradient`` detaches the pair's direct edge, so the
+            ocean step loss does not reach the atmosphere (or the reverse).
+            ``no_atmosphere_loss`` drops the pair's atmosphere step loss, so
+            the atmosphere learns from joint batches only through the ocean
+            step loss across the edge. Both need
+            ``use_gradient_accumulation``. Default ``none``.
         objective_per_batch: If set, each ``train_on_batch`` call optimizes
             one objective, drawn by these weights among the objectives with a
             loss that batch. The draw applies in validation too, from a
@@ -2064,6 +2073,7 @@ class CoupledTrainStepperConfig:
     atmosphere: ComponentTrainingConfig
     n_ensemble: int = -1  # sentinel value to avoid None typing of attribute
     joint_pairs: list[list[int]] | None = None
+    joint_ablation: Literal["none", "no_cross_gradient", "no_atmosphere_loss"] = "none"
     objective_per_batch: ObjectivePerBatchConfig | None = None
     optimize_single_component_per_batch: bool = False
     parameter_init: CoupledParameterInitConfig = dataclasses.field(
@@ -2292,7 +2302,12 @@ class CoupledTrainStepperConfig:
             atmosphere_schedule=atmos_schedule,
             objective_weights=self.objective_per_batch,
             joint_pairs=[
-                JointPair.from_config(pair, stepper.n_inner_steps)
+                JointPair.from_config(
+                    pair,
+                    stepper.n_inner_steps,
+                    cross_gradient=self.joint_ablation != "no_cross_gradient",
+                    atmosphere_loss=self.joint_ablation != "no_atmosphere_loss",
+                )
                 for pair in self.joint_pairs or ()
             ],
         )
@@ -2495,7 +2510,18 @@ class CoupledTrainStepper(
                 metrics.add_metric(label, optimized_loss.detach(), gen_step.realm)
         if optimized_loss is not None:
             role = self._loss.joint_role(gen_step.realm, gen_step.step)
-            if role == "earlier":
+            pair = self._loss.joint_pair
+            if (
+                role is not None
+                and gen_step.realm == "atmosphere"
+                and pair is not None
+                and not pair.atmosphere_loss
+            ):
+                # joint_ablation "no_atmosphere_loss": L_joint is the ocean
+                # step loss alone; the atmosphere step stays in the graph.
+                if role == "later" and held_earlier_loss:
+                    optimization.accumulate_loss(held_earlier_loss.pop())
+            elif role == "earlier":
                 held_earlier_loss.append(optimized_loss)
             elif role == "later" and held_earlier_loss:
                 optimization.accumulate_loss(held_earlier_loss.pop() + optimized_loss)
