@@ -80,6 +80,16 @@ Stage-1 seeds rs0 (45 epochs, the length check), rs1 and rs2; fine-tunes `rs0-ep
 `rs0-ep45-ft0`, `rs1-ep15-ft0` and `rs2-ep15-ft0`. Screens, checkpoint choice and evaluations are
 those of the masked-naive arm, with its evaluator configs.
 
+The three `ep15` fine-tunes went unstable in their inline rollouts by fine-tune epoch 2-4, while
+`rs0-ep45-ft0` stayed stable for all 20 epochs, so this arm needs the 45-epoch stage 1. Seeds rs1
+and rs2 are continued from epoch 15 to 45 (`run-ace-train-resume.sh`, with
+`cm4-masked-naive-ace2s-arch-1-step-pretrain-daily-45ep-resume.yaml`): the finished run's
+`ckpt.tar` (weights, EMA and optimizer state; the learning rate is constant) is restored and
+training continues in the same W&B run. Each is then fine-tuned from `ema_ckpt_0045.tar`
+(`rs1-ep45-ft0`, `rs2-ep45-ft0`), screened and evaluated like `rs0-ep45-ft0`. The three `ep45`
+models against the 2026-11-23 ACE2S models measure the effect of this round's split (with its
+stats and checkpoint choice) at a fixed architecture.
+
 ## Launching
 
 All scripts run from this directory; W&B group `ace25-snow-retrain`, outputs under
@@ -88,6 +98,8 @@ All scripts run from this directory; W&B group `ace25-snow-retrain`, outputs und
 1. `./run-dry-run.sh stage1`, then `./run-dry-run.sh finetune cm4 <dataset>` and
    `./run-dry-run.sh screen <dataset>` from the dry-run results.
 2. `./run-ace-train.sh [run ...]`: the nine stage-1 runs, named `<arm>-rs<seed>`.
+   `./run-ace-train-resume.sh <arm>-rs<seed> <stage-1 dataset> ...` continues a finished 15-epoch
+   run to epoch 45 (`./run-dry-run.sh resume <arm>-rs<seed> <dataset>` first).
 3. `./run-ace-finetune.sh <arm>-rs<seed>-ep<epoch>-ft<seed> <stage-1 dataset> ...`.
 4. `bash -c 'source ./run-ace-evaluator.sh; <function> <run> <dataset> ...'`, with
    `screen_checkpoints`, `evaluate_selected` or `evaluate_era5` (see the script's header).

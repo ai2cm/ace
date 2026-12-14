@@ -11,6 +11,9 @@
 #                                            # of 1,600 samples
 #   ./run-dry-run.sh screen DATASET          # 700-step CM4 screen from ema_ckpt_0001.tar of
 #                                            # the CM4 fine-tune dry-run result dataset
+#   ./run-dry-run.sh resume RUN DATASET      # stage-1 resume of a finished 15-epoch run (e.g.
+#                                            # cm4-masked-naive-ace2s-arch-rs1): epoch 16 of
+#                                            # 3,200 samples in a new W&B run, not the original
 #
 # Throughput: steady-state s/iter in the training log (8 GPUs, batch 8, so
 # samples/s/GPU = 1/(s/iter)); compare 3.5 (stage 1) and 2.73 (fine-tune) on H100.
@@ -48,8 +51,16 @@ case "$STAGE" in
     source "$(dirname "$0")/run-ace-evaluator.sh"
     run_evaluator cm4-masked-naive-rs0-ep1-ft0 "$ckpt" 1 screen 2h normal
     ;;
+  resume)
+    source "$(dirname "$0")/launch-common.sh"
+    run="${ARGS[0]:?stage-1 run, e.g. cm4-masked-naive-ace2s-arch-rs1}"
+    ckpt="${ARGS[1]:?its stage-1 result dataset}"
+    run_training "${run%-rs*}-1-step-pretrain-daily-45ep-resume.yaml" \
+      "ace25-snow-${run}-1-step-pretrain-to45-dry" --resume "$ckpt" \
+      seed="${run##*-rs}" resume_results.resume_wandb=false train_loader.sample_with_replacement=3200 max_epochs=16
+    ;;
   *)
-    echo "usage: $0 stage1 [cm4|era5] | finetune cm4|era5 DATASET | screen DATASET" >&2
+    echo "usage: $0 stage1 [cm4|era5] | finetune cm4|era5 DATASET | screen DATASET | resume RUN DATASET" >&2
     exit 1
     ;;
 esac

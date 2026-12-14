@@ -1,9 +1,13 @@
 #!/bin/bash
 # Shared launcher for the stage scripts in this directory. Source it, then call
-#   run_training CONFIG_FILENAME JOB_NAME [--ckpt BEAKER_DATASET --ckpt-file PATH] [OVERRIDE ...]
+#   run_training CONFIG_FILENAME JOB_NAME [--ckpt BEAKER_DATASET --ckpt-file PATH]
+#                [--resume BEAKER_DATASET] [--wandb-name NAME] [OVERRIDE ...]
 # --ckpt mounts PATH (e.g. training_checkpoints/ema_ckpt_0015.tar) of the given
 # Beaker dataset at /weights/init_ckpt.tar, where the fine-tuning configs read it
-# (the file alone, not the whole result dataset). Set DRY_RUN=1 to print the gantry
+# (the file alone, not the whole result dataset). --resume mounts a finished training
+# run's training_checkpoints/ckpt.tar and wandb_run_id under /stage1, where the resume
+# configs' resume_results reads them. --wandb-name sets the W&B run name (default
+# JOB_NAME); a resumed run keeps its original name. Set DRY_RUN=1 to print the gantry
 # command instead of submitting it.
 
 set -e
@@ -34,11 +38,15 @@ run_training() {
 
   local ckpt_dataset=""
   local ckpt_file=""
+  local resume_dataset=""
+  local wandb_name="$job_name"
   local override_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --ckpt) ckpt_dataset="$2"; shift 2 ;;
       --ckpt-file) ckpt_file="$2"; shift 2 ;;
+      --resume) resume_dataset="$2"; shift 2 ;;
+      --wandb-name) wandb_name="$2"; shift 2 ;;
       *) override_args+=("$1"); shift ;;
     esac
   done
@@ -49,6 +57,10 @@ run_training() {
       echo "--ckpt needs --ckpt-file" >&2; exit 1
     fi
     ckpt_arg=(--dataset "$ckpt_dataset:$ckpt_file:/weights/init_ckpt.tar")
+  fi
+  if [[ -n "$resume_dataset" ]]; then
+    ckpt_arg+=(--dataset "$resume_dataset:training_checkpoints/ckpt.tar:/stage1/training_checkpoints/ckpt.tar"
+               --dataset "$resume_dataset:wandb_run_id:/stage1/wandb_run_id")
   fi
 
   python -m fme.ace.validate_config --config_type train "$CONFIG_PATH"
@@ -72,7 +84,7 @@ run_training() {
     "${extra_args[@]}"
     "${ckpt_arg[@]}"
     --env WANDB_USERNAME="$WANDB_USERNAME"
-    --env WANDB_NAME="$job_name"
+    --env WANDB_NAME="$wandb_name"
     --env WANDB_JOB_TYPE=training
     --env WANDB_RUN_GROUP="$JOB_GROUP"
     --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
