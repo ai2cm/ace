@@ -1,0 +1,16 @@
+# Build of the initial condition read by inference-config-1pct-ic0001-40yr-nofiles.yaml:
+#   gs://vcm-ml-intermediate/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_{ocean,atmosphere}_ic.nc
+# State at 0001-01-06 of the stores merged in the same order as evaluator-config-1pct-ic0001-40yr-paper.yaml
+# (branch exper/2026-12-01-SamudrACE2): coupled-ocean over ocean-5daily, coupled-atmosphere over
+# atmosphere-land. Run from scripts/data_process (coupled_config_path is relative to it):
+#   python create_coupled_ic.py --config ../../configs/experiments/SamudrACE2/coupled/runtime/CM4-1pctCO2-1deg-0001-01-06-coupled-ic.yaml
+#   gsutil cp -n 0001-01-06_ocean_ic.nc 0001-01-06_atmosphere_ic.nc gs://vcm-ml-intermediate/2026-12-15-om4-1pctco2-1deg-coupled-ic/
+coupled_config_path: configs/CM4-1pctCO2-coupled-1deg-140yr.yaml
+coupled_ocean_zarr: gs://vcm-ml-intermediate/2026-07-15-om4-1pctco2-1deg-coupled-ocean.zarr
+coupled_atmosphere_zarr: gs://vcm-ml-intermediate/2026-07-15-om4-1pctco2-1deg-coupled-atmosphere.zarr
+original_ocean_zarr: gs://vcm-ml-intermediate/2026-07-15-om4-1pctco2-1deg-ocean-5daily.zarr
+original_atmosphere_zarr: gs://vcm-ml-intermediate/2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr.zarr
+time:
+  timestamp: "0001-01-06T00:00:00"
+output_directory: .
+output_prefix: "0001-01-06"

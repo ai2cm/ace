@@ -1,8 +1,9 @@
 group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
 
 # Wall-clock speed run of best_inference_ckpt of SamudrACE2 jointpairs o2a2rs0 (wandb p40e5561):
-# the 40-yr 1pctCO2 evaluation of row ran_1pct-ic0001-40yr-paper (branch exper/2026-12-01-SamudrACE2,
-# configs/experiments/SamudrACE2/coupled/jointpairs/experiments.txt) with no output files.
+# free-running inference with the initial condition, forcing and length of the 40-yr 1pctCO2
+# evaluation in row ran_1pct-ic0001-40yr-paper (branch exper/2026-12-01-SamudrACE2,
+# configs/experiments/SamudrACE2/coupled/jointpairs/experiments.txt), with no output files.
 # Launched by hand, from the repo root:
-#   bash job_runner/evaluate.sh configs/experiments/SamudrACE2/coupled runtime
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_1pct-ic0001-40yr-nofiles|best_inference_ckpt|urgent|--min-runtime 5h||||titan||||1|
+#   bash job_runner/inference.sh configs/experiments/SamudrACE2/coupled runtime
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-40yr-nofiles|best_inference_ckpt|urgent|--min-runtime 5h||||titan||||1|
