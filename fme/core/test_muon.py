@@ -251,16 +251,27 @@ def test_grouped_layer_orthogonalizes_each_group(name: str):
     torch.testing.assert_close(layer.weight.detach(), torch.cat(blocks).detach())
 
 
-def test_muon_resume_keeps_current_matrix_views():
-    """Matrix views follow the current layers, also when the saved state was
-    written before they were recorded."""
-    conv = nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False)
-    optimization = _build(conv.to(fme.get_device()), _muon_config())
-    views = optimization.optimizer.param_groups[0]["matrix_views"]
-    state = copy.deepcopy(optimization.get_state())
-    del state["optimizer_state_dict"]["param_groups"][0]["matrix_views"]
-    optimization.load_state(state)
-    assert optimization.optimizer.param_groups[0]["matrix_views"] == views
+def test_muon_state_round_trip_without_matrix_views():
+    """Matrix views are not saved; reloading the state into an optimizer
+    built from the same model continues the same trajectory."""
+    torch.manual_seed(0)
+    weight = torch.randn(6, 2, 4, device=fme.get_device())
+    grads = [torch.randn_like(weight) for _ in range(4)]
+    params = [MuonWeightParameter(weight.clone(), dims=((0,), (2,))) for _ in range(2)]
+    optimizer = _muon_steps(params[:1], [[g] for g in grads[:2]], **_STEP_KWARGS)
+    state = copy.deepcopy(optimizer.state_dict())
+    assert not any("view" in key for g in state["param_groups"] for key in g)
+    for grad in grads[2:]:
+        params[0].grad = grad.clone()
+        optimizer.step()
+    # the second copy reaches the saved weights, then resumes the saved state
+    _muon_steps(params[1:], [[g] for g in grads[:2]], **_STEP_KWARGS)
+    resumed = Muon(params[1:], [], **_STEP_KWARGS)
+    resumed.load_state_dict(state)
+    for grad in grads[2:]:
+        params[1].grad = grad.clone()
+        resumed.step()
+    torch.testing.assert_close(params[1].detach(), params[0].detach())
 
 
 def test_muon_rejects_invalid_matrix_views():

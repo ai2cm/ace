@@ -60,7 +60,6 @@ from fme.core.muon_weight_parameter import MuonWeightParameter
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 
 _MUON_FLAG = "use_muon"
-_MATRIX_VIEWS = "matrix_views"
 _SPECTRAL_FLAG = "spectral"
 ADJUST_LR_FNS = (None, "original", "match_rms_adamw")
 
@@ -500,8 +499,6 @@ class Muon(torch.optim.Optimizer):
                 "weight_decay": weight_decay,
                 "ns_steps": ns_steps,
                 "adjust_lr_fn": adjust_lr_fn,
-                # plain tuples, so the saved state needs no fme classes
-                _MATRIX_VIEWS: [tuple(view) for view in views],
                 _MUON_FLAG: True,
                 _SPECTRAL_FLAG: False,
             }
@@ -533,6 +530,9 @@ class Muon(torch.optim.Optimizer):
                 }
             )
         super().__init__(param_groups, dict())
+        # Derived from the model, so not optimizer state: aligned with the
+        # Muon group's params, which load_state_dict keeps in order.
+        self._matrix_views = views
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         super().__setstate__(state)
@@ -540,15 +540,6 @@ class Muon(torch.optim.Optimizer):
         for group in self.param_groups:
             if group.get(_MUON_FLAG):
                 group.setdefault("adjust_lr_fn", None)
-
-    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        # The matrix views follow the current model's layers, not the saved
-        # state (which may predate them).
-        views = [group.get(_MATRIX_VIEWS) for group in self.param_groups]
-        super().load_state_dict(state_dict)
-        for group, group_views in zip(self.param_groups, views):
-            if group_views is not None:
-                group[_MATRIX_VIEWS] = group_views
 
     @torch.no_grad()
     def step(self, closure=None):
@@ -572,8 +563,7 @@ class Muon(torch.optim.Optimizer):
         bufs: list[torch.Tensor] = []
         # (original, matrices copy, view) to write back after the update
         write_back: list[tuple[torch.Tensor, torch.Tensor, MatrixView]] = []
-        for p, view_tuple in zip(group["params"], group[_MATRIX_VIEWS], strict=True):
-            view = MatrixView(*view_tuple)
+        for p, view in zip(group["params"], self._matrix_views, strict=True):
             if p.grad is None:
                 continue
             state = self.state[p]
