@@ -1,3 +1,3 @@
-from ._convolution import DiscreteContinuousConvS2
+from ._convolution import DiscreteContinuousConv, DiscreteContinuousConvS2
 
-__all__ = ["DiscreteContinuousConvS2"]
+__all__ = ["DiscreteContinuousConv", "DiscreteContinuousConvS2"]

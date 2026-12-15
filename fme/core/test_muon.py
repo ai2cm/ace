@@ -1,4 +1,5 @@
 import copy
+import logging
 import math
 import pickle
 from typing import Any
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 import torch.nn as nn
+import torch_harmonics.distributed as thd
 
 import fme
 from fme.core import muon as fme_muon
@@ -102,6 +104,104 @@ def test_muon_adamw_names_unmatched_raises():
     model = _ConvNet().to(fme.get_device())
     with pytest.raises(ValueError, match="matched no parameter"):
         _build(model, _muon_config(adamw_names=["W_scale", "not_a_param"]))
+
+
+class _MixedNet(nn.Module):
+    """Layer weights, raw matrices and a MuonWeightParameter."""
+
+    def __init__(self):
+        super().__init__()
+        self.linear = nn.Linear(4, 6)
+        self.conv1d = nn.Conv1d(2, 3, kernel_size=3)
+        self.conv3d = nn.Conv3d(2, 3, kernel_size=1, bias=False)
+        self.grouped_conv = nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False)
+        self.conv_transpose = nn.ConvTranspose2d(4, 6, kernel_size=2, bias=False)
+        self.disco = DiscreteContinuousConvS2(
+            4, 6, in_shape=(8, 16), out_shape=(8, 16), kernel_shape=(3, 3), groups=2
+        )
+        self.custom = MuonWeightParameter(torch.randn(5, 2, 4), dims=((0,), (2,)))
+        self.raw = nn.Parameter(torch.randn(3, 4))
+        self.norm = nn.LayerNorm([2, 3])
+
+
+def _group_names(model: nn.Module, optimization: Optimization) -> set[str]:
+    """Names of the parameters in the Muon groups."""
+    muon, _ = _group_ids(optimization)
+    return {name for name, p in model.named_parameters() if id(p) in muon}
+
+
+def _views(model: nn.Module, optimization: Optimization) -> dict[str, MatrixView]:
+    """The matrix view of each Muon-group parameter, by name."""
+    group = optimization.optimizer.param_groups[0]
+    views = {
+        id(p): MatrixView(*v) for p, v in zip(group["params"], group["matrix_views"])
+    }
+    return {
+        name: views[id(p)] for name, p in model.named_parameters() if id(p) in views
+    }
+
+
+def test_muon_selects_layer_weights_and_muon_weight_parameters():
+    model = _MixedNet().to(fme.get_device())
+    optimization = _build(model, _muon_config())
+    views = _views(model, optimization)
+    assert set(views) == {
+        "linear.weight",
+        "conv1d.weight",
+        "conv3d.weight",
+        "grouped_conv.weight",
+        "conv_transpose.weight",
+        "disco.weight",
+        "custom",
+    }
+    assert views["linear.weight"] == MatrixView((6, 4), (0,), (1,))
+    assert views["grouped_conv.weight"] == MatrixView((2, 3, 2, 3, 3), (1,), (2, 3, 4))
+    # nn.ConvTranspose2d weight is (in, out // groups, k, k)
+    assert views["conv_transpose.weight"] == MatrixView((4, 6, 2, 2), (0,), (1, 2, 3))
+    assert views["disco.weight"].shape[0] == 2
+    assert views["custom"] == MatrixView((5, 2, 4), (0,), (2,))
+
+
+def test_adamw_names_overrides_layer_weight_selection():
+    model = _MixedNet().to(fme.get_device())
+    optimization = _build(model, _muon_config(adamw_names=["conv", "disco", "custom"]))
+    assert _group_names(model, optimization) == {"linear.weight"}
+
+
+def test_muon_logs_parameter_split(caplog):
+    model = _MixedNet().to(fme.get_device())
+    with caplog.at_level(logging.INFO):
+        _build(model, _muon_config())
+    assert "7 Muon, 0 spectral Muon, 6 AdamW parameters" in caplog.text
+    assert "['0.raw', '0.norm.weight', '0.norm.bias']" in caplog.text
+
+
+def test_torch_harmonics_disco_routes_to_muon_by_module_type():
+    """Distributed DISCO convolutions (torch-harmonics, plain nn.Parameter
+    weights) are selected by module type, grouped like fme's DISCO."""
+    for conv_type in (
+        thd.DistributedDiscreteContinuousConvS2,
+        thd.DistributedDiscreteContinuousConvTransposeS2,
+    ):
+        conv = conv_type(
+            4, 6, in_shape=(8, 16), out_shape=(8, 16), kernel_shape=(3, 3), groups=2
+        ).to(fme.get_device())
+        optimization = _build(conv, _muon_config())
+        assert _views(conv, optimization) == {
+            "weight": MatrixView((2, 3, 2, conv.weight.shape[2]), (1,), (2, 3))
+        }
+
+
+def test_muon_warns_when_only_raw_matrices():
+    """A model whose matrices are all raw parameters gets no Muon updates
+    except its spectral weights, which is unexpected."""
+    model = nn.Module()
+    model.raw = nn.Parameter(torch.randn(3, 4))
+    model.spectral = SpectralFilterParameter(
+        torch.randn(3, 3, 2, 2), in_dim=0, out_dim=1
+    )
+    with pytest.warns(UserWarning, match="MuonWeightParameter"):
+        _build(model.to(fme.get_device()), _muon_config())
 
 
 def test_muon_state_with_swapped_members_raises():
@@ -225,28 +325,22 @@ def _conv_layers():
 
 @pytest.mark.parametrize("name", list(_conv_layers()))
 def test_grouped_layer_orthogonalizes_each_group(name: str):
-    """A grouped layer's weight with its folded_groups_view gets the Muon
-    update of each block of shape[0] // groups rows (output channels for Conv
-    and DISCO, input channels for ConvTranspose); groups=1 is the plain
-    (shape[0], -1) update."""
+    """A grouped layer's weight gets the Muon update of each block of
+    shape[0] // groups rows (output channels for Conv and DISCO, input
+    channels for ConvTranspose); groups=1 is the plain (shape[0], -1) update."""
     torch.manual_seed(0)
     layer = _conv_layers()[name].to(fme.get_device())
     groups = layer.groups
     weight = layer.weight.detach().clone()
     blocks = [nn.Parameter(block.clone()) for block in weight.chunk(groups)]
-    optimizer = Muon(
-        [layer.weight],
-        [],
-        lr=0.02,
-        muon_views=[folded_groups_view(weight.shape, groups)],
-    )
+    optimization = _build(layer, _muon_config(kwargs={"adamw_lr": 1e-3}))
     blocks_optimizer = Muon(blocks, [], lr=0.02)
     for _ in range(3):
         grad = torch.randn_like(weight)
         layer.weight.grad = grad.clone()
         for block, block_grad in zip(blocks, grad.chunk(groups)):
             block.grad = block_grad.clone()
-        optimizer.step()
+        optimization.optimizer.step()
         blocks_optimizer.step()
     torch.testing.assert_close(layer.weight.detach(), torch.cat(blocks).detach())
 

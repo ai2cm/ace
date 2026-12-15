@@ -16,8 +16,9 @@ class MuonWeightParameter(torch.nn.Parameter):
     convolution kernel ``(out, in, k, k)`` with ``dims=((0,), (1, 2, 3))`` is
     one ``(out, in * k * k)`` matrix.
 
-    Layers use this class for a weight that Muon should not flatten to the
-    default ``(shape[0], -1)`` matrix.
+    Layers whose weight is not an ``nn.Linear``/``nn.Conv`` weight use this
+    class to have Muon update it; other parameters of such layers go to
+    AdamW.
 
     The dims survive ``copy.deepcopy``, pickling, ``load_state_dict`` and
     ``Module.to``. Like any parameter, tensor operations on it return plain
