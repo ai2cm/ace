@@ -3,8 +3,9 @@
 The functional Muon update is copied from PyTorch v2.10.0 [*] so ace needs
 neither torch >= 2.9 nor a private torch import. ``torch.optim.Muon`` would
 not fit anyway: it rejects ``ndim != 2`` parameters (conv kernels are 4D)
-and has no AdamW group. The ``Muon`` class applies the update to
-``(shape[0], -1)`` views of each parameter and carries the AdamW group.
+and has no AdamW group. The ``Muon`` class applies the update to each
+parameter viewed as a batch of matrices (a :class:`MatrixView`, by default
+the ``(shape[0], -1)`` flattening) and carries the AdamW group.
 
 [*] https://github.com/pytorch/pytorch/blob/v2.10.0/torch/optim/_muon.py
 """

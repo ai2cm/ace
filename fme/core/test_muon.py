@@ -1119,6 +1119,18 @@ def test_adam_keeps_foreach_default_with_spectral_parameters(optimizer_type):
 
 
 @pytest.mark.parametrize("optimizer_type", ["Adam", "AdamW"])
+def test_adam_keeps_foreach_default_with_muon_weight_parameters(optimizer_type):
+    """A MuonWeightParameter is a Parameter subclass too, so the build restores
+    the foreach default for it."""
+    model = nn.Module()
+    model.weight = MuonWeightParameter(torch.randn(5, 2, 4), dims=((0,), (2,)))
+    model = model.to(fme.get_device())
+    optimization = _build(model, OptimizationConfig(optimizer_type=optimizer_type))
+    expected = fme.get_device().type == "cuda"
+    assert optimization.optimizer.defaults["foreach"] is expected
+
+
+@pytest.mark.parametrize("optimizer_type", ["Adam", "AdamW"])
 def test_adam_resume_keeps_fresh_foreach(optimizer_type):
     """A checkpoint saved without the foreach default (e.g. before spectral
     weights were tagged) must not switch a resumed run back to torch's
