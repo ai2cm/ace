@@ -5,8 +5,9 @@
 # evaluator-config-1pct-ic0001-40yr-paper.yaml (branch exper/2026-12-01-SamudrACE2).
 # Initial condition: that evaluator's merged state at 0001-01-06, one netCDF file per realm,
 # built by scripts/data_process/create_coupled_ic.py from the same stores in the same merge
-# order (coupled-ocean over ocean-5daily; coupled-atmosphere over atmosphere-land) and
-# uploaded to GCS (the job copies each file locally before opening it).
+# order (coupled-ocean over ocean-5daily; coupled-atmosphere over atmosphere-land),
+# uploaded to gs://vcm-ml-intermediate/2026-12-15-om4-1pctco2-1deg-coupled-ic/ and copied
+# to the Weka path below by scripts/data_process/gcs_to_weka.sh (Beaker 01M9XXP75DXFY7D74MF4D4VR71).
 # Forcing: the evaluator's merged stores. The ocean merge supplies areacello (ocean-5daily)
 # and sea_surface_fraction (both stores), so ocean global means use areacello x
 # sea_surface_fraction weights.
@@ -22,10 +23,10 @@ logging:
   entity: ai2cm
 initial_condition:
   ocean:
-    path: gs://vcm-ml-intermediate/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_ocean_ic.nc
+    path: /climate-default/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_ocean_ic.nc
     engine: netcdf4
   atmosphere:
-    path: gs://vcm-ml-intermediate/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_atmosphere_ic.nc
+    path: /climate-default/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_atmosphere_ic.nc
     engine: netcdf4
   start_indices:
     times:
