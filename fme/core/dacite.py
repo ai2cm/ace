@@ -217,6 +217,16 @@ def from_dict(data_class: type[T], data: Any, config: Config | None = None) -> T
     )
     if len(tagged_unions) == 0:
         return dacite.from_dict(data_class=data_class, data=data, config=config)
+    for union, options in tagged_unions:
+        for option in options:
+            if option.data_class in config.type_hooks:
+                # dacite would re-apply the hook to the instance the dispatch
+                # hook already built, failing with an opaque UnionMatchError.
+                raise ValueError(
+                    f"type_hooks entry for {option.data_class.__name__} is not "
+                    f"supported because it is an option of tagged union {union}; "
+                    "register the hook on the union instead"
+                )
     type_hooks: dict[Any, Callable[[Any], Any]] = {}
     dispatch_config = dataclasses.replace(config, type_hooks=type_hooks)
     for union, options in tagged_unions:

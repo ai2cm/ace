@@ -1,9 +1,9 @@
 import pathlib
 
-import dacite
 import yaml
 
 import fme
+from fme.core import dacite
 from fme.coupled.inference.evaluator import (
     InferenceEvaluatorConfig as CoupledInferenceEvaluatorConfig,
 )

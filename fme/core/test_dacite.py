@@ -166,3 +166,31 @@ def test_caller_type_hooks_take_precedence():
     )
     parent = dacite.from_dict(_Parent, {"child": {"type": "b"}}, config=config)
     assert parent.child is hooked
+
+
+def test_caller_type_hook_on_tagged_option_raises():
+    config = dacite.Config(strict=True, type_hooks={_ChildB: lambda data: data})
+    with pytest.raises(ValueError, match="register the hook on the union"):
+        dacite.from_dict(_Parent, {"child": {"type": "b"}}, config=config)
+
+
+@dataclasses.dataclass
+class _SharedTagA:
+    type: Literal["shared"]
+
+
+@dataclasses.dataclass
+class _SharedTagB:
+    type: Literal["shared", "b"]
+
+
+@dataclasses.dataclass
+class _SharedTagParent:
+    child: _SharedTagA | _SharedTagB
+
+
+def test_tag_matching_two_options_raises():
+    with pytest.raises(dacite.TaggedUnionError, match="ambiguous"):
+        _load(_SharedTagParent, {"child": {"type": "shared"}})
+    parent = _load(_SharedTagParent, {"child": {"type": "b"}})
+    assert parent.child == _SharedTagB(type="b")
