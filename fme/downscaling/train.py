@@ -7,10 +7,10 @@ import shutil
 import time
 import uuid
 
-import dacite
 import torch
 import yaml
 
+from fme.core import dacite
 from fme.core.cli import prepare_directory, remove_stale_tmp_checkpoints
 from fme.core.dicts import to_flat_dict
 from fme.core.distributed import Distributed

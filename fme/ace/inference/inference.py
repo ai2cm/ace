@@ -7,7 +7,6 @@ from collections.abc import Mapping, Sequence
 from typing import Literal
 
 import cftime
-import dacite
 import numpy as np
 import numpy.typing as npt
 import torch
@@ -35,6 +34,7 @@ from fme.ace.stepper import (
     load_stepper_config_with_override,
 )
 from fme.ace.stepper.single_module import StepperConfig
+from fme.core import dacite
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import is_local, makedirs, open_dataset_via_inter_filesystem_copy
 from fme.core.dataset.data_typing import VariableMetadata

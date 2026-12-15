@@ -2,9 +2,9 @@ import dataclasses
 from collections.abc import Mapping
 from typing import Any, Literal
 
-import dacite
 import torch
 
+from fme.core import dacite
 from fme.core.device import get_device
 from fme.core.distributed import Distributed
 from fme.core.loss import LossConfig

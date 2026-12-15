@@ -32,9 +32,9 @@ Example config (moe_config.yaml):
 import argparse
 from typing import cast
 
-import dacite
 import yaml
 
+from fme.core import dacite
 from fme.core.device import get_device
 from fme.downscaling.models import CheckpointModelConfig
 from fme.downscaling.modules.physicsnemo_unets_v2.group_norm import apex_available

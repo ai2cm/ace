@@ -1,9 +1,8 @@
 import argparse
 
-import dacite
-import dacite.exceptions
 import yaml
 
+from fme.core import dacite
 from fme.core.config import update_dict_with_dotlist
 from fme.core.distributed.distributed import Distributed
 from fme.coupled.inference.evaluator import InferenceEvaluatorConfig

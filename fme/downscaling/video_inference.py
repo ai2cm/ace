@@ -19,12 +19,12 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import dacite
 import numpy as np
 import torch
 import xarray as xr
 import yaml
 
+from fme.core import dacite
 from fme.core.cli import prepare_directory
 from fme.core.distributed import Distributed
 from fme.core.ema import EMATracker

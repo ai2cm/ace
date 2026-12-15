@@ -3,7 +3,6 @@ import datetime
 import logging
 from typing import Literal
 
-import dacite
 import numpy as np
 import pytest
 import torch
@@ -47,6 +46,7 @@ from fme.ace.registry.hpx import (
     UNetEncoderConfig,
 )
 from fme.ace.stepper import StepperConfig
+from fme.core import dacite
 from fme.core.coordinates import HEALPixCoordinates, HybridSigmaPressureCoordinate
 from fme.core.dataset_info import DatasetInfo
 from fme.core.device import get_device

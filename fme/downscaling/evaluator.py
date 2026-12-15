@@ -2,10 +2,10 @@ import argparse
 import dataclasses
 import logging
 
-import dacite
 import torch
 import yaml
 
+from fme.core import dacite
 from fme.core.cli import prepare_directory
 from fme.core.distributed import Distributed
 from fme.core.generics.trainer import count_parameters

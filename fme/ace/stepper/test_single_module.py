@@ -11,7 +11,6 @@ from typing import Literal
 from unittest.mock import patch
 
 import cftime
-import dacite
 import numpy as np
 import pytest
 import torch
@@ -56,7 +55,7 @@ from fme.ace.stepper.time_length_probabilities import (
     TimeLengthSchedule,
 )
 from fme.ace.testing import DimSizes, get_batch_data, save_stepper_checkpoint
-from fme.core import AtmosphereData
+from fme.core import AtmosphereData, dacite
 from fme.core.benchmark.memory import benchmark_memory
 from fme.core.coordinates import (
     DepthCoordinate,

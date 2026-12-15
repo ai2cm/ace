@@ -1,8 +1,8 @@
-import dacite
 import pytest
 import torch
 
 import fme
+from fme.core import dacite
 from fme.core.spatial_masking import StaticSpatialMasking, StaticSpatialMaskingConfig
 from fme.core.vertical_names import parse_vertical_varname
 

@@ -1,14 +1,13 @@
 import argparse
 import logging
 
-import dacite
-import dacite.exceptions
 import yaml
 
 from fme.ace.inference.evaluator import InferenceEvaluatorConfig
 from fme.ace.inference.inference import InferenceConfig
 from fme.ace.stepper.single_module import StepperConfig
 from fme.ace.train.train_config import TrainConfig
+from fme.core import dacite
 from fme.core.config import update_dict_with_dotlist
 from fme.core.distributed.distributed import Distributed
 
@@ -48,7 +47,7 @@ def main(args):
                 data=config_data,
                 config=dacite.Config(strict=True),
             )
-        except dacite.exceptions.UnionMatchError as err:
+        except dacite.UnionMatchError as err:
             if "checkpoint_path" not in config_data["stepper"]:
                 dacite.from_dict(
                     data_class=StepperConfig,

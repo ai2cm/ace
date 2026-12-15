@@ -1,9 +1,9 @@
 import os
 
-import dacite
 import pytest
 import yaml
 
+from fme.core import dacite
 from fme.core.disk_metric_logger import read_metrics
 from fme.core.logging_utils import LoggingConfig
 from fme.core.testing.wandb import mock_wandb

@@ -6,8 +6,6 @@ import pathlib
 from collections.abc import Callable, Generator, Mapping
 from typing import Any, Literal, cast
 
-import dacite
-import dacite.exceptions
 import torch
 import xarray as xr
 from torch import nn
@@ -25,6 +23,7 @@ from fme.ace.stepper.parameter_init import (
     null_weights_and_history,
 )
 from fme.ace.stepper.time_length_probabilities import TimeLength, TimeLengthSchedule
+from fme.core import dacite
 from fme.core.coordinates import SerializableVerticalCoordinate, VerticalCoordinate
 from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig
 from fme.core.corrector.loss_config import CorrectorLossConfig
@@ -681,7 +680,7 @@ class StepperConfig:
             return legacy_config.to_stepper_config(
                 normalizer=normalizer, loss_normalizer=loss_normalizer
             )
-        except (dacite.exceptions.DaciteError, KeyError):
+        except (dacite.DaciteError, KeyError):
             state = cls.remove_deprecated_keys(state["config"])
             return dacite.from_dict(
                 data_class=cls, data=state, config=dacite.Config(strict=True)
@@ -1463,7 +1462,7 @@ class Stepper:
                 # SingleModuleStep inside MultiCallStep
                 "wrapped_step": {"module": state["module"]}
             }
-        except dacite.exceptions.DaciteError:
+        except dacite.DaciteError:
             config = StepperConfig.from_stepper_state(state)
             dataset_info = DatasetInfo.from_state(state["dataset_info"])
         training_history = TrainingHistory.from_state(state.get("training_history", []))

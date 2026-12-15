@@ -5,11 +5,10 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Literal, TypeVar
 
-import dacite
 import numpy as np
 import torch
 
-from fme.core import metrics
+from fme.core import dacite, metrics
 from fme.core.constants import EARTH_RADIUS, GRAVITY
 from fme.core.dataset_info_errors import MissingDatasetInfo
 from fme.core.derived_variables import compute_derived_quantities

@@ -2,11 +2,11 @@ import dataclasses
 import logging
 from dataclasses import dataclass, field
 
-import dacite
 import numpy as np
 import torch
 import yaml
 
+from fme.core import dacite
 from fme.core.cli import prepare_directory
 from fme.core.generics.trainer import count_parameters
 from fme.core.logging_utils import LoggingConfig

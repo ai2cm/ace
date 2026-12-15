@@ -3,8 +3,7 @@ import dataclasses
 from collections.abc import Mapping
 from typing import Any, Protocol, Self, final
 
-import dacite
-
+from fme.core import dacite
 from fme.core.corrector.output import CorrectorOutput, build_corrector_diagnostics
 from fme.core.corrector.state import CorrectorState
 from fme.core.dataset_info import DatasetInfo

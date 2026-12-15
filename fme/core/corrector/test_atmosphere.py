@@ -2,12 +2,11 @@ import dataclasses
 import datetime
 from collections.abc import Callable
 
-import dacite
 import numpy as np
 import pytest
 import torch
 
-from fme.core import AtmosphereData, metrics
+from fme.core import AtmosphereData, dacite, metrics
 from fme.core.coordinates import HybridSigmaPressureCoordinate
 from fme.core.derived_variables import total_water_path_budget_residual
 from fme.core.gridded_ops import GriddedOperations, HEALPixOperations, LatLonOperations

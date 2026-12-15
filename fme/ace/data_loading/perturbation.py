@@ -5,10 +5,10 @@ from collections.abc import Callable, Mapping
 # we use Type to distinguish from type attr of PerturbationSelector
 from typing import Any, ClassVar, Type  # noqa: UP035
 
-import dacite
 import numpy as np
 import torch
 
+from fme.core import dacite
 from fme.core.registry.registry import Registry
 
 
