@@ -139,7 +139,8 @@ class _Case:
             MuonWeightParameter nor a SpectralFilterParameter (all AdamW).
         to_adamw: Substrings naming every parameter that the former ndim >= 2
             rule with STANDARD_ADAMW_NAMES put on Muon and that now goes to
-            AdamW with no adamw_names.
+            AdamW with no adamw_names (raw matrices, and weights whose Muon
+            matrices are vectors).
         to_muon: Substrings naming every parameter that the former rule with
             STANDARD_ADAMW_NAMES put on AdamW and that now goes to Muon with
             no adamw_names (as it did under the former rule with no
@@ -278,13 +279,16 @@ CASES = {
         "FCN3",
         {},
         raw_matrices=(),
-        # grouped DISCO encoder/decoders and the depthwise layer_scale conv
-        regrouped=(
-            "aux_encoder.conv.weight",
+        # vector matrices: the depthwise 1x1 layer_scale conv is (1, 1)
+        # matrices, and the DISCO decoders here have groups == out_chans, so
+        # one row per group
+        to_adamw=(
+            "layer_scale.weight",
             "atmo_decoder.conv.weight",
             "surf_decoder.conv.weight",
-            "layer_scale.weight",
         ),
+        # grouped DISCO encoder
+        regrouped=("aux_encoder.conv.weight",),
         build=_fcn3,
     ),
     "downscaling_song_unet": _Case(
@@ -332,6 +336,21 @@ def _groups(
     return {name: group[id(p)] for name, p in named_parameters}
 
 
+def _former_groups(module: nn.Module, adamw_names: tuple[str, ...]) -> dict[str, str]:
+    """The former rule: adamw_names to AdamW, then spectral filter weights to
+    spectral Muon, other ndim >= 2 parameters to Muon, the rest to AdamW."""
+    group = {}
+    for n, p in module.named_parameters():
+        name = f"0.{n}"
+        if any(pattern in name for pattern in adamw_names):
+            group[name] = "adamw"
+        elif isinstance(p, SpectralFilterParameter):
+            group[name] = "spectral"
+        else:
+            group[name] = "muon" if p.ndim >= 2 else "adamw"
+    return group
+
+
 @pytest.mark.parametrize("name", list(CASES))
 def test_raw_matrices_are_known(name: str):
     """Every ndim >= 2 parameter is a layer weight, a MuonWeightParameter, a
@@ -366,8 +385,7 @@ def test_split_matches_former_rule_with_standard_adamw_names(name: str):
     standard = tuple(p for p in STANDARD_ADAMW_NAMES if _matching(names, (p,)))
     weight_groups = _muon_weight_groups([module])
     new = _groups(module, (), weight_groups)
-    former_weight_groups = {id(p): 1 for p in module.parameters() if p.ndim >= 2}
-    old = _groups(module, standard, former_weight_groups)
+    old = _former_groups(module, standard)
     changed = {n for n in names if new[n] != old[n]}
     to_adamw = {n for n in changed if new[n] == "adamw"}
     assert to_adamw == _matching(names, case.to_adamw)
@@ -377,7 +395,6 @@ def test_split_matches_former_rule_with_standard_adamw_names(name: str):
     regrouped = {
         f"0.{n}"
         for n, p in module.named_parameters()
-        if weight_groups.get(id(p), 1) > 1
+        if weight_groups.get(id(p), 1) > 1 and new[f"0.{n}"] == "muon"
     }
     assert regrouped == _matching(names, case.regrouped)
-    assert all(new[n] == "muon" for n in regrouped)

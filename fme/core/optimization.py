@@ -2,6 +2,7 @@ import contextlib
 import dataclasses
 import itertools
 import logging
+import math
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeAlias
@@ -15,7 +16,12 @@ from fme.core.device import get_device
 from fme.core.disco import DiscreteContinuousConv
 from fme.core.generics.optimization import OptimizationABC
 from fme.core.muon import ADJUST_LR_FNS as MUON_ADJUST_LR_FNS
-from fme.core.muon import Muon, check_muon_state_dict_compatible, folded_groups_view
+from fme.core.muon import (
+    MatrixView,
+    Muon,
+    check_muon_state_dict_compatible,
+    folded_groups_view,
+)
 from fme.core.muon_weight_parameter import MuonWeightParameter
 from fme.core.scheduler import LRScheduler, SchedulerConfig, SequentialSchedulerConfig
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
@@ -131,6 +137,28 @@ def _muon_weight_groups(modules: Iterable[nn.Module]) -> dict[int, int]:
     return groups
 
 
+def _muon_view(
+    param: torch.nn.Parameter, muon_weight_groups: Mapping[int, int]
+) -> MatrixView | None:
+    """The matrix view of a parameter Muon selects by type, else None.
+
+    A :class:`MuonWeightParameter`'s declared dims win over the folded-groups
+    view of the layer holding it.
+    """
+    if isinstance(param, MuonWeightParameter):
+        return MatrixView(tuple(param.shape), param.row_dims, param.col_dims)
+    if id(param) in muon_weight_groups:
+        return folded_groups_view(param.shape, muon_weight_groups[id(param)])
+    return None
+
+
+def _is_vector_view(view: MatrixView) -> bool:
+    """Whether each matrix of ``view`` has a single row or column."""
+    return any(
+        math.prod(view.shape[d] for d in dims) == 1 for dims in (view.rows, view.cols)
+    )
+
+
 def _split_muon_parameters(
     named_parameters: Iterable[tuple[str, torch.nn.Parameter]],
     adamw_names: Sequence[str],
@@ -146,7 +174,9 @@ def _split_muon_parameters(
     Of the rest, :class:`SpectralFilterParameter` instances go to spectral
     Muon; :class:`MuonWeightParameter` instances and parameters whose id
     is a key of ``muon_weight_groups`` (see :func:`_muon_weight_groups`) go
-    to Muon; all others go to AdamW.
+    to Muon, unless each of their matrices (see :func:`_muon_view`) is a
+    vector (one row or one column), which Muon's orthogonalization would
+    only normalize; all others go to AdamW.
 
     Raises:
         ValueError: If an entry of ``adamw_names`` matches no parameter name.
@@ -155,19 +185,20 @@ def _split_muon_parameters(
     spectral_params: list[SpectralFilterParameter] = []
     adamw_params: list[torch.nn.Parameter] = []
     adamw_matrix_names: list[str] = []
+    vector_names: list[str] = []
     unmatched = set(adamw_names)
     for name, param in named_parameters:
         matches = {pattern for pattern in adamw_names if pattern in name}
         unmatched -= matches
+        view = None if matches else _muon_view(param, muon_weight_groups or {})
         if not matches and isinstance(param, SpectralFilterParameter):
             spectral_params.append(param)
-        elif not matches and (
-            isinstance(param, MuonWeightParameter)
-            or id(param) in (muon_weight_groups or {})
-        ):
+        elif view is not None and not _is_vector_view(view):
             muon_params.append(param)
         else:
             adamw_params.append(param)
+            if view is not None:
+                vector_names.append(name)
             if param.ndim >= 2:
                 adamw_matrix_names.append(name)
     if unmatched:
@@ -184,6 +215,11 @@ def _split_muon_parameters(
         logging.info(
             f"Parameters with ndim >= 2 updated with AdamW: {adamw_matrix_names}"
         )
+        if vector_names:
+            logging.info(
+                "Of these, layer weights or MuonWeightParameters whose Muon "
+                f"matrices would be vectors (one row or column): {vector_names}"
+            )
         if len(muon_params) == 0:
             warnings.warn(
                 "Muon updates no Linear/Conv weights: every matrix parameter "
@@ -232,12 +268,7 @@ def _build_optimizer(
             adamw_params,
             lr=lr,
             spectral_params=spectral_params,
-            muon_views=[
-                None
-                if id(p) not in muon_weight_groups
-                else folded_groups_view(p.shape, muon_weight_groups[id(p)])
-                for p in muon_params
-            ],
+            muon_views=[_muon_view(p, muon_weight_groups) for p in muon_params],
             **kwargs,
         )
     parameters = [param for _, param in named_parameters]
@@ -484,12 +515,14 @@ class OptimizationConfig:
         optimizer_type: The type of optimizer to use. ``"Muon"`` updates the
             ``weight`` of each ``nn.Linear``, ``nn.Conv1d/2d/3d``,
             ``nn.ConvTranspose1d/2d/3d`` and DISCO convolution module (fme's
-            and ``fme.core.sht.DistributedDiscreteContinuousConvS2``; kernels are
-            flattened to ``(shape[0], -1)``, per group for grouped
+            and ``fme.core.sht.DistributedDiscreteContinuousConvS2``; kernels
+            are flattened to ``(shape[0], -1)``, per group for grouped
             convolutions) and each
             :class:`fme.core.muon_weight_parameter.MuonWeightParameter`
-            (a batch of matrices given by its dims) with
-            Muon's orthogonalized momentum. Spectral filter weights
+            (a batch of matrices given by its dims, also when it is such a
+            layer's weight) with Muon's orthogonalized momentum, unless each
+            of its matrices is a vector (one row or column, e.g. a depthwise
+            convolution or ``nn.Linear(1, n)``). Spectral filter weights
             (:class:`fme.core.spectral_filter_parameter.SpectralFilterParameter`,
             used by the SFNO implementations) get a second Muon group, which
             orthogonalizes each spectral mode's complex channel matrix

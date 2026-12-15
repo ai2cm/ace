@@ -32,6 +32,7 @@ from fme.core.sht import (
 
 from fme.ace.models.makani_fcn3.utils import comm
 from fme.ace.models.makani_fcn3.utils.distributed import dist as makani_dist
+from fme.core.muon_weight_parameter import MuonWeightParameter
 
 
 class DistributedRealFFT2(nn.Module):
@@ -223,6 +224,19 @@ class _DistMatmulHelper(torch.autograd.Function):
         return grad_input, grad_weight, grad_bias, None, None
 
 
+def _matmul_weight(
+    data: torch.Tensor, dims: tuple[tuple[int, ...], tuple[int, ...]], sharded: bool
+) -> nn.Parameter:
+    """A DistributedMatmul weight, which Muon updates as one matrix unless it
+    is sharded over model ranks: Muon would orthogonalize each rank's shard
+    separately, making the update depend on the rank count, so a sharded
+    weight stays a plain parameter (AdamW).
+    """
+    if sharded:
+        return nn.Parameter(data)
+    return MuonWeightParameter(data, dims=dims)
+
+
 class DistributedMatmul(nn.Module):
     def __init__(
         self,
@@ -254,8 +268,13 @@ class DistributedMatmul(nn.Module):
         out_dim_local = out_dim // comm_out_size
 
         # parameters
+        sharded = comm_inp_size > 1 or comm_out_size > 1
         if input_format == "nchw":
-            self.weight = nn.Parameter(torch.ones(out_dim_local, inp_dim_local, 1, 1))
+            self.weight = _matmul_weight(
+                torch.ones(out_dim_local, inp_dim_local, 1, 1),
+                dims=((0,), (1, 2, 3)),
+                sharded=sharded,
+            )
             self.weight.is_shared_mp = ["spatial"]
             self.weight.sharded_dims_mp = [
                 self.comm_out_name,
@@ -265,7 +284,11 @@ class DistributedMatmul(nn.Module):
             ]
             self.matmul_handle = F.conv2d
         elif input_format == "traditional":
-            self.weight = nn.Parameter(torch.ones(out_dim_local, inp_dim_local))
+            self.weight = _matmul_weight(
+                torch.ones(out_dim_local, inp_dim_local),
+                dims=((0,), (1,)),
+                sharded=sharded,
+            )
             self.weight.sharded_dims_mp = [self.comm_out_name, self.comm_inp_name]
             self.matmul_handle = F.linear
         else:

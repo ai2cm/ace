@@ -188,6 +188,51 @@ def test_distributed_disco_routes_to_muon_by_module_type():
     }
 
 
+def test_muon_weight_parameter_dims_override_layer_view():
+    """A layer weight that is a MuonWeightParameter uses its declared dims,
+    not the folded-groups view inferred from the layer."""
+    conv = nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False)
+    conv.weight = MuonWeightParameter(conv.weight.detach(), dims=((0,), (1, 2, 3)))
+    optimization = _build(conv.to(fme.get_device()), _muon_config())
+    assert _views(conv, optimization) == {
+        "weight": MatrixView((6, 2, 3, 3), (0,), (1, 2, 3))
+    }
+
+
+def _vector_layers() -> dict[str, nn.Module]:
+    custom = nn.Module()
+    custom.weight = MuonWeightParameter(torch.randn(5, 2, 1), dims=((0,), (2,)))
+    return {
+        "depthwise_1x1": nn.Conv2d(4, 4, kernel_size=1, groups=4),
+        "depthwise_3x3": nn.Conv2d(4, 4, kernel_size=3, groups=4),
+        "linear_in_1": nn.Linear(1, 5),
+        "linear_out_1": nn.Linear(5, 1),
+        "muon_weight_parameter": custom,
+    }
+
+
+@pytest.mark.parametrize("name", list(_vector_layers()))
+def test_vector_matrices_go_to_adamw(name: str, caplog):
+    """A weight whose Muon matrices each have one row or column goes to
+    AdamW, since orthogonalizing a vector only normalizes it."""
+    layer = _vector_layers()[name].to(fme.get_device())
+    model = nn.ModuleDict({"layer": layer, "linear": nn.Linear(4, 6)})
+    with caplog.at_level(logging.INFO):
+        optimization = _build(model, _muon_config())
+    assert _group_names(model, optimization) == {"linear.weight"}
+    assert "matrices would be vectors (one row or column): ['0.layer.weight']" in (
+        caplog.text
+    )
+
+
+def test_grouped_conv_with_matrix_blocks_stays_on_muon():
+    conv = nn.Conv2d(4, 6, kernel_size=1, groups=2, bias=False)
+    optimization = _build(conv.to(fme.get_device()), _muon_config())
+    assert _views(conv, optimization) == {
+        "weight": MatrixView((2, 3, 2, 1, 1), (1,), (2, 3, 4))
+    }
+
+
 def test_muon_warns_when_only_raw_matrices():
     """A model whose matrices are all raw parameters gets no Muon updates
     except its spectral weights, which is unexpected."""
