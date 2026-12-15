@@ -1,0 +1,13 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
+
+# SamudrACE2 jointpairs o2a2rs0 (wandb ai2cm/ace-samudra-coupled-cm4/p40e5561), best_inference_ckpt: the X6
+# piC200-1pct140 runs (ace exper/2026-11-24-x6-piC200-1pct140) redone with this checkpoint. From the repo root:
+#   WANDB_USERNAME=elynnwu ./job_runner/inference.sh configs/experiments/SamudrACE2/coupled piC200_1pct140
+# 200 yr piControl from 0151-01-06, then 140 yr 1%/yr CO2; 17 segments x 20 yr.
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_piC200-1pct140|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-12-15-samudrace2-piC200-1pct140|||jupiter+titan||||1|17
+
+# Own-state 1pctCO2 ramps from the run above's restarts at 0291/0311/0331-01-06 (end of its segments 0271/0291/0311),
+# 140 yr each, 7 segments x 20 yr. Held until those restarts exist; then held_ -> run_.
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|held_inf_1pct-own-ic0291|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-12-15-samudrace2-1pct-own-ic0291|||jupiter+titan||||1|7
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|held_inf_1pct-own-ic0311|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-12-15-samudrace2-1pct-own-ic0311|||jupiter+titan||||1|7
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|held_inf_1pct-own-ic0331|best_inference_ckpt|urgent|--min-runtime 8h|experiment_dir=gs://vcm-ml-experiments/elynnwu/2026-12-15-samudrace2-1pct-own-ic0331|||jupiter+titan||||1|7
