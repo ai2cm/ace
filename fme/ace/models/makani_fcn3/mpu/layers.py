@@ -224,19 +224,6 @@ class _DistMatmulHelper(torch.autograd.Function):
         return grad_input, grad_weight, grad_bias, None, None
 
 
-def _matmul_weight(
-    data: torch.Tensor, dims: tuple[tuple[int, ...], tuple[int, ...]], sharded: bool
-) -> nn.Parameter:
-    """A DistributedMatmul weight, which Muon updates as one matrix unless it
-    is sharded over model ranks: Muon would orthogonalize each rank's shard
-    separately, making the update depend on the rank count, so a sharded
-    weight stays a plain parameter (AdamW).
-    """
-    if sharded:
-        return nn.Parameter(data)
-    return MuonWeightParameter(data, dims=dims)
-
-
 class DistributedMatmul(nn.Module):
     def __init__(
         self,
@@ -263,17 +250,28 @@ class DistributedMatmul(nn.Module):
             out_dim % comm_out_size == 0
         ), f"Error, the size of output feature dim ({out_dim}) has to be evenly divisible by the output feature comm dim ({comm_out_size})"
 
+        if comm_inp_size > 1 or comm_out_size > 1:
+            raise NotImplementedError(
+                "DistributedMatmul does not support feature-parallel sharding "
+                f"(comm sizes {comm_inp_name}={comm_inp_size}, "
+                f"{comm_out_name}={comm_out_size}); fme's makani comm stub's "
+                "get_size always returns 1. A sharded weight would be "
+                "orthogonalized per shard by the Muon optimizer "
+                "(fme.core.muon) instead of as the full matrix, making updates "
+                "depend on the number of ranks. Supporting sharding requires "
+                "Muon to orthogonalize the full matrix (e.g. gather the shards "
+                "before Newton-Schulz) before this check can be removed."
+            )
+
         # compute reduced dims
         inp_dim_local = inp_dim // comm_inp_size
         out_dim_local = out_dim // comm_out_size
 
         # parameters
-        sharded = comm_inp_size > 1 or comm_out_size > 1
         if input_format == "nchw":
-            self.weight = _matmul_weight(
+            self.weight = MuonWeightParameter(
                 torch.ones(out_dim_local, inp_dim_local, 1, 1),
                 dims=((0,), (1, 2, 3)),
-                sharded=sharded,
             )
             self.weight.is_shared_mp = ["spatial"]
             self.weight.sharded_dims_mp = [
@@ -284,10 +282,8 @@ class DistributedMatmul(nn.Module):
             ]
             self.matmul_handle = F.conv2d
         elif input_format == "traditional":
-            self.weight = _matmul_weight(
-                torch.ones(out_dim_local, inp_dim_local),
-                dims=((0,), (1,)),
-                sharded=sharded,
+            self.weight = MuonWeightParameter(
+                torch.ones(out_dim_local, inp_dim_local), dims=((0,), (1,))
             )
             self.weight.sharded_dims_mp = [self.comm_out_name, self.comm_inp_name]
             self.matmul_handle = F.linear
