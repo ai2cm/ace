@@ -602,7 +602,8 @@ def test_train_and_inference(tmp_path, loss_atmos_n_steps, crps_training: bool):
         )
 
 
-_PER_COMPONENT_OPTIMIZATION_YAML = """component_optimization:
+_PER_COMPONENT_OPTIMIZATION_YAML = """optimization:
+  type: per_component
   atmosphere:
     optimizer_type: AdamW
     lr: 0.0001
@@ -806,7 +807,8 @@ def test_train_per_component_lr_schedules(
     ocean_each_iteration: bool,
 ):
     optimization_yaml = (
-        "component_optimization:\n"
+        "optimization:\n"
+        "  type: per_component\n"
         "  atmosphere:\n"
         f"    lr: {_ATMOSPHERE_LR:.6f}\n"
         f"    scheduler: {_scheduler_yaml(atmosphere, atmosphere_each_iteration)}\n"

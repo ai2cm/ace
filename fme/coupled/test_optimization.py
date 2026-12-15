@@ -50,6 +50,7 @@ def _params(modules: nn.ModuleList) -> list[torch.Tensor]:
 def test_shared_fields_must_agree():
     with pytest.raises(ValueError, match="use_gradient_accumulation must agree"):
         ComponentOptimizationConfig(
+            type="per_component",
             atmosphere=OptimizationConfig(use_gradient_accumulation=True),
             ocean=OptimizationConfig(),
         )
@@ -72,7 +73,9 @@ def test_matches_one_uncoupled_optimization_per_component(
     )
     modules = _modules()
     optimization = _build(
-        ComponentOptimizationConfig(atmosphere=atmosphere_config, ocean=ocean_config),
+        ComponentOptimizationConfig(
+            type="per_component", atmosphere=atmosphere_config, ocean=ocean_config
+        ),
         modules,
     )
     _train_steps(optimization, modules, n_accumulate=2)
@@ -108,6 +111,7 @@ def test_matches_one_uncoupled_optimization_per_component(
 
 def test_learning_rate_logs_per_component():
     config = ComponentOptimizationConfig(
+        type="per_component",
         atmosphere=OptimizationConfig(
             lr=0.01, scheduler=SchedulerConfig(type="StepLR", kwargs={"step_size": 1})
         ),
@@ -127,6 +131,7 @@ def test_learning_rate_logs_per_component():
 
 def test_non_finite_gradient_skips_both_components_under_amp():
     config = ComponentOptimizationConfig(
+        type="per_component",
         atmosphere=OptimizationConfig(enable_automatic_mixed_precision=True),
         ocean=OptimizationConfig(enable_automatic_mixed_precision=True),
     )
@@ -155,7 +160,9 @@ def test_frozen_component_is_not_updated():
         param.requires_grad_(False)
     optimization = _build(
         ComponentOptimizationConfig(
-            atmosphere=OptimizationConfig(), ocean=OptimizationConfig()
+            type="per_component",
+            atmosphere=OptimizationConfig(),
+            ocean=OptimizationConfig(),
         ),
         modules,
     )
@@ -167,6 +174,7 @@ def test_frozen_component_is_not_updated():
 
 def test_state_round_trip():
     config = ComponentOptimizationConfig(
+        type="per_component",
         atmosphere=OptimizationConfig(
             lr=0.01, scheduler=SchedulerConfig(type="StepLR", kwargs={"step_size": 1})
         ),
@@ -196,11 +204,13 @@ def test_load_single_optimizer_state_raises():
     single_state = OptimizationConfig().build(modules, max_epochs=2).get_state()
     optimization = _build(
         ComponentOptimizationConfig(
-            atmosphere=OptimizationConfig(), ocean=OptimizationConfig()
+            type="per_component",
+            atmosphere=OptimizationConfig(),
+            ocean=OptimizationConfig(),
         ),
         modules,
     )
-    with pytest.raises(ValueError, match="not saved by component_optimization"):
+    with pytest.raises(ValueError, match="not saved by per-component optimization"):
         optimization.load_state(single_state)
 
 
@@ -217,6 +227,7 @@ def test_resume_component_from_uncoupled_checkpoint(tmp_path):
 
     optimization = _build(
         ComponentOptimizationConfig(
+            type="per_component",
             atmosphere=OptimizationConfig(),
             ocean=OptimizationConfig(lr=0.01, resume_optimizer_ckpt_path=path),
         ),

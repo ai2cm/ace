@@ -2,6 +2,7 @@ import contextlib
 import dataclasses
 import logging
 from collections.abc import Callable
+from typing import Literal
 
 import torch
 from torch import nn
@@ -41,10 +42,13 @@ class ComponentOptimizationConfig:
     whose gradients hold a non-finite value is skipped for both components.
 
     Parameters:
+        type: Tag selecting this configuration as ``optimization``, in place of
+            a single optimizer over both components.
         atmosphere: Optimization of the atmosphere's parameters.
         ocean: Optimization of the ocean's parameters.
     """
 
+    type: Literal["per_component"]
     atmosphere: OptimizationConfig
     ocean: OptimizationConfig
 
@@ -54,8 +58,8 @@ class ComponentOptimizationConfig:
             ocean_value = getattr(self.ocean, name)
             if atmosphere_value != ocean_value:
                 raise ValueError(
-                    f"component_optimization.atmosphere.{name} and "
-                    f"component_optimization.ocean.{name} must agree, got "
+                    f"optimization.atmosphere.{name} and "
+                    f"optimization.ocean.{name} must agree, got "
                     f"{atmosphere_value!r} and {ocean_value!r}."
                 )
 
@@ -210,7 +214,7 @@ class ComponentOptimization(OptimizationABC):
         """
         if set(state) != set(self._components):
             raise ValueError(
-                "Optimization state was not saved by component_optimization "
+                "Optimization state was not saved by per-component optimization "
                 f"(its keys are {sorted(state)}), so it cannot resume "
                 "per-component optimizers. To start per-component optimizers "
                 "from uncoupled component checkpoints, start a new run with "

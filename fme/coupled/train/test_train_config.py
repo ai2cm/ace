@@ -1,3 +1,4 @@
+import dataclasses
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -721,24 +722,10 @@ def _make_train_config_with_optimization(tmp_path, **kwargs) -> TrainConfig:
 
 
 _COMPONENT_OPTIMIZATION = ComponentOptimizationConfig(
-    atmosphere=OptimizationConfig(lr=1e-5), ocean=OptimizationConfig(lr=1e-3)
+    type="per_component",
+    atmosphere=OptimizationConfig(lr=1e-5),
+    ocean=OptimizationConfig(lr=1e-3),
 )
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {},
-        {
-            "optimization": OptimizationConfig(),
-            "component_optimization": _COMPONENT_OPTIMIZATION,
-        },
-    ],
-    ids=["neither", "both"],
-)
-def test_exactly_one_optimization_form(tmp_path, kwargs):
-    with pytest.raises(ValueError, match="Exactly one of optimization"):
-        _make_train_config_with_optimization(tmp_path, **kwargs)
 
 
 def test_component_optimization_rejects_lr_tuning(tmp_path):
@@ -748,15 +735,29 @@ def test_component_optimization_rejects_lr_tuning(tmp_path):
     with pytest.raises(ValueError, match="lr_tuning is not supported"):
         _make_train_config_with_optimization(
             tmp_path,
-            component_optimization=_COMPONENT_OPTIMIZATION,
+            optimization=_COMPONENT_OPTIMIZATION,
             lr_tuning=LRTuningConfig(),
         )
 
 
-def test_component_optimization_unknown_key_named():
-    with pytest.raises(dacite.UnexpectedDataError, match="oceans"):
-        dacite.from_dict(
+@pytest.mark.parametrize(
+    "data, expected_type",
+    [
+        ({"lr": 1e-3}, OptimizationConfig),
+        ({"type": "single", "lr": 1e-3}, OptimizationConfig),
+        (
+            {"type": "per_component", "atmosphere": {}, "ocean": {"lr": 1e-3}},
             ComponentOptimizationConfig,
-            {"atmosphere": {}, "oceans": {}},
-            config=dacite.Config(strict=True),
-        )
+        ),
+    ],
+    ids=["untagged", "single", "per_component"],
+)
+def test_optimization_form_selected_by_type(data, expected_type):
+    optimization_type = {f.name: f.type for f in dataclasses.fields(TrainConfig)}[
+        "optimization"
+    ]
+    holder = dataclasses.make_dataclass("Holder", [("optimization", optimization_type)])
+    parsed = dacite.from_dict(
+        holder, {"optimization": data}, config=dacite.Config(strict=True)
+    ).optimization
+    assert type(parsed) is expected_type

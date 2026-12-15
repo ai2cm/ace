@@ -355,11 +355,10 @@ class TrainConfig:
             a name (used as wandb log prefix) and weight.
         stepper: Configuration for the coupled stepper.
         optimization: Configuration for one optimizer over both components'
-            parameters. Exactly one of optimization and component_optimization
-            must be given.
-        component_optimization: Configuration for one optimizer and learning
-            rate schedule per component. LR tuning is not supported with it.
-            Learning rates are logged as ``lr/atmosphere`` and ``lr/ocean``.
+            parameters, or, with ``type: per_component``, one optimizer and
+            learning rate schedule per component. LR tuning is not supported
+            with the per-component form, whose learning rates are logged as
+            ``lr/atmosphere`` and ``lr/ocean``.
         logging: Configuration for logging.
         max_epochs: Total number of epochs to train for.
         save_checkpoint: Whether to save checkpoints. If false, no checkpoints
@@ -415,12 +414,11 @@ class TrainConfig:
     validation: InlineValidationConfig | list[InlineValidationConfig]
     stepper: CoupledStepperConfig
     stepper_training: CoupledTrainStepperConfig
+    optimization: OptimizationConfig | ComponentOptimizationConfig
     logging: LoggingConfig
     max_epochs: int
     save_checkpoint: bool
     experiment_dir: str
-    optimization: OptimizationConfig | None = None
-    component_optimization: ComponentOptimizationConfig | None = None
     inference: InlineInferenceConfig | list[InlineInferenceConfig] = dataclasses.field(
         default_factory=list
     )
@@ -459,16 +457,15 @@ class TrainConfig:
                 f"Inference names {sorted(reserved_overlap)} collide with "
                 f"reserved names {sorted(self._RESERVED_NAMES)}"
             )
-        if (self.optimization is None) == (self.component_optimization is None):
+        if self.lr_tuning is not None and isinstance(
+            self.optimization, ComponentOptimizationConfig
+        ):
             raise ValueError(
-                "Exactly one of optimization and component_optimization must be "
-                "given."
+                "lr_tuning is not supported with per-component optimization."
             )
-        if self.lr_tuning is not None and self.component_optimization is not None:
-            raise ValueError("lr_tuning is not supported with component_optimization.")
         if (
             self.lr_tuning is not None
-            and self.optimization is not None
+            and isinstance(self.optimization, OptimizationConfig)
             and self.optimization.has_lr_schedule
         ):
             raise ValueError(
@@ -612,11 +609,10 @@ class TrainConfig:
     def _get_optimization(
         self, modules: torch.nn.ModuleList, n_atmosphere_modules: int
     ) -> OptimizationABC:
-        if self.component_optimization is not None:
-            return self.component_optimization.build(
+        if isinstance(self.optimization, ComponentOptimizationConfig):
+            return self.optimization.build(
                 modules, n_atmosphere_modules, self.max_epochs
             )
-        assert self.optimization is not None  # checked in __post_init__
         return self.optimization.build(modules, self.max_epochs)
 
     def _get_stepper(self, dataset_info: CoupledDatasetInfo) -> CoupledTrainStepper:
