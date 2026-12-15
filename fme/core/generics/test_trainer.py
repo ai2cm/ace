@@ -26,7 +26,7 @@ from fme.core.generics.aggregator import (
 )
 from fme.core.generics.data import DataLoader, GriddedDataABC, InferenceDataABC
 from fme.core.generics.lr_tuning import LRTuningConfig, ValidateStepper
-from fme.core.generics.optimization import OptimizationABC, OptimizationModules
+from fme.core.generics.optimization import OptimizationABC
 from fme.core.generics.trainer import (
     AggregatorBuilderABC,
     CheckpointPaths,
@@ -198,10 +198,6 @@ class TrainStepper(TrainStepperABC[PSType, BDType, FDType, SDType, TrainOutput])
         return self._modules
 
     @property
-    def optimization_modules(self) -> torch.nn.ModuleList:
-        return self.modules
-
-    @property
     def n_ic_timesteps(self) -> int:
         return 1
 
@@ -369,9 +365,7 @@ def get_trainer(
     inference_data = InferenceData()
     stepper = TrainStepper(state=stepper_state)
 
-    def build_optimization(modules: OptimizationModules) -> Optimization:
-        if not isinstance(modules, torch.nn.ModuleList):
-            raise TypeError("Expected a ModuleList")
+    def build_optimization(modules: torch.nn.ModuleList) -> Optimization:
         if len(modules) != 1:
             raise ValueError("Expected 1 linear module with 1 weight")
         if not isinstance(modules[0], torch.nn.Linear):

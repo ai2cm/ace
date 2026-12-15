@@ -602,7 +602,7 @@ def test_train_and_inference(tmp_path, loss_atmos_n_steps, crps_training: bool):
         )
 
 
-_PER_COMPONENT_OPTIMIZATION_YAML = """optimization:
+_PER_COMPONENT_OPTIMIZATION_YAML = """component_optimization:
   atmosphere:
     optimizer_type: AdamW
     lr: 0.0001
@@ -734,8 +734,7 @@ def test_train_per_component_optimization(tmp_path):
         tmp_path / "resumed" / "results" / "training_checkpoints" / "ckpt.tar",
         weights_only=False,
     )
-    assert set(checkpoint["optimization"]) == {"components", "gscaler_state_dict"}
-    assert set(checkpoint["optimization"]["components"]) == {"atmosphere", "ocean"}
+    assert set(checkpoint["optimization"]) == {"atmosphere", "ocean"}
     with (
         unittest.mock.patch(
             "fme.core.generics.trainer._restore_checkpoint",
@@ -807,7 +806,7 @@ def test_train_per_component_lr_schedules(
     ocean_each_iteration: bool,
 ):
     optimization_yaml = (
-        "optimization:\n"
+        "component_optimization:\n"
         "  atmosphere:\n"
         f"    lr: {_ATMOSPHERE_LR:.6f}\n"
         f"    scheduler: {_scheduler_yaml(atmosphere, atmosphere_each_iteration)}\n"
@@ -843,4 +842,4 @@ def test_train_per_component_lr_schedules(
             assert logs[step][f"lr/{key}"] == pytest.approx(
                 _expected_lr(kind, n_steps)
             ), (key, step)
-        assert logs[step]["lr"] == logs[step]["lr/atmosphere"]
+        assert "lr" not in logs[step]

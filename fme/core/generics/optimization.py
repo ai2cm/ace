@@ -1,16 +1,10 @@
 import abc
 import contextlib
-from collections.abc import Mapping
-from typing import TypeAlias
 
 import torch
 from torch import nn
 
 from fme.core.typing_ import TensorDict, TensorMapping
-
-OptimizationModules: TypeAlias = nn.ModuleList | Mapping[str, nn.ModuleList]
-"""What ``build_optimization`` receives: one module list, or one per
-independently optimized component."""
 
 
 class OptimizationABC(abc.ABC):
@@ -22,13 +16,11 @@ class OptimizationABC(abc.ABC):
     @abc.abstractmethod
     def learning_rate(self) -> float: ...
 
-    @property
-    @abc.abstractmethod
-    def learning_rates(self) -> dict[str, float]:
-        """Learning rate per component, for optimizations holding one
-        optimizer per component; empty otherwise.
+    def get_learning_rate_logs(self) -> dict[str, float]:
         """
-        ...
+        Learning rate(s) to log, keyed by log name.
+        """
+        return {"lr": self.learning_rate}
 
     @abc.abstractmethod
     def set_learning_rate(self, lr: float):

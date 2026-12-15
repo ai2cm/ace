@@ -1,8 +1,8 @@
 import dataclasses
+import functools
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
 
 import torch
 
@@ -12,7 +12,7 @@ from fme.core.derived_variables import get_derived_variable_metadata
 from fme.core.distributed import Distributed
 from fme.core.ema import EMAConfig, EMATracker
 from fme.core.generics.lr_tuning import LRTuningConfig, ValidateStepper
-from fme.core.generics.optimization import OptimizationABC, OptimizationModules
+from fme.core.generics.optimization import OptimizationABC
 from fme.core.generics.train_stepper import TrainStepperABC
 from fme.core.generics.trainer import (
     AggregatorBuilderABC,
@@ -28,12 +28,7 @@ from fme.core.generics.trainer import (
 )
 from fme.core.generics.validation import run_validation_loop
 from fme.core.logging_utils import LoggingConfig
-from fme.core.optimization import (
-    OptimizationConfig,
-    build_optimization_dict,
-    parse_optimization_config,
-    validate_optimization_config_dict,
-)
+from fme.core.optimization import OptimizationConfig
 from fme.core.rand import set_seed
 from fme.core.typing_ import Slice
 from fme.core.weight_ops import CopyWeightsConfig
@@ -52,6 +47,7 @@ from fme.coupled.data_loading.getters import (
 from fme.coupled.data_loading.gridded_data import GriddedData, InferenceGriddedData
 from fme.coupled.data_loading.inference import InferenceDataLoaderConfig
 from fme.coupled.dataset_info import CoupledDatasetInfo
+from fme.coupled.optimization import ComponentOptimizationConfig
 from fme.coupled.requirements import (
     CoupledDataRequirements,
     CoupledTrainDataRequirements,
@@ -346,9 +342,6 @@ def _get_inference_callback(
     )
 
 
-_OPTIMIZATION_COMPONENTS = ("atmosphere", "ocean")
-
-
 @dataclasses.dataclass
 class TrainConfig:
     """
@@ -361,17 +354,12 @@ class TrainConfig:
             run's loss is used for checkpoint selection. Each entry can specify
             a name (used as wandb log prefix) and weight.
         stepper: Configuration for the coupled stepper.
-        optimization: Configuration for the optimization. Either one
-            OptimizationConfig with one optimizer over both components, or a
-            mapping with keys ``atmosphere`` and ``ocean``, each building its
-            own optimizer and LR scheduler over that component's parameters.
-            In the mapping, ``enable_automatic_mixed_precision``,
-            ``use_gradient_accumulation`` and ``checkpoint`` must agree across
-            entries, ``max_grad_norm`` clips each component's gradient norm
-            alone, the logged ``lr`` is the atmosphere's (each component's
-            is logged as ``lr/<component>``), and ``lr_tuning`` is not
-            supported. A ``ReduceLROnPlateau`` scheduler in either entry
-            steps on the total validation loss of both components.
+        optimization: Configuration for one optimizer over both components'
+            parameters. Exactly one of optimization and component_optimization
+            must be given.
+        component_optimization: Configuration for one optimizer and learning
+            rate schedule per component. LR tuning is not supported with it.
+            Learning rates are logged as ``lr/atmosphere`` and ``lr/ocean``.
         logging: Configuration for logging.
         max_epochs: Total number of epochs to train for.
         save_checkpoint: Whether to save checkpoints. If false, no checkpoints
@@ -427,14 +415,12 @@ class TrainConfig:
     validation: InlineValidationConfig | list[InlineValidationConfig]
     stepper: CoupledStepperConfig
     stepper_training: CoupledTrainStepperConfig
-    # Mapping first, so dacite passes the block through unparsed and
-    # __post_init__ chooses the form; a union of both forms would hide each
-    # form's own error behind a UnionMatchError.
-    optimization: Mapping[str, Any] | OptimizationConfig
     logging: LoggingConfig
     max_epochs: int
     save_checkpoint: bool
     experiment_dir: str
+    optimization: OptimizationConfig | None = None
+    component_optimization: ComponentOptimizationConfig | None = None
     inference: InlineInferenceConfig | list[InlineInferenceConfig] = dataclasses.field(
         default_factory=list
     )
@@ -473,20 +459,18 @@ class TrainConfig:
                 f"Inference names {sorted(reserved_overlap)} collide with "
                 f"reserved names {sorted(self._RESERVED_NAMES)}"
             )
-        optimization = parse_optimization_config(
-            self.optimization, keys=_OPTIMIZATION_COMPONENTS
-        )
-        self.optimization = optimization
-        if not isinstance(optimization, OptimizationConfig):
-            validate_optimization_config_dict(
-                optimization, keys=_OPTIMIZATION_COMPONENTS
+        if (self.optimization is None) == (self.component_optimization is None):
+            raise ValueError(
+                "Exactly one of optimization and component_optimization must be "
+                "given."
             )
-            if self.lr_tuning is not None:
-                raise ValueError(
-                    "lr_tuning is not supported with per-component "
-                    "optimization (optimization.atmosphere/ocean)."
-                )
-        elif self.lr_tuning is not None and optimization.has_lr_schedule:
+        if self.lr_tuning is not None and self.component_optimization is not None:
+            raise ValueError("lr_tuning is not supported with component_optimization.")
+        if (
+            self.lr_tuning is not None
+            and self.optimization is not None
+            and self.optimization.has_lr_schedule
+        ):
             raise ValueError(
                 "lr_tuning and optimization.scheduler cannot both be specified; "
                 "lr_tuning is an alternative form of learning rate scheduling"
@@ -625,18 +609,15 @@ class TrainConfig:
             entries.append((entry, data, name))
         return entries
 
-    def _get_optimization(self, modules: OptimizationModules) -> OptimizationABC:
-        optimization = parse_optimization_config(
-            self.optimization, keys=_OPTIMIZATION_COMPONENTS
-        )
-        if isinstance(optimization, OptimizationConfig):
-            return optimization.build(modules, self.max_epochs)
-        if not isinstance(modules, Mapping):
-            raise TypeError(
-                "Per-component optimization needs per-component modules, "
-                f"got {type(modules).__name__}."
+    def _get_optimization(
+        self, modules: torch.nn.ModuleList, n_atmosphere_modules: int
+    ) -> OptimizationABC:
+        if self.component_optimization is not None:
+            return self.component_optimization.build(
+                modules, n_atmosphere_modules, self.max_epochs
             )
-        return build_optimization_dict(optimization, modules, self.max_epochs)
+        assert self.optimization is not None  # checked in __post_init__
+        return self.optimization.build(modules, self.max_epochs)
 
     def _get_stepper(self, dataset_info: CoupledDatasetInfo) -> CoupledTrainStepper:
         return self.stepper_training.get_train_stepper(
@@ -719,7 +700,10 @@ class TrainConfig:
         return Trainer(
             train_data=train_data,
             stepper=stepper,
-            build_optimization=self._get_optimization,
+            build_optimization=functools.partial(
+                self._get_optimization,
+                n_atmosphere_modules=len(stepper.atmosphere.modules),
+            ),
             build_ema=self._get_ema,
             params=self.get_trainer_params(),
             aggregator_builder=aggregator_builder,
