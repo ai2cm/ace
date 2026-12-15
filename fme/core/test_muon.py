@@ -132,10 +132,10 @@ def _group_names(model: nn.Module, optimization: Optimization) -> set[str]:
 
 def _views(model: nn.Module, optimization: Optimization) -> dict[str, MatrixView]:
     """The matrix view of each Muon-group parameter, by name."""
-    group = optimization.optimizer.param_groups[0]
-    views = {
-        id(p): MatrixView(*v) for p, v in zip(group["params"], group["matrix_views"])
-    }
+    optimizer = optimization.optimizer
+    assert isinstance(optimizer, Muon)
+    params = optimizer.param_groups[0]["params"]
+    views = {id(p): v for p, v in zip(params, optimizer._matrix_views, strict=True)}
     return {
         name: views[id(p)] for name, p in model.named_parameters() if id(p) in views
     }
