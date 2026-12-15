@@ -1,6 +1,8 @@
 import contextlib
 import dataclasses
 import itertools
+import logging
+import math
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeAlias
@@ -192,10 +194,7 @@ class Optimization(OptimizationABC):
         max_grad_norm: float | None = None,
     ):
         self.optimizer = optimizer
-        if enable_automatic_mixed_precision:
-            self.gscaler: torch.amp.GradScaler | None = torch.amp.GradScaler("cuda")
-        else:
-            self.gscaler = None
+        self._enable_amp = enable_automatic_mixed_precision
         self.scheduler = scheduler
         self._accumulated_loss = torch.tensor(0.0, device=get_device())
         self._use_gradient_accumulation = use_gradient_accumulation
@@ -208,7 +207,7 @@ class Optimization(OptimizationABC):
 
     @contextlib.contextmanager
     def autocast(self):
-        enabled = self.gscaler is not None
+        enabled = self._enable_amp
         dtype = torch.bfloat16 if enabled else None
         with torch.amp.autocast("cuda", enabled=enabled, dtype=dtype):
             yield
@@ -265,16 +264,11 @@ class Optimization(OptimizationABC):
         return self._accumulated_loss
 
     def _backward(self, loss: torch.Tensor):
-        if self.gscaler is not None:
-            self.gscaler.scale(loss).backward()
-        else:
-            loss.backward()
+        loss.backward()
 
     def _clip_gradients(self):
         self._last_grad_norm = None
         if self._max_grad_norm is not None:
-            if self.gscaler is not None:
-                self.gscaler.unscale_(self.optimizer)
             params = itertools.chain.from_iterable(
                 group["params"] for group in self.optimizer.param_groups
             )
@@ -282,11 +276,28 @@ class Optimization(OptimizationABC):
                 params, self._max_grad_norm
             ).item()
 
+    def _grads_are_finite(self) -> bool:
+        if self._last_grad_norm is not None:
+            return math.isfinite(self._last_grad_norm)
+        grads = [
+            p.grad
+            for group in self.optimizer.param_groups
+            for p in group["params"]
+            if p.grad is not None
+        ]
+        if len(grads) == 0:
+            return True
+        return bool(torch.stack([g.isfinite().all() for g in grads]).all().item())
+
     def _step_weights(self):
-        if self.gscaler is not None:
-            self.gscaler.step(self.optimizer)
-        else:
-            self.optimizer.step()
+        # With bf16 autocast, skip the step on a non-finite gradient instead of
+        # writing inf/NaN into the weights.
+        if self._enable_amp and not self._grads_are_finite():
+            logging.warning(
+                "Skipping optimizer step: non-finite gradient under mixed precision."
+            )
+            return
+        self.optimizer.step()
 
     def step_weights(self):
         if not self._use_gradient_accumulation:
@@ -294,8 +305,6 @@ class Optimization(OptimizationABC):
         self._clip_gradients()
         self._step_weights()
         self.optimizer.zero_grad()
-        if self.gscaler is not None:
-            self.gscaler.update()
         self._accumulated_loss = torch.tensor(0.0, device=get_device())
 
     def set_learning_rate(self, lr: float):
@@ -313,16 +322,17 @@ class Optimization(OptimizationABC):
                 param_group["lr"] = param_group["lr"] * (lr / current)
 
     def load_optimizer_state_for_finetuning(self, state: dict):
-        """Load per-parameter optimizer running state and grad scaler state from a
-        checkpoint for fine-tuning.
+        """Load per-parameter optimizer running state from a checkpoint for
+        fine-tuning.
 
-        Restores per-parameter optimizer state (e.g. Adam moment estimates) and,
-        if available, the grad scaler state. The freshly-built optimizer's
-        per-group hyperparameters (``lr``, ``weight_decay``, ``betas``, ``eps``,
-        ...) from the current finetune config are authoritative; any per-group
-        hyperparameters from the checkpoint (including optimizer-type-specific
-        flags like ``fused``/``amsgrad`` and scheduler-injected keys like
-        ``initial_lr``) are discarded. Scheduler state is not restored, so the
+        Restores per-parameter optimizer state (e.g. Adam moment estimates);
+        a ``gscaler_state_dict`` entry in older checkpoints is ignored. The
+        freshly-built optimizer's per-group hyperparameters (``lr``,
+        ``weight_decay``, ``betas``, ``eps``, ...) from the current finetune
+        config are authoritative; any per-group hyperparameters from the
+        checkpoint (including optimizer-type-specific flags like
+        ``fused``/``amsgrad`` and scheduler-injected keys like ``initial_lr``)
+        are discarded. Scheduler state is not restored, so the
         configured schedule starts from scratch.
 
         Args:
@@ -358,8 +368,6 @@ class Optimization(OptimizationABC):
                 if k != "params":
                     del group[k]
             group.update(hparams)
-        if self.gscaler is not None and state.get("gscaler_state_dict") is not None:
-            self.gscaler.load_state_dict(state["gscaler_state_dict"])
 
     def get_state(self):
         """
@@ -368,15 +376,13 @@ class Optimization(OptimizationABC):
         state = {
             "optimizer_state_dict": self.optimizer.state_dict(),
             "scheduler_state_dict": self.scheduler.state_dict(),
-            "gscaler_state_dict": (
-                self.gscaler.state_dict() if self.gscaler is not None else None
-            ),
         }
         return state
 
     def load_state(self, state):
         """
-        Loads state from a serializable data structure.
+        Loads state from a serializable data structure. A
+        ``gscaler_state_dict`` entry in older checkpoints is ignored.
 
         Raises:
             ValueError: If one but not both of the saved and the current
@@ -392,8 +398,6 @@ class Optimization(OptimizationABC):
             if "foreach" in group:
                 group["foreach"] = foreach
         self.scheduler.load_state_dict(state["scheduler_state_dict"])
-        if self.gscaler is not None:
-            self.gscaler.load_state_dict(state["gscaler_state_dict"])
 
     def _validate_loss(self, loss: torch.Tensor):
         with torch.no_grad():
@@ -442,8 +446,9 @@ class OptimizationConfig:
             routed to the AdamW group instead of Muon, e.g. zero-initialized
             projections that Muon's unit-scale first step would move off
             zero. Every entry must match at least one parameter.
-        enable_automatic_mixed_precision: Whether to use automatic mixed
-            precision.
+        enable_automatic_mixed_precision: Whether to use bfloat16 automatic
+            mixed precision. When enabled, an optimizer step whose gradients
+            contain inf/NaN is skipped (with a warning) instead of applied.
         scheduler: The type of scheduler to use. If none is given, no scheduler
             will be used.
         use_gradient_accumulation: Whether to use gradient accumulation. This must be
