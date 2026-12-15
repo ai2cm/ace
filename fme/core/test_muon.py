@@ -213,15 +213,17 @@ def _vector_layers() -> dict[str, nn.Module]:
 
 @pytest.mark.parametrize("name", list(_vector_layers()))
 def test_vector_matrices_go_to_adamw(name: str, caplog):
-    """A weight whose Muon matrices each have one row or column goes to
-    AdamW, since orthogonalizing a vector only normalizes it."""
+    """A weight whose Muon matrices are vectors (at least one of rows or cols
+    has length 1) goes to AdamW, since orthogonalizing a vector only
+    normalizes it."""
     layer = _vector_layers()[name].to(fme.get_device())
     model = nn.ModuleDict({"layer": layer, "linear": nn.Linear(4, 6)})
     with caplog.at_level(logging.INFO):
         optimization = _build(model, _muon_config())
     assert _group_names(model, optimization) == {"linear.weight"}
-    assert "matrices would be vectors (one row or column): ['0.layer.weight']" in (
-        caplog.text
+    assert (
+        "matrices would be vectors (rows or cols of length 1): ['0.layer.weight']"
+        in (caplog.text)
     )
 
 

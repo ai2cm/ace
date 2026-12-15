@@ -19,8 +19,9 @@ class MuonWeightParameter(torch.nn.Parameter):
     Layers whose weight is not an ``nn.Linear``/``nn.Conv`` weight use this
     class to have Muon update it; other parameters of such layers go to
     AdamW. As an ``nn.Linear``/``nn.Conv`` weight, its dims replace the view
-    Muon would infer from the layer. If each matrix is a vector (one row or
-    column), the parameter goes to AdamW.
+    Muon would infer from the layer. If its matrices are vectors, i.e. at
+    least one of the two matrix dimensions (rows or cols) has length 1, the
+    parameter goes to AdamW.
 
     The dims survive ``copy.deepcopy``, pickling, ``load_state_dict`` and
     ``Module.to``. Like any parameter, tensor operations on it return plain

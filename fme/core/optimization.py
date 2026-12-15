@@ -153,7 +153,9 @@ def _muon_view(
 
 
 def _is_vector_view(view: MatrixView) -> bool:
-    """Whether each matrix of ``view`` has a single row or column."""
+    """Whether ``view``'s matrices are vectors: at least one of their two
+    dimensions (rows or cols) has length 1.
+    """
     return any(
         math.prod(view.shape[d] for d in dims) == 1 for dims in (view.rows, view.cols)
     )
@@ -174,9 +176,10 @@ def _split_muon_parameters(
     Of the rest, :class:`SpectralFilterParameter` instances go to spectral
     Muon; :class:`MuonWeightParameter` instances and parameters whose id
     is a key of ``muon_weight_groups`` (see :func:`_muon_weight_groups`) go
-    to Muon, unless each of their matrices (see :func:`_muon_view`) is a
-    vector (one row or one column), which Muon's orthogonalization would
-    only normalize; all others go to AdamW.
+    to Muon, unless their matrices (see :func:`_muon_view`) are vectors,
+    i.e. at least one of the two matrix dimensions (rows or cols) has
+    length 1, which Muon's orthogonalization would only normalize; all
+    others go to AdamW.
 
     Raises:
         ValueError: If an entry of ``adamw_names`` matches no parameter name.
@@ -218,7 +221,8 @@ def _split_muon_parameters(
         if vector_names:
             logging.info(
                 "Of these, layer weights or MuonWeightParameters whose Muon "
-                f"matrices would be vectors (one row or column): {vector_names}"
+                "matrices would be vectors (rows or cols of length 1): "
+                f"{vector_names}"
             )
         if len(muon_params) == 0:
             warnings.warn(
@@ -520,8 +524,9 @@ class OptimizationConfig:
             convolutions) and each
             :class:`fme.core.muon_weight_parameter.MuonWeightParameter`
             (a batch of matrices given by its dims, also when it is such a
-            layer's weight) with Muon's orthogonalized momentum, unless each
-            of its matrices is a vector (one row or column, e.g. a depthwise
+            layer's weight) with Muon's orthogonalized momentum, unless its
+            matrices are vectors, i.e. at least one of the two matrix
+            dimensions (rows or cols) has length 1 (e.g. a depthwise
             convolution or ``nn.Linear(1, n)``). Spectral filter weights
             (:class:`fme.core.spectral_filter_parameter.SpectralFilterParameter`,
             used by the SFNO implementations) get a second Muon group, which
