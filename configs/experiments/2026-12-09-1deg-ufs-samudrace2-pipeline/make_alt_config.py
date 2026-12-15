@@ -8,11 +8,14 @@ stage (ufs1deg-era5-samudrace2-jointpairs-ftjoint-ufssst.yaml: SamudrACE2 compon
 /ocean_ckpt.tar, same constant unaccounted heating) with only the epoch count, optimization block and
 stepper_training block of that alternating recipe, and without the uncoupled-atmosphere loader.
 
-    python make_alt_config.py
+    python make_alt_config.py [training seed, default 0]
+
+Seeds 1-3 (Troy 2026-12-15) repeat the alternating stage from the same FTO ocean with only the training seed changed.
 """
 
 import copy
 import pathlib
+import sys
 
 import yaml
 
@@ -23,6 +26,9 @@ RECIPE = (
     / "2026-11-19-1deg-ufs-era5-coupled-jointpairs/base-two-stage-alternating.yaml"
 )
 NAME = "ufs1deg-era5-samudrace2-fto-then-alt"
+seed = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+if seed:
+    NAME = f"{NAME}-seed{seed}"
 SWAPPED = ("max_epochs", "optimization", "stepper_training")
 
 for suffix in ("", "-resume"):
@@ -32,5 +38,6 @@ for suffix in ("", "-resume"):
         cfg[key] = copy.deepcopy(recipe[key])
     del cfg["train_loader_uncoupled_atmosphere"]
     assert cfg["seed"] == 0
+    cfg["seed"] = seed
     (HERE / f"{NAME}{suffix}.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     print("wrote", NAME + suffix, "epochs", cfg["max_epochs"])
