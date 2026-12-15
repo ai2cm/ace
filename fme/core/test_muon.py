@@ -1,5 +1,6 @@
 import copy
 import math
+import pickle
 from typing import Any
 
 import numpy as np
@@ -9,7 +10,14 @@ import torch.nn as nn
 
 import fme
 from fme.core import muon as fme_muon
-from fme.core.muon import Muon
+from fme.core.disco import DiscreteContinuousConvS2
+from fme.core.muon import (
+    MatrixView,
+    Muon,
+    check_muon_state_dict_compatible,
+    folded_groups_view,
+)
+from fme.core.muon_weight_parameter import MuonWeightParameter
 from fme.core.optimization import Optimization, OptimizationConfig
 from fme.core.scheduler import SchedulerConfig
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
@@ -96,9 +104,218 @@ def test_muon_adamw_names_unmatched_raises():
         _build(model, _muon_config(adamw_names=["W_scale", "not_a_param"]))
 
 
+def test_muon_state_with_swapped_members_raises():
+    """Equal group sizes are not enough: a buffer whose shape differs from the
+    parameter at its position means the membership changed."""
+    a = nn.Parameter(torch.randn(3, 4))
+    b = nn.Parameter(torch.randn(5, 4))
+    saved = Muon([a], [b], lr=0.02)
+    a.grad, b.grad = torch.randn_like(a), torch.randn_like(b)
+    saved.step()
+    with pytest.raises(ValueError, match="assigns parameters to its groups"):
+        check_muon_state_dict_compatible(Muon([b], [a], lr=0.02), saved.state_dict())
+
+
+def test_muon_state_with_different_group_sizes_raises():
+    a = nn.Parameter(torch.randn(3, 4))
+    b = nn.Parameter(torch.randn(3, 4))
+    c = nn.Parameter(torch.randn(3))
+    saved = Muon([a], [b, c], lr=0.02)
+    with pytest.raises(ValueError, match="assigns parameters to its groups"):
+        check_muon_state_dict_compatible(Muon([a, b], [c], lr=0.02), saved.state_dict())
+
+
+def _muon_steps(params: list[nn.Parameter], grads: list[list[torch.Tensor]], **kwargs):
+    optimizer = Muon(params, [], **kwargs)
+    for step_grads in grads:
+        for p, grad in zip(params, step_grads):
+            p.grad = grad.clone()
+        optimizer.step()
+    return optimizer
+
+
+_STEP_KWARGS: dict[str, Any] = dict(
+    lr=0.02, weight_decay=0.1, adjust_lr_fn="match_rms_adamw"
+)
+
+
+@pytest.mark.parametrize("nesterov", [True, False])
+def test_muon_weight_parameter_with_inner_group_dim(nesterov: bool):
+    """A weight (out, groups, in) with dims=((0,), (2,)) gets the Muon update
+    of each W[:, g, :] separately, with the slice's shape setting the
+    step-size adjustment."""
+    torch.manual_seed(0)
+    out, groups, in_ = 6, 3, 4
+    weight = torch.randn(out, groups, in_, device=fme.get_device())
+    param = MuonWeightParameter(weight.clone(), dims=((0,), (2,)))
+    slices = [nn.Parameter(weight[:, g, :].clone()) for g in range(groups)]
+    grads = [torch.randn_like(weight) for _ in range(3)]
+    kwargs = dict(_STEP_KWARGS, nesterov=nesterov)
+    optimizer = _muon_steps([param], [[g] for g in grads], **kwargs)
+    _muon_steps(slices, [[g[:, i, :] for i in range(groups)] for g in grads], **kwargs)
+    torch.testing.assert_close(param.detach(), torch.stack(slices, dim=1).detach())
+    assert optimizer.state[param]["momentum_buffer"].shape == weight.shape
+
+
+def test_muon_weight_parameter_with_multi_dim_cols():
+    """dims=((1,), (3, 0)) on (a, out, groups, b) is one (out, b * a) matrix
+    per group, with the columns in the order the dims name them."""
+    torch.manual_seed(0)
+    a, out, groups, b = 3, 5, 2, 4
+    weight = torch.randn(a, out, groups, b, device=fme.get_device())
+    param = MuonWeightParameter(weight.clone(), dims=((1,), (3, 0)))
+
+    def matrices(t: torch.Tensor) -> list[torch.Tensor]:
+        return [
+            t[:, :, g, :].permute(1, 2, 0).reshape(out, b * a) for g in range(groups)
+        ]
+
+    reference = [nn.Parameter(m.clone()) for m in matrices(weight)]
+    grads = [torch.randn_like(weight) for _ in range(3)]
+    _muon_steps([param], [[g] for g in grads], **_STEP_KWARGS)
+    _muon_steps(reference, [matrices(g) for g in grads], **_STEP_KWARGS)
+    expected = torch.stack(
+        [m.detach().reshape(out, b, a).permute(2, 0, 1) for m in reference], dim=2
+    )
+    torch.testing.assert_close(param.detach(), expected)
+
+
+def test_muon_weight_parameter_non_contiguous_with_size_one_batch_dim():
+    """A non-contiguous weight whose permuted view needs no copy is updated
+    through the view, like the same weight stored contiguously."""
+    torch.manual_seed(0)
+    weight = torch.randn(6, 1, 4, device=fme.get_device())
+    non_contiguous = weight.transpose(0, 2).contiguous().transpose(0, 2)
+    assert not non_contiguous.is_contiguous()
+    params = [
+        MuonWeightParameter(
+            w.clone(memory_format=torch.preserve_format), dims=((0,), (2,))
+        )
+        for w in (weight, non_contiguous)
+    ]
+    grads = [[torch.randn_like(weight)] for _ in range(3)]
+    for param in params:
+        _muon_steps([param], grads, **_STEP_KWARGS)
+    assert not params[1].is_contiguous()
+    torch.testing.assert_close(params[1].detach(), params[0].detach())
+
+
+def test_muon_weight_parameter_with_leading_dims_matches_plain_weight():
+    """dims=((0,), (1, 2)) is the plain (out, -1) flattening."""
+    torch.manual_seed(0)
+    weight = torch.randn(6, 4, 3, device=fme.get_device())
+    plain = nn.Parameter(weight.clone())
+    param = MuonWeightParameter(weight.clone(), dims=((0,), (1, 2)))
+    grads = [[torch.randn_like(weight)] for _ in range(3)]
+    _muon_steps([plain], grads, **_STEP_KWARGS)
+    _muon_steps([param], grads, **_STEP_KWARGS)
+    torch.testing.assert_close(param.detach(), plain.detach(), rtol=0, atol=0)
+
+
+def _conv_layers():
+    return {
+        "conv": nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False),
+        "conv_ungrouped": nn.Conv2d(4, 6, kernel_size=3, bias=False),
+        "conv_transpose": nn.ConvTranspose2d(4, 6, kernel_size=3, groups=2, bias=False),
+        "disco": DiscreteContinuousConvS2(
+            4, 6, in_shape=(8, 16), out_shape=(8, 16), kernel_shape=(3, 3), groups=2
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", list(_conv_layers()))
+def test_grouped_layer_orthogonalizes_each_group(name: str):
+    """A grouped layer's weight with its folded_groups_view gets the Muon
+    update of each block of shape[0] // groups rows (output channels for Conv
+    and DISCO, input channels for ConvTranspose); groups=1 is the plain
+    (shape[0], -1) update."""
+    torch.manual_seed(0)
+    layer = _conv_layers()[name].to(fme.get_device())
+    groups = layer.groups
+    weight = layer.weight.detach().clone()
+    blocks = [nn.Parameter(block.clone()) for block in weight.chunk(groups)]
+    optimizer = Muon(
+        [layer.weight],
+        [],
+        lr=0.02,
+        muon_views=[folded_groups_view(weight.shape, groups)],
+    )
+    blocks_optimizer = Muon(blocks, [], lr=0.02)
+    for _ in range(3):
+        grad = torch.randn_like(weight)
+        layer.weight.grad = grad.clone()
+        for block, block_grad in zip(blocks, grad.chunk(groups)):
+            block.grad = block_grad.clone()
+        optimizer.step()
+        blocks_optimizer.step()
+    torch.testing.assert_close(layer.weight.detach(), torch.cat(blocks).detach())
+
+
+def test_muon_resume_keeps_current_matrix_views():
+    """Matrix views follow the current layers, also when the saved state was
+    written before they were recorded."""
+    conv = nn.Conv2d(4, 6, kernel_size=3, groups=2, bias=False)
+    optimization = _build(conv.to(fme.get_device()), _muon_config())
+    views = optimization.optimizer.param_groups[0]["matrix_views"]
+    state = copy.deepcopy(optimization.get_state())
+    del state["optimizer_state_dict"]["param_groups"][0]["matrix_views"]
+    optimization.load_state(state)
+    assert optimization.optimizer.param_groups[0]["matrix_views"] == views
+
+
+def test_muon_rejects_invalid_matrix_views():
+    param = nn.Parameter(torch.randn(6, 2))
+    with pytest.raises(ValueError, match="divide"):
+        Muon([param], [], lr=0.02, muon_views=[folded_groups_view((6, 2), 4)])
+    for view in (
+        MatrixView((6, 3), (0,), (1,)),
+        MatrixView((6, 2), (0,), ()),
+        MatrixView((6, 2), (0,), (0,)),
+        MatrixView((6, 2), (0,), (2,)),
+    ):
+        with pytest.raises(ValueError, match="Invalid Muon matrix view"):
+            Muon([param], [], lr=0.02, muon_views=[view])
+
+
+@pytest.mark.parametrize(
+    "dims, match",
+    [
+        (((0,), ()), "non-empty"),
+        (((), (1,)), "non-empty"),
+        (((0,), (0, 1)), "distinct"),
+        (((0,), (3,)), "out of range"),
+    ],
+)
+def test_muon_weight_parameter_validates_dims(dims, match: str):
+    with pytest.raises(ValueError, match=match):
+        MuonWeightParameter(torch.randn(4, 2, 3), dims=dims)
+    with pytest.raises(ValueError, match="at least 2 dimensions"):
+        MuonWeightParameter(torch.randn(4), dims=((0,), (0,)))
+
+
+def test_muon_weight_parameter_keeps_dims():
+    """dims survive deepcopy, pickling, load_state_dict and Module.to."""
+    module = nn.Module()
+    module.weight = MuonWeightParameter(torch.randn(4, 2, 3), dims=((0,), (-1,)))
+    assert module.weight.col_dims == (2,)
+    copies = [
+        copy.deepcopy(module).weight,
+        pickle.loads(pickle.dumps(module)).weight,
+        copy.deepcopy(module).to(torch.float64).weight,
+        copy.deepcopy(module).half().weight,
+    ]
+    loaded = nn.Module()
+    loaded.weight = MuonWeightParameter(torch.zeros(4, 2, 3), dims=((0,), (2,)))
+    loaded.load_state_dict(module.state_dict())
+    for param in copies + [loaded.weight]:
+        assert isinstance(param, MuonWeightParameter)
+        assert (param.row_dims, param.col_dims) == ((0,), (2,))
+    torch.testing.assert_close(loaded.weight.detach(), module.weight.detach())
+
+
 def test_muon_requires_matrix_parameter():
     model = nn.LayerNorm(4).to(fme.get_device())
-    with pytest.raises(ValueError, match="at least one parameter with ndim >= 2"):
+    with pytest.raises(ValueError, match="no parameters to orthogonalize"):
         _build(model, _muon_config())
 
 

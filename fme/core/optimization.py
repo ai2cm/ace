@@ -13,6 +13,7 @@ from fme.core.device import get_device
 from fme.core.generics.optimization import OptimizationABC
 from fme.core.muon import ADJUST_LR_FNS as MUON_ADJUST_LR_FNS
 from fme.core.muon import Muon, check_muon_state_dict_compatible
+from fme.core.muon_weight_parameter import MuonWeightParameter
 from fme.core.scheduler import LRScheduler, SchedulerConfig, SequentialSchedulerConfig
 from fme.core.spectral_filter_parameter import SpectralFilterParameter
 from fme.core.typing_ import TensorDict, TensorMapping
@@ -135,15 +136,17 @@ def _default_foreach(
     parameters: Sequence[torch.nn.Parameter], kwargs: Mapping[str, Any]
 ) -> Mapping[str, Any]:
     """Keep torch's multi-tensor ("foreach") Adam default for models with
-    SpectralFilterParameter weights.
+    SpectralFilterParameter or MuonWeightParameter weights.
 
     torch only defaults to the faster foreach implementation when every
     parameter's type is exactly ``Tensor`` or ``Parameter``, so a single
-    ``SpectralFilterParameter`` would silently select the per-tensor loop.
+    parameter subclass would silently select the per-tensor loop.
     """
     if "foreach" in kwargs or "fused" in kwargs:
         return kwargs
-    if not any(isinstance(p, SpectralFilterParameter) for p in parameters):
+    if not any(
+        isinstance(p, SpectralFilterParameter | MuonWeightParameter) for p in parameters
+    ):
         return kwargs
     return {**kwargs, "foreach": all(p.is_cuda for p in parameters)}
 
@@ -409,9 +412,12 @@ class OptimizationConfig:
     Parameters:
         optimizer_type: The type of optimizer to use. ``"Muon"`` updates every
             parameter with ``ndim >= 2`` (conv kernels are flattened to
-            ``(out_channels, -1)``) with Muon's orthogonalized momentum, and
-            all other parameters (biases, norm affines) plus those selected
-            by ``adamw_names`` with AdamW, in a separate parameter group.
+            ``(out_channels, -1)``; a
+            :class:`fme.core.muon_weight_parameter.MuonWeightParameter` is
+            the batch of matrices given by its dims) with Muon's
+            orthogonalized momentum, and all other parameters (biases, norm
+            affines) plus those selected by ``adamw_names`` with AdamW, in a
+            separate parameter group.
             Spectral filter weights
             (:class:`fme.core.spectral_filter_parameter.SpectralFilterParameter`,
             used by the SFNO implementations) not selected by ``adamw_names``
