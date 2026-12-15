@@ -2,11 +2,11 @@ import dataclasses
 import pathlib
 import tempfile
 
-import dacite
 import pytest
 import torch
 
 from fme.ace.testing.fv3gfs_data import get_scalar_dataset
+from fme.core import dacite
 from fme.core.device import move_tensordict_to_device
 from fme.core.normalizer import (
     NetworkAndLossNormalizationConfig,

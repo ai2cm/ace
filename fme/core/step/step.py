@@ -3,10 +3,10 @@ import dataclasses
 from collections.abc import Callable, Mapping
 from typing import Any, ClassVar, Self, TypeVar, final
 
-import dacite
 import torch
 from torch import nn
 
+from fme.core import dacite
 from fme.core.dataset_info import DatasetInfo
 from fme.core.normalizer import StandardNormalizer
 from fme.core.ocean import OceanConfig

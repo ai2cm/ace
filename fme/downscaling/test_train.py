@@ -7,11 +7,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import dacite
 import pytest
 import torch
 import yaml
 
+from fme.core import dacite
 from fme.core.testing.model import compare_restored_parameters
 from fme.core.testing.wandb import mock_wandb
 from fme.downscaling.data import RegionSamplingConfig

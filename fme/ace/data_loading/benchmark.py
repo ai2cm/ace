@@ -10,10 +10,9 @@ import shutil
 import time
 import uuid
 
-import dacite
 import yaml
 
-from fme.core import logging_utils
+from fme.core import dacite, logging_utils
 from fme.core.dicts import to_flat_dict
 from fme.core.distributed.distributed import Distributed
 from fme.core.timing import GlobalTimer

@@ -12,7 +12,6 @@ import shutil
 import time
 import uuid
 
-import dacite
 import torch
 import yaml
 
@@ -23,7 +22,7 @@ from fme.ace.data_loading.inference import InferenceDataLoaderConfig
 from fme.ace.inference.data_writer.dataset_metadata import DatasetMetadata
 from fme.ace.inference.data_writer.main import DataWriterConfig, PairedDataWriter
 from fme.ace.requirements import DataRequirements, PrognosticStateDataRequirements
-from fme.core import logging_utils
+from fme.core import dacite, logging_utils
 from fme.core.cloud import makedirs
 from fme.core.dicts import to_flat_dict
 from fme.core.distributed.distributed import Distributed

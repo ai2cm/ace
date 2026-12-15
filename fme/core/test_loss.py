@@ -1,8 +1,7 @@
-import dacite
 import pytest
 import torch
 
-from fme.core import metrics
+from fme.core import dacite, metrics
 from fme.core.device import get_device
 from fme.core.gridded_ops import GriddedOperations, LatLonOperations
 from fme.core.loss import (

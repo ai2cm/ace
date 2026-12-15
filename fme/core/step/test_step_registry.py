@@ -4,11 +4,11 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from unittest.mock import MagicMock
 
-import dacite
 import pytest
 import torch
 from torch import nn
 
+from fme.core import dacite
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
 from fme.core.ocean import OceanConfig

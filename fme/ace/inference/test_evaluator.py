@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from unittest.mock import patch
 
 import cftime
-import dacite
 import fsspec
 import numpy as np
 import pytest
@@ -43,7 +42,7 @@ from fme.ace.stepper.time_length_probabilities import (
     TimeLengthProbability,
 )
 from fme.ace.testing import DimSizes, FV3GFSData, MonthlyReferenceData
-from fme.core import metrics
+from fme.core import dacite, metrics
 from fme.core.coordinates import (
     DimSize,
     HybridSigmaPressureCoordinate,

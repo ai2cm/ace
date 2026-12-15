@@ -1,9 +1,9 @@
 from collections.abc import Iterable
 
-import dacite
 import pytest
 import torch
 
+from fme.core import dacite
 from fme.core.corrector.loss_config import (
     CorrectorLossConfig,
     CorrectorRegularizationConfig,
@@ -84,7 +84,7 @@ def test_config_post_init_errors():
 def test_names_and_prefixes_is_required_by_dacite(feature_config):
     # the YAML path, not the constructor: omitting the selection is a
     # missing-value error from dacite, not a config that parses and no-ops.
-    with pytest.raises(dacite.exceptions.MissingValueError):
+    with pytest.raises(dacite.MissingValueError):
         dacite.from_dict(feature_config, {}, config=dacite.Config(strict=True))
 
 

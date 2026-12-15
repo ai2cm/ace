@@ -53,11 +53,11 @@ import logging
 import os
 from collections.abc import Sequence
 
-import dacite
 import torch
 
 import fme
 from fme.ace.train.train_config import TrainConfig
+from fme.core import dacite
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.distributed import Distributed
 from fme.core.generics.trainer import Trainer

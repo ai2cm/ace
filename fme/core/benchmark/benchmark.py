@@ -5,10 +5,10 @@ import time
 from collections.abc import Callable
 from typing import Self, final
 
-import dacite
 import matplotlib.pyplot as plt
 import torch
 
+from fme.core import dacite
 from fme.core.benchmark.memory import MemoryResult, benchmark_memory
 from fme.core.benchmark.timer import CUDATimer, NullTimer, Timer, TimerResult
 from fme.core.typing_ import TensorDict

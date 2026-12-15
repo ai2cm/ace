@@ -2,7 +2,6 @@ import datetime
 import warnings
 
 import cftime
-import dacite
 import numpy as np
 import numpy.typing as npt
 import pytest
@@ -19,6 +18,7 @@ from fme.ace.inference.data_writer.main import DataWriterConfig
 from fme.ace.inference.data_writer.raw import get_batch_lead_time_microseconds
 from fme.ace.inference.data_writer.time_coarsen import TimeCoarsenConfig
 from fme.ace.inference.data_writer.zarr import ZarrWriterConfig
+from fme.core import dacite
 from fme.core.dataset.data_typing import VariableMetadata
 from fme.core.device import get_device
 from fme.core.labels import BatchLabels

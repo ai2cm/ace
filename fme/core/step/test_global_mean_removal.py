@@ -1,9 +1,9 @@
 import dataclasses
 
-import dacite
 import pytest
 import torch
 
+from fme.core import dacite
 from fme.core.device import move_tensordict_to_device
 from fme.core.step.global_mean_removal import (
     GlobalMeanRemovalConfigUnion,

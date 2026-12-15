@@ -3,7 +3,6 @@ import logging
 import pathlib
 from collections.abc import Callable, Sequence
 
-import dacite
 import torch
 
 import fme
@@ -13,6 +12,7 @@ from fme.ace.stepper import (
     load_stepper_config_with_override as load_single_stepper_config,
 )
 from fme.ace.stepper.single_module import apply_stepper_override_to_stepper_config
+from fme.core import dacite
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import makedirs
 from fme.core.derived_variables import get_derived_variable_metadata

@@ -10,9 +10,9 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, Protocol
 
-import dacite
 import torch
 
+from fme.core import dacite
 from fme.core.device import get_device
 from fme.downscaling.modules.physicsnemo_unets_v1 import SongUNet
 from fme.downscaling.modules.swinir import SwinIR

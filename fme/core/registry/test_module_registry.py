@@ -4,12 +4,12 @@ import pathlib
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-import dacite
 import pytest
 import torch
 import yaml
 
 import fme
+from fme.core import dacite
 from fme.core.coordinates import HybridSigmaPressureCoordinate, LatLonCoordinates
 from fme.core.dataset_info import DatasetInfo
 from fme.core.labels import LabelEncoding

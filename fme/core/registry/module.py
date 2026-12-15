@@ -5,10 +5,10 @@ from collections.abc import Callable, Mapping
 # we use Type to distinguish from type attr of ModuleSelector
 from typing import Any, ClassVar, Self, Type, final  # noqa: UP035
 
-import dacite
 import torch
 from torch import nn
 
+from fme.core import dacite
 from fme.core.dataset_info import DatasetInfo
 from fme.core.labels import BatchLabels, LabelEncoding
 

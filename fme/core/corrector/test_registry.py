@@ -3,10 +3,10 @@ import datetime
 from collections.abc import Mapping
 from typing import Any
 
-import dacite
 import pytest
 import torch
 
+from fme.core import dacite
 from fme.core.coordinates import NullVerticalCoordinate
 from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig
 from fme.core.corrector.ice import IceCorrectorConfig

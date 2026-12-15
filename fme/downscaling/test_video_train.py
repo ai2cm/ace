@@ -1,9 +1,9 @@
 import os
 
-import dacite
 import pytest
 import yaml
 
+from fme.core import dacite
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.ema import EMAConfig
 from fme.core.logging_utils import LoggingConfig

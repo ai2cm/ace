@@ -6,7 +6,6 @@ import unittest.mock
 from collections.abc import Callable, Collection
 from typing import Any
 
-import dacite
 import pytest
 import torch
 from torch import nn
@@ -15,6 +14,7 @@ import fme
 from fme.ace.registry.stochastic_sfno import NoiseConditionedSFNOBuilder
 from fme.ace.step.fcn3 import FCN3Config, FCN3Selector, FCN3StepConfig
 from fme.ace.testing.fv3gfs_data import get_scalar_dataset
+from fme.core import dacite
 from fme.core.corrector.atmosphere import AtmosphereCorrectorConfig, EnergyBudgetConfig
 from fme.core.distributed.distributed import Distributed
 from fme.core.distributed.non_distributed import DummyWrapper

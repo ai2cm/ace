@@ -2,7 +2,6 @@ import dataclasses
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import dacite
 import pytest
 
 from fme.ace.aggregator.inference.main import InferenceEvaluatorAggregatorConfig
@@ -26,6 +25,7 @@ from fme.ace.train.train_config import (
     _get_inference_callback,
     _get_validation_callback,
 )
+from fme.core import dacite
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.generics.aggregator import AggregatorSummary, InferenceSummary
 from fme.core.logging_utils import LoggingConfig

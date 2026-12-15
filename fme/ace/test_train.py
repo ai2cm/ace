@@ -6,7 +6,6 @@ import tempfile
 import unittest.mock
 from typing import Literal
 
-import dacite
 import numpy as np
 import pytest
 import torch
@@ -64,6 +63,7 @@ from fme.ace.train.train_config import (
     InlineValidationConfig,
     TrainConfig,
 )
+from fme.core import dacite
 from fme.core.coordinates import (
     HEALPixCoordinates,
     HorizontalCoordinates,

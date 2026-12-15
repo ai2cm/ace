@@ -7,7 +7,6 @@ from collections.abc import Collection, Sequence
 from typing import Literal
 
 import cftime
-import dacite
 import torch
 import xarray as xr
 
@@ -20,6 +19,7 @@ from fme.ace.data_loading.inference import (
 from fme.ace.inference.inference import InitialConditionConfig, get_initial_condition
 from fme.ace.requirements import InitialConditionRequirements
 from fme.ace.stepper import StepperOverrideConfig
+from fme.core import dacite
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import makedirs
 from fme.core.derived_variables import get_derived_variable_metadata

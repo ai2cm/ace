@@ -6,7 +6,6 @@ import pathlib
 from collections.abc import Generator, Iterable
 from typing import Any, Literal
 
-import dacite
 import numpy as np
 import pandas as pd
 import torch
@@ -36,6 +35,7 @@ from fme.ace.stepper.single_module import (
     load_weights_and_history as load_uncoupled_weights_and_history,
 )
 from fme.ace.stepper.time_length_probabilities import TimeLengthProbabilities
+from fme.core import dacite
 from fme.core.corrector.output import CorrectorDiagnostics
 from fme.core.dataset_info import DatasetInfo
 from fme.core.distributed import Distributed

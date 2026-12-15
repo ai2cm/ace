@@ -3,11 +3,11 @@ import dataclasses
 import logging
 from datetime import datetime, timedelta
 
-import dacite
 import torch
 import xarray as xr
 import yaml
 
+from fme.core import dacite
 from fme.core.cli import prepare_directory
 from fme.core.dataset.time import TimeSlice
 from fme.core.dicts import to_flat_dict

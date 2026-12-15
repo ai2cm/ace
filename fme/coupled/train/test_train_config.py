@@ -1,7 +1,6 @@
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import dacite
 import pytest
 
 from fme.ace.aggregator.one_step.main import (
@@ -13,6 +12,7 @@ from fme.ace.stepper.time_length_probabilities import (
     TimeLengthProbabilities,
     TimeLengthProbability,
 )
+from fme.core import dacite
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.generics.aggregator import AggregatorSummary, InferenceSummary
 from fme.core.loss import StepLossConfig
