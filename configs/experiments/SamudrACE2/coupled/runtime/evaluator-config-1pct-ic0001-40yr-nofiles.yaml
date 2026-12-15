@@ -1,0 +1,54 @@
+# job_runner/evaluate.sh configs/experiments/SamudrACE2/coupled runtime
+# Wall-clock speed run of the 40-yr out-of-sample 1pctCO2 evaluation, on ace main
+# with the ocean area-weights provider (ai2cm/ace#1648). Copy of
+# configs/experiments/SamudrACE2/eval/paper/coupled/evaluator-config-1pct-ic0001-40yr-paper.yaml
+# on branch exper/2026-12-01-SamudrACE2 (commit 1c03e2f15): same initial condition, stores,
+# start time, length, coupled_steps_in_memory, aggregator, and no stepper override
+# (corrector settings come from the checkpoint). Differences:
+#   - every data_writer files block removed (no zarr/netCDF prediction output);
+#   - experiment_dir is the job's /results, not a GCS directory.
+# The evaluator, not fme.coupled.inference, because inference reads one initial
+# condition file per realm and no merged 1pctCO2 file at 0001-01-06 exists;
+# the evaluator reads the merged stores directly, as the reference did.
+n_coupled_steps: 2916  # --min-runtime 5h
+coupled_steps_in_memory: 18
+checkpoint_path: /ckpt.tar
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  log_to_file: true
+  project: ace-samudra-coupled-cm4
+  entity: ai2cm
+loader:
+  num_data_workers: 1
+  dataset:
+    ocean:
+      merge:
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-1pctco2-1deg-coupled-ocean.zarr
+          engine: zarr
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-1pctco2-1deg-ocean-5daily.zarr
+          engine: zarr
+    atmosphere:
+      merge:
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-1pctco2-1deg-coupled-atmosphere.zarr
+          engine: zarr
+        - data_path: /climate-default
+          file_pattern: 2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr.zarr
+          engine: zarr
+  start_indices:
+    times:
+    - '0001-01-06T00:00:00'
+aggregator:
+  step_diagnostics:
+    correction_maps: true
+experiment_dir: /results
+data_writer:
+  ocean:
+    save_prediction_files: false
+    save_monthly_files: false
+  atmosphere:
+    save_prediction_files: false
+    save_monthly_files: false
