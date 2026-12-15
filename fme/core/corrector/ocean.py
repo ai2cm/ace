@@ -5,6 +5,7 @@ from typing import Any, Literal, Protocol
 
 import torch
 
+from fme.core.area_weights_provider import CosLatAreaWeightsProvider
 from fme.core.atmosphere_data import AtmosphereData
 from fme.core.constants import (
     FREEZING_TEMPERATURE_KELVIN,
@@ -43,9 +44,10 @@ class AreaWeightedSum(Protocol):
     ) -> torch.Tensor: ...
 
 
-GlobalTotal = Callable[[torch.Tensor], torch.Tensor]
-"""Sum of a per-cell field times the cell area over the ocean, keeping the
-horizontal dimensions."""
+OceanTotal = Callable[[torch.Tensor], torch.Tensor]
+"""Sum over the ocean of a per-ocean-area field times the ocean area of each
+cell (cell area times sea surface fraction), keeping the horizontal
+dimensions."""
 
 
 class SaltBudget(Protocol):
@@ -58,7 +60,7 @@ class SaltBudget(Protocol):
         input: OceanData,
         gen: OceanData,
         forcing: OceanData,
-        global_total: GlobalTotal,
+        ocean_total: OceanTotal,
         timestep_seconds: float,
         dtype: torch.dtype,
     ) -> torch.Tensor: ...
@@ -137,6 +139,7 @@ class OceanHeatContentBudgetConfig:
             into the ocean when conserving the heat content. This can be useful
             for correcting errors in heat budget in target data. The same
             additional heating is imposed at all time steps and grid cells.
+            With an area weights provider, it is a rate per unit ocean area.
 
     """
 
@@ -200,7 +203,8 @@ class OceanSaltContentBudgetConfig:
             float64 instead of the data's dtype.
         weight_by_sea_surface_fraction: Weight the column salt content, and
             the area the constant term applies over, by the sea surface
-            fraction.
+            fraction. If False, the salt sums use the whole area of every
+            cell with ocean.
     """
 
     method: Literal["scaled_salinity"]
@@ -250,8 +254,9 @@ class ZosGlobalMeanCorrectionConfig:
     height (``zos``) to a reference value each step.
 
     The global mean is weighted by cell area times ``sea_surface_fraction``
-    (taken from forcing data) over the ``zos`` mask, so fractional coastal
-    cells count by their ocean fraction.
+    (taken from forcing data) over the 2-D ocean mask (``mask_2d``), so
+    fractional coastal cells count by their ocean fraction. With an area
+    weights provider, the mean is over the ``zos`` mask.
 
     Parameters:
         reference_global_mean: Target global mean of ``zos`` in m.
@@ -330,6 +335,7 @@ class OceanHeatContentCorrection:
     timestep_seconds: float
     method: Literal["scaled_temperature"]
     unaccounted_heating: float
+    ocean_area_weights: bool = False
 
     def __call__(
         self,
@@ -358,6 +364,7 @@ class OceanHeatContentCorrection:
             self.timestep_seconds,
             self.method,
             self.unaccounted_heating,
+            self.ocean_area_weights,
         )
         return corrected, corrector_state
 
@@ -374,6 +381,7 @@ class OceanSaltContentCorrection:
     unaccounted_salting: float
     weight_by_sea_surface_fraction: bool
     use_float64: bool
+    ocean_area_weights: bool = False
 
     def __call__(
         self,
@@ -404,6 +412,7 @@ class OceanSaltContentCorrection:
             self.unaccounted_salting,
             self.weight_by_sea_surface_fraction,
             self.use_float64,
+            self.ocean_area_weights,
         )
         return corrected, corrector_state
 
@@ -418,6 +427,7 @@ class ZosGlobalMeanCorrection:
 
     area_weighted_mean: AreaWeightedMean
     reference_global_mean: float
+    ocean_area_weights: bool = False
 
     def __call__(
         self,
@@ -434,10 +444,13 @@ class ZosGlobalMeanCorrection:
         if "zos" not in gen_data:
             return {}, corrector_state
         zos = gen_data["zos"]
-        s = OceanData(forcing_data).sea_surface_fraction
-        global_mean = self.area_weighted_mean(
-            s * zos, keepdim=True, name="zos"
-        ) / self.area_weighted_mean(s, keepdim=True, name="zos")
+        if self.ocean_area_weights:
+            global_mean = self.area_weighted_mean(zos, keepdim=True, name="zos")
+        else:
+            s = OceanData(forcing_data).sea_surface_fraction
+            global_mean = self.area_weighted_mean(
+                s * zos, keepdim=True, name="sea_surface_fraction"
+            ) / self.area_weighted_mean(s, keepdim=True, name="sea_surface_fraction")
         return {"zos": zos - global_mean + self.reference_global_mean}, corrector_state
 
 
@@ -515,6 +528,8 @@ class OceanCorrectorConfig(CorrectorConfigABC):
             dataset_info.ocean_vertical_coordinate,
             dataset_info.timestep,
             spatial_mask_provider=spatial_mask_provider,
+            ocean_area_weights=dataset_info.area_weights_provider
+            != CosLatAreaWeightsProvider,
         )
 
     def _build(
@@ -523,7 +538,20 @@ class OceanCorrectorConfig(CorrectorConfigABC):
         vertical_coordinate: HasOceanDepthIntegral | None,
         timestep: datetime.timedelta,
         spatial_mask_provider: SpatialMaskProviderABC = NullSpatialMaskProvider,
+        ocean_area_weights: bool = False,
     ) -> "OceanCorrector":
+        """
+        Args:
+            gridded_operations: Operations for the global means and sums.
+            vertical_coordinate: Ocean depth coordinate for column integrals.
+            timestep: Model timestep.
+            spatial_mask_provider: Masks for the salt budget.
+            ocean_area_weights: True if ``gridded_operations`` weight
+                per-ocean-area names by cell area times sea surface fraction.
+                The heat content, salt content (when weighted by the sea
+                surface fraction) and zos corrections then drop their own sea
+                surface fraction factor.
+        """
         area_weighted_mean = gridded_operations.area_weighted_mean
         timestep_seconds = timestep.total_seconds()
         corrections: list[Correction] = []
@@ -553,10 +581,14 @@ class OceanCorrectorConfig(CorrectorConfigABC):
                     timestep_seconds,
                     self.ocean_heat_content_correction.method,
                     self.ocean_heat_content_correction.constant_unaccounted_heating,
+                    ocean_area_weights,
                 )
             )
         if self.ocean_salt_content_correction is not None:
             salt_config = self.ocean_salt_content_correction
+            salt_ocean_area_weights = (
+                ocean_area_weights and salt_config.weight_by_sea_surface_fraction
+            )
             corrections.append(
                 OceanSaltContentCorrection(
                     gridded_operations.area_weighted_sum,
@@ -571,6 +603,7 @@ class OceanCorrectorConfig(CorrectorConfigABC):
                     salt_config.constant_unaccounted_salting,
                     salt_config.weight_by_sea_surface_fraction,
                     salt_config.use_float64,
+                    salt_ocean_area_weights,
                 )
             )
         if self.zos_global_mean_correction is not None:
@@ -578,6 +611,7 @@ class OceanCorrectorConfig(CorrectorConfigABC):
                 ZosGlobalMeanCorrection(
                     area_weighted_mean,
                     self.zos_global_mean_correction.reference_global_mean,
+                    ocean_area_weights,
                 )
             )
         return OceanCorrector(corrections)
@@ -673,6 +707,7 @@ def _force_conserve_ocean_heat_content(
     timestep_seconds: float,
     method: Literal["scaled_temperature"] = "scaled_temperature",
     unaccounted_heating: float = 0.0,
+    ocean_area_weights: bool = False,
 ) -> TensorDict:
     """Scale the generated temperature to conserve global ocean heat content.
 
@@ -683,6 +718,11 @@ def _force_conserve_ocean_heat_content(
     with a the cell area, s the sea surface fraction, H the column heat
     content per unit ocean area and F the net energy flux into the ocean
     (including unaccounted heating) per unit total cell area.
+
+    If ``ocean_area_weights`` is set, ``area_weighted_mean`` weights
+    per-ocean-area names by a * s, so H and F / s enter without the factor s;
+    F / s is 0 where s = 0. The unaccounted heating is then per unit ocean
+    area, not total cell area.
     """
     if method != "scaled_temperature":
         raise NotImplementedError(
@@ -700,37 +740,53 @@ def _force_conserve_ocean_heat_content(
         )
     gen = OceanData(gen_data, vertical_coordinate)
     forcing = OceanData(forcing_data)
+    sea_surface_fraction = forcing.sea_surface_fraction
+    reduction_name = (
+        "ocean_heat_content"
+        if ocean_area_weights
+        else "net_energy_flux_into_ocean_column"
+    )
+
+    def per_cell_area(per_ocean_area: torch.Tensor) -> torch.Tensor:
+        if ocean_area_weights:
+            return per_ocean_area
+        return per_ocean_area * sea_surface_fraction
+
     global_gen_ocean_heat_content = area_weighted_mean(
-        gen.ocean_heat_content * forcing.sea_surface_fraction,
+        per_cell_area(gen.ocean_heat_content),
         keepdim=True,
-        name="ocean_heat_content",
+        name=reduction_name,
     )
     global_input_ocean_heat_content = area_weighted_mean(
-        input.ocean_heat_content * forcing.sea_surface_fraction,
+        per_cell_area(input.ocean_heat_content),
         keepdim=True,
-        name="ocean_heat_content",
+        name=reduction_name,
     )
     try:
         # First priority: pre-weighted heat flux in gen_data
-        net_energy_flux_into_ocean = (
-            gen.net_downward_surface_heat_flux_total_area
-            + forcing.geothermal_heat_flux * forcing.sea_surface_fraction
-        )
+        hfds_total_area = gen.net_downward_surface_heat_flux_total_area
     except KeyError:
         try:
             # Second priority: standard heat flux in gen_data
-            net_energy_flux_into_ocean = (
-                gen.net_downward_surface_heat_flux + forcing.geothermal_heat_flux
-            ) * forcing.sea_surface_fraction
+            hfds = gen.net_downward_surface_heat_flux
         except KeyError:
             # Third priority: standard heat flux in input_data
+            hfds = input.net_downward_surface_heat_flux
+        net_energy_flux_into_ocean = per_cell_area(hfds + forcing.geothermal_heat_flux)
+    else:
+        if ocean_area_weights:
             net_energy_flux_into_ocean = (
-                input.net_downward_surface_heat_flux + forcing.geothermal_heat_flux
-            ) * forcing.sea_surface_fraction
+                _divide_where_ocean(hfds_total_area, sea_surface_fraction)
+                + forcing.geothermal_heat_flux
+            )
+        else:
+            net_energy_flux_into_ocean = (
+                hfds_total_area + forcing.geothermal_heat_flux * sea_surface_fraction
+            )
     energy_flux_global_mean = area_weighted_mean(
         net_energy_flux_into_ocean,
         keepdim=True,
-        name="ocean_heat_content",
+        name=reduction_name,
     )
     expected_change_ocean_heat_content = (
         energy_flux_global_mean + unaccounted_heating
@@ -751,6 +807,16 @@ def _force_conserve_ocean_heat_content(
     return out
 
 
+def _divide_where_ocean(
+    per_cell_area: torch.Tensor, sea_surface_fraction: torch.Tensor
+) -> torch.Tensor:
+    """per_cell_area / sea_surface_fraction, and 0 where the fraction is 0."""
+    ocean = sea_surface_fraction > 0
+    # the inner where keeps the division and its gradient finite on land
+    safe_fraction = torch.where(ocean, sea_surface_fraction, 1.0)
+    return torch.where(ocean, per_cell_area / safe_fraction, 0.0)
+
+
 @dataclasses.dataclass
 class SeaSurfaceHeightSaltBudget:
     """Salt budget from the change of the sea surface height,
@@ -768,7 +834,7 @@ class SeaSurfaceHeightSaltBudget:
         input: OceanData,
         gen: OceanData,
         forcing: OceanData,
-        global_total: GlobalTotal,
+        ocean_total: OceanTotal,
         timestep_seconds: float,
         dtype: torch.dtype,
     ) -> torch.Tensor:
@@ -782,8 +848,7 @@ class SeaSurfaceHeightSaltBudget:
             ) from err
         # NaN over land
         height_change = torch.nan_to_num(gen_height - input_height)  # m
-        sea_surface_fraction = forcing.sea_surface_fraction.to(dtype)
-        added_water_volume = global_total(height_change * sea_surface_fraction)  # m**3
+        added_water_volume = ocean_total(height_change)  # m**3
         return -self.reference_salinity_psu * added_water_volume
 
 
@@ -799,7 +864,15 @@ def _force_conserve_ocean_salt_content(
     unaccounted_salting: float,
     weight_by_sea_surface_fraction: bool,
     use_float64: bool,
+    ocean_area_weights: bool = False,
 ) -> TensorDict:
+    """Scale the generated salinity to close the global ocean salt content
+    budget.
+
+    If ``ocean_area_weights`` is set, ``area_weighted_sum`` weights
+    per-ocean-area names by cell area times sea surface fraction, so no sea
+    surface fraction factor is applied here.
+    """
     if method != "scaled_salinity":
         raise NotImplementedError(
             f"Method {method!r} not implemented for ocean salt content conservation"
@@ -808,33 +881,37 @@ def _force_conserve_ocean_salt_content(
     gen = OceanData(gen_data, vertical_coordinate)
     forcing = OceanData(forcing_data)
     dtype = torch.float64 if use_float64 else gen.data["so_0"].dtype
+    reduction_name = (
+        "sea_water_salinity" if ocean_area_weights else "ocean_salt_content"
+    )
 
     def global_total(data: torch.Tensor) -> torch.Tensor:
         # area weights are cell areas as a fraction of the sphere, so scaling
         # the weighted sum by 4 pi R**2 gives the total over the ocean
-        weighted_sum = area_weighted_sum(data, keepdim=True, name="ocean_salt_content")
+        weighted_sum = area_weighted_sum(data, keepdim=True, name=reduction_name)
         return weighted_sum * SPHERE_AREA_M2
 
-    if weight_by_sea_surface_fraction:
+    if weight_by_sea_surface_fraction and not ocean_area_weights:
         sea_surface_fraction = forcing.sea_surface_fraction.to(dtype)
     else:
         sea_surface_fraction = torch.ones(
             (), dtype=dtype, device=gen.data["so_0"].device
         )
 
+    def ocean_total(data: torch.Tensor) -> torch.Tensor:
+        return global_total(data * sea_surface_fraction)
+
     def global_salt_content(data: OceanData) -> torch.Tensor:
         column = vertical_coordinate.depth_integral(data.sea_water_salinity.to(dtype))
-        return global_total(column * sea_surface_fraction)  # psu m**3
+        return ocean_total(column)  # psu m**3
 
     global_gen_salt_content = global_salt_content(gen)
     global_input_salt_content = global_salt_content(input)
-    ocean_area = global_total(
-        torch.ones_like(gen.data["so_0"], dtype=dtype) * sea_surface_fraction
-    )  # m**2
+    ocean_area = ocean_total(torch.ones_like(gen.data["so_0"], dtype=dtype))  # m**2
     expected_change = unaccounted_salting * timestep_seconds * ocean_area
     if budget is not None:
         expected_change = expected_change + budget(
-            input, gen, forcing, global_total, timestep_seconds, dtype
+            input, gen, forcing, ocean_total, timestep_seconds, dtype
         )
     salt_content_correction_ratio = (
         global_input_salt_content + expected_change

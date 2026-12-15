@@ -14,6 +14,11 @@ import torch
 import xarray as xr
 from xarray.coding.times import CFDatetimeCoder
 
+from fme.core.area_weights_provider import (
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
+)
+from fme.core.constants import SPHERE_AREA_M2
 from fme.core.coordinates import (
     DepthCoordinate,
     HybridSigmaPressureCoordinate,
@@ -22,6 +27,7 @@ from fme.core.coordinates import (
 )
 from fme.core.dataset.concat import XarrayConcat, get_dataset
 from fme.core.dataset.merged import MergedXarrayDataset
+from fme.core.dataset.properties import DatasetProperties
 from fme.core.dataset.schedule import IntSchedule
 from fme.core.dataset.time import RepeatedInterval, TimeSlice
 from fme.core.dataset.utils import FillNaNsConfig
@@ -31,6 +37,7 @@ from fme.core.dataset.xarray import (
     XarrayDataConfig,
     XarrayDataset,
     XarraySubset,
+    _get_area_weights_provider,
     _get_cumulative_timesteps,
     _get_file_local_index,
     _get_raw_times,
@@ -1360,6 +1367,98 @@ def test_allow_missing_variables_false_raises_on_missing(mock_monthly_netcdfs):
         )
 
 
+def _area_weights_statics(n_lat: int = 4, n_lon: int = 8) -> xr.Dataset:
+    rng = np.random.default_rng(0)
+    areacello = 1e12 * (1.0 + rng.random((n_lat, n_lon)))
+    sea_surface_fraction = rng.random((n_lat, n_lon))
+    sea_surface_fraction[0, 0] = 0.0
+    return xr.Dataset(
+        {
+            "areacello": (("lat", "lon"), areacello),
+            "sea_surface_fraction": (("lat", "lon"), sea_surface_fraction),
+        }
+    )
+
+
+def test_dataset_properties_area_weights_provider(tmp_path):
+    statics = _area_weights_statics()
+    n_lat, n_lon = statics["areacello"].shape
+    time = xr.date_range("2000-01-01", periods=4, freq="5D", use_cftime=True)
+    ds = statics.assign(
+        foo=(("time", "lat", "lon"), np.random.randn(4, n_lat, n_lon)),
+    ).assign_coords(
+        time=time,
+        lat=np.linspace(-60.0, 60.0, n_lat),
+        lon=np.arange(n_lon) * 45.0,
+    )
+    ds.to_netcdf(tmp_path / "data.nc")
+    config = XarrayDataConfig(data_path=str(tmp_path))
+    dataset = xarray_dataset_constructor(config, ["foo"], 2)
+    provider = dataset.properties.area_weights_provider
+    area_weights = provider.weights_by_key()[provider.weight_key("foo")]
+    expected = statics["areacello"] * statics["sea_surface_fraction"] / SPHERE_AREA_M2
+    np.testing.assert_allclose(area_weights.cpu().numpy(), expected.values, rtol=1e-6)
+
+
+def test__get_area_weights_provider_fills_areacello_where_no_ocean():
+    statics = _area_weights_statics().astype("float32")
+    statics["sea_surface_fraction"][1, 1] = 0.0
+    statics["areacello"][1, 1] = np.nan
+    provider = _get_area_weights_provider(statics, torch.float64, (4, 8))
+    for weights in provider.weights_by_key().values():
+        assert weights.dtype == torch.float64
+        assert torch.isfinite(weights).all()
+        assert weights[1, 1] == 0.0
+
+
+def test__get_area_weights_provider_needs_both_names():
+    statics = _area_weights_statics()
+    for name in ("areacello", "sea_surface_fraction"):
+        provider = _get_area_weights_provider(statics.drop_vars(name), None, (4, 8))
+        assert provider is CosLatAreaWeightsProvider
+
+
+@pytest.mark.parametrize("problem", ["time", "shape", "nan", "nan_over_ocean"])
+def test__get_area_weights_provider_raises(problem):
+    statics = _area_weights_statics()
+    shape: tuple[int, ...] = (4, 8)
+    if problem == "time":
+        statics["areacello"] = statics["areacello"].expand_dims(time=2)
+    elif problem == "shape":
+        shape = (4, 9)
+    elif problem == "nan":
+        statics["sea_surface_fraction"][1, 1] = np.nan
+    else:
+        statics["sea_surface_fraction"][1, 1] = 0.5
+        statics["areacello"][1, 1] = np.nan
+    with pytest.raises(ValueError):
+        _get_area_weights_provider(statics, torch.float32, shape)
+
+
+def test_dataset_properties_update_requires_equal_area_weights_providers():
+    statics = _area_weights_statics()
+    other_statics = statics.copy(deep=True)
+    other_statics["areacello"] = 2.0 * other_statics["areacello"]
+
+    def properties(ds: xr.Dataset) -> DatasetProperties:
+        return DatasetProperties(
+            variable_metadata={},
+            vertical_coordinate=NullVerticalCoordinate(),
+            horizontal_coordinates=LatLonCoordinates(
+                lat=torch.linspace(-60.0, 60.0, 4), lon=torch.arange(8) * 45.0
+            ),
+            spatial_mask_provider=SpatialMaskProvider(),
+            timestep=datetime.timedelta(days=5),
+            is_remote=False,
+            all_labels=None,
+            area_weights_provider=_get_area_weights_provider(ds, None, (4, 8)),
+        )
+
+    properties(statics).update(properties(statics))
+    with pytest.raises(ValueError, match="area weights"):
+        properties(statics).update(properties(other_statics))
+
+
 def _write_statics_only_netcdf(
     path, n_times: int, extra_vars: dict[str, xr.DataArray] | None = None
 ) -> dict[str, np.ndarray]:
@@ -1439,6 +1538,45 @@ def test_statics_only_dataset_merges_with_time_dependent_dataset(tmp_path):
         np.testing.assert_array_equal(
             data[name].numpy(), np.broadcast_to(array, (n_timesteps, *array.shape))
         )
+
+
+@pytest.mark.parametrize("static_names", [["deptho"], ["areacello"]])
+@pytest.mark.parametrize("static_first", [True, False])
+def test_statics_only_dataset_supplies_ocean_area_weights_to_merge(
+    tmp_path, static_names, static_first
+):
+    n_times, n_timesteps = 10, 3
+    static_dir = tmp_path / "static"
+    dynamic_dir = tmp_path / "dynamic"
+    static_dir.mkdir()
+    dynamic_dir.mkdir()
+    statics = _area_weights_statics()
+    _write_statics_only_netcdf(
+        static_dir / "static.nc",
+        n_times,
+        extra_vars={name: statics[name] for name in statics.data_vars},
+    )
+    sst = np.zeros((n_times, 4, 8), dtype=np.float32)
+    _write_statics_only_netcdf(
+        dynamic_dir / "dynamic.nc",
+        n_times,
+        extra_vars={"sst": xr.DataArray(sst, dims=("time", "lat", "lon"))},
+    )
+    static = xarray_dataset_constructor(
+        XarrayDataConfig(data_path=str(static_dir)), static_names, n_timesteps
+    )
+    dynamic = xarray_dataset_constructor(
+        XarrayDataConfig(data_path=str(dynamic_dir)), ["sst"], n_timesteps
+    )
+    assert dynamic.properties.area_weights_provider is CosLatAreaWeightsProvider
+    datasets = [static, dynamic] if static_first else [dynamic, static]
+    merged = MergedXarrayDataset(datasets=datasets)
+    provider = merged.properties.area_weights_provider
+    assert isinstance(provider, OceanAreaWeightsProvider)
+    area_weights = provider.weights_by_key()[provider.weight_key("sst")]
+    expected = statics["areacello"] * statics["sea_surface_fraction"] / SPHERE_AREA_M2
+    np.testing.assert_allclose(area_weights.cpu().numpy(), expected.values, rtol=1e-6)
+    merged[1]
 
 
 def test_dataset_without_spatial_variables_raises_clear_error(tmp_path):
