@@ -16,11 +16,12 @@ class OptimizationABC(abc.ABC):
     @abc.abstractmethod
     def learning_rate(self) -> float: ...
 
+    @abc.abstractmethod
     def get_learning_rate_logs(self) -> dict[str, float]:
         """
         Learning rate(s) to log, keyed by log name.
         """
-        return {"lr": self.learning_rate}
+        ...
 
     @abc.abstractmethod
     def set_learning_rate(self, lr: float):
