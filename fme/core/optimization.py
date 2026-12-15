@@ -8,9 +8,9 @@ from typing import Any, Literal, TypeAlias
 
 import numpy as np
 import torch
-import torch_harmonics.convolution
 from torch import nn
 
+from fme.core import sht
 from fme.core.device import get_device
 from fme.core.disco import DiscreteContinuousConv
 from fme.core.generics.optimization import OptimizationABC
@@ -95,9 +95,9 @@ _MUON_KWARGS = frozenset(
 
 
 # Layers whose weight's axis 0 holds ``groups`` contiguous blocks: output
-# channels for convolutions and DISCO convolutions (also the transposed DISCO
-# convolutions of torch-harmonics, whose weight is ``(out, in // groups, K)``),
-# input channels for nn.ConvTranspose (``(in, out // groups, ...)``).
+# channels for convolutions and DISCO convolutions (fme's and the distributed
+# one fme uses from torch-harmonics), input channels for nn.ConvTranspose
+# (``(in, out // groups, ...)``).
 _GROUPED_LAYER_TYPES = (
     nn.Conv1d,
     nn.Conv2d,
@@ -106,7 +106,7 @@ _GROUPED_LAYER_TYPES = (
     nn.ConvTranspose2d,
     nn.ConvTranspose3d,
     DiscreteContinuousConv,
-    torch_harmonics.convolution.DiscreteContinuousConv,
+    sht.DistributedDiscreteContinuousConvS2,
 )
 
 
@@ -484,7 +484,7 @@ class OptimizationConfig:
         optimizer_type: The type of optimizer to use. ``"Muon"`` updates the
             ``weight`` of each ``nn.Linear``, ``nn.Conv1d/2d/3d``,
             ``nn.ConvTranspose1d/2d/3d`` and DISCO convolution module (fme's
-            and torch-harmonics', distributed ones included; kernels are
+            and ``fme.core.sht.DistributedDiscreteContinuousConvS2``; kernels are
             flattened to ``(shape[0], -1)``, per group for grouped
             convolutions) and each
             :class:`fme.core.muon_weight_parameter.MuonWeightParameter`

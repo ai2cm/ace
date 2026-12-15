@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 import torch
 import torch.nn as nn
-import torch_harmonics.distributed as thd
 
 import fme
 from fme.core import muon as fme_muon
+from fme.core import sht
 from fme.core.disco import DiscreteContinuousConvS2
 from fme.core.muon import (
     MatrixView,
@@ -176,20 +176,16 @@ def test_muon_logs_parameter_split(caplog):
     assert "['0.raw', '0.norm.weight', '0.norm.bias']" in caplog.text
 
 
-def test_torch_harmonics_disco_routes_to_muon_by_module_type():
-    """Distributed DISCO convolutions (torch-harmonics, plain nn.Parameter
-    weights) are selected by module type, grouped like fme's DISCO."""
-    for conv_type in (
-        thd.DistributedDiscreteContinuousConvS2,
-        thd.DistributedDiscreteContinuousConvTransposeS2,
-    ):
-        conv = conv_type(
-            4, 6, in_shape=(8, 16), out_shape=(8, 16), kernel_shape=(3, 3), groups=2
-        ).to(fme.get_device())
-        optimization = _build(conv, _muon_config())
-        assert _views(conv, optimization) == {
-            "weight": MatrixView((2, 3, 2, conv.weight.shape[2]), (1,), (2, 3))
-        }
+def test_distributed_disco_routes_to_muon_by_module_type():
+    """The distributed DISCO convolution (torch-harmonics, plain nn.Parameter
+    weight) is selected by module type, grouped like fme's DISCO."""
+    conv = sht.DistributedDiscreteContinuousConvS2(
+        4, 6, in_shape=(8, 16), out_shape=(8, 16), kernel_shape=(3, 3), groups=2
+    ).to(fme.get_device())
+    optimization = _build(conv, _muon_config())
+    assert _views(conv, optimization) == {
+        "weight": MatrixView((2, 3, 2, conv.weight.shape[2]), (1,), (2, 3))
+    }
 
 
 def test_muon_warns_when_only_raw_matrices():
