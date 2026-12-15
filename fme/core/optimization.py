@@ -2,15 +2,16 @@ import contextlib
 import dataclasses
 import itertools
 import warnings
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any, Literal, TypeAlias
 
+import dacite
 import numpy as np
 import torch
 from torch import nn
 
 from fme.core.device import get_device
-from fme.core.generics.optimization import OptimizationABC
+from fme.core.generics.optimization import OptimizationABC, OptimizationModules
 from fme.core.muon import ADJUST_LR_FNS as MUON_ADJUST_LR_FNS
 from fme.core.muon import Muon, check_muon_state_dict_compatible
 from fme.core.scheduler import LRScheduler, SchedulerConfig, SequentialSchedulerConfig
@@ -179,6 +180,79 @@ def _build_optimizer(
         raise ValueError(f"Unknown optimizer type: {optimizer_type}")
 
 
+def flatten_optimization_modules(modules: OptimizationModules) -> nn.ModuleList:
+    """Concatenate per-component module lists in key order; a module list is
+    returned unchanged.
+    """
+    if isinstance(modules, Mapping):
+        return nn.ModuleList(
+            [module for component in modules.values() for module in component]
+        )
+    return modules
+
+
+def _step_scheduler(
+    scheduler: LRScheduler, valid_loss: float | None, is_iteration: bool
+) -> None:
+    if scheduler.should_step(is_iteration):
+        try:
+            if valid_loss is not None:
+                scheduler.step(metrics=valid_loss)
+            else:
+                scheduler.step()
+        except TypeError:
+            # Some schedulers don't accept metrics argument
+            scheduler.step()
+
+
+def _load_optimizer_state(
+    optimizer: torch.optim.Optimizer, optimizer_state_dict: dict[str, Any]
+) -> None:
+    """Load a resumed optimizer's state, keeping each group's fresh foreach."""
+    check_muon_state_dict_compatible(optimizer, optimizer_state_dict)
+    # load_state_dict restores each group's saved hyperparameters, but
+    # foreach is an implementation choice of this run, not training state:
+    # keep the freshly-built value (see _default_foreach).
+    fresh_foreach = [g.get("foreach") for g in optimizer.param_groups]
+    optimizer.load_state_dict(optimizer_state_dict)
+    for group, foreach in zip(optimizer.param_groups, fresh_foreach):
+        if "foreach" in group:
+            group["foreach"] = foreach
+
+
+def _n_params(optimizer_state_dict: Mapping[str, Any]) -> int:
+    return sum(len(group["params"]) for group in optimizer_state_dict["param_groups"])
+
+
+def _load_optimizer_state_for_finetuning(
+    optimizer: torch.optim.Optimizer, optimizer_state_dict: dict[str, Any]
+) -> None:
+    """Load per-parameter running state, keeping ``optimizer``'s per-group
+    hyperparameters. See ``Optimization.load_optimizer_state_for_finetuning``.
+    """
+    check_muon_state_dict_compatible(optimizer, optimizer_state_dict)
+    fresh_hparams = [
+        {k: v for k, v in g.items() if k != "params"} for g in optimizer.param_groups
+    ]
+    try:
+        optimizer.load_state_dict(optimizer_state_dict)
+    except ValueError as e:
+        raise ValueError(
+            "Failed to load optimizer state for fine-tuning: parameter "
+            "groups in the checkpoint are incompatible with the "
+            "freshly-built optimizer (e.g. group count or per-group "
+            "parameter count mismatch). This typically indicates the "
+            "model architecture or trainable-parameter set changed "
+            "between the source checkpoint and the current run. "
+            f"Underlying error: {e}"
+        ) from e
+    for group, hparams in zip(optimizer.param_groups, fresh_hparams):
+        for k in list(group.keys()):
+            if k != "params":
+                del group[k]
+        group.update(hparams)
+
+
 class Optimization(OptimizationABC):
     def __init__(
         self,
@@ -217,6 +291,10 @@ class Optimization(OptimizationABC):
     def learning_rate(self) -> float:
         return self.optimizer.param_groups[0]["lr"]
 
+    @property
+    def learning_rates(self) -> dict[str, float]:
+        return {}
+
     def set_mode(self, modules: nn.ModuleList):
         """
         Sets the mode of the module to train.
@@ -240,15 +318,7 @@ class Optimization(OptimizationABC):
             is_iteration: Whether the step is called from a training iteration or at
                 the end of an epoch. Default is epoch.
         """
-        if self.scheduler.should_step(is_iteration):
-            try:
-                if valid_loss is not None:
-                    self.scheduler.step(metrics=valid_loss)
-                else:
-                    self.scheduler.step()
-            except TypeError:
-                # Some schedulers don't accept metrics argument
-                self.scheduler.step()
+        _step_scheduler(self.scheduler, valid_loss, is_iteration)
 
     def detach_if_using_gradient_accumulation(self, state: TensorMapping) -> TensorDict:
         if self._use_gradient_accumulation:
@@ -330,34 +400,23 @@ class Optimization(OptimizationABC):
                 containing at least ``"optimizer_state_dict"``.
 
         Raises:
-            ValueError: If the checkpoint's parameter groups are not
-                structurally compatible with the freshly-built optimizer
-                (e.g. different group count or per-group parameter count),
-                or if one but not both of the checkpoint and the current
-                optimizer is Muon.
+            ValueError: If ``state`` holds one optimizer per component, if
+                the checkpoint's parameter groups are not structurally
+                compatible with the freshly-built optimizer (e.g. different
+                group count or per-group parameter count), or if one but not
+                both of the checkpoint and the current optimizer is Muon.
         """
-        check_muon_state_dict_compatible(self.optimizer, state["optimizer_state_dict"])
-        fresh_hparams = [
-            {k: v for k, v in g.items() if k != "params"}
-            for g in self.optimizer.param_groups
-        ]
-        try:
-            self.optimizer.load_state_dict(state["optimizer_state_dict"])
-        except ValueError as e:
+        if "components" in state:
             raise ValueError(
-                "Failed to load optimizer state for fine-tuning: parameter "
-                "groups in the checkpoint are incompatible with the "
-                "freshly-built optimizer (e.g. group count or per-group "
-                "parameter count mismatch). This typically indicates the "
-                "model architecture or trainable-parameter set changed "
-                "between the source checkpoint and the current run. "
-                f"Underlying error: {e}"
-            ) from e
-        for group, hparams in zip(self.optimizer.param_groups, fresh_hparams):
-            for k in list(group.keys()):
-                if k != "params":
-                    del group[k]
-            group.update(hparams)
+                "Optimization state at resume_optimizer_ckpt_path holds one "
+                f"optimizer per component ({sorted(state['components'])}); it "
+                "cannot load into a single optimizer. Use the per-component "
+                "optimization config and set each component's "
+                "resume_optimizer_ckpt_path."
+            )
+        _load_optimizer_state_for_finetuning(
+            self.optimizer, state["optimizer_state_dict"]
+        )
         if self.gscaler is not None and state.get("gscaler_state_dict") is not None:
             self.gscaler.load_state_dict(state["gscaler_state_dict"])
 
@@ -382,15 +441,13 @@ class Optimization(OptimizationABC):
             ValueError: If one but not both of the saved and the current
                 optimizer is Muon.
         """
-        check_muon_state_dict_compatible(self.optimizer, state["optimizer_state_dict"])
-        # load_state_dict restores each group's saved hyperparameters, but
-        # foreach is an implementation choice of this run, not training state:
-        # keep the freshly-built value (see _default_foreach).
-        fresh_foreach = [g.get("foreach") for g in self.optimizer.param_groups]
-        self.optimizer.load_state_dict(state["optimizer_state_dict"])
-        for group, foreach in zip(self.optimizer.param_groups, fresh_foreach):
-            if "foreach" in group:
-                group["foreach"] = foreach
+        if "components" in state:
+            raise ValueError(
+                "Optimization state holds one optimizer per component "
+                f"({sorted(state['components'])}); it cannot load into a single "
+                "optimizer. Use the per-component optimization config."
+            )
+        _load_optimizer_state(self.optimizer, state["optimizer_state_dict"])
         self.scheduler.load_state_dict(state["scheduler_state_dict"])
         if self.gscaler is not None:
             self.gscaler.load_state_dict(state["gscaler_state_dict"])
@@ -399,6 +456,242 @@ class Optimization(OptimizationABC):
         with torch.no_grad():
             if torch.isnan(loss):
                 raise ValueError("Loss is NaN-valued during training.")
+
+
+@dataclasses.dataclass
+class _OptimizerEntry:
+    optimizer: torch.optim.Optimizer
+    scheduler: LRScheduler
+    max_grad_norm: float | None
+
+
+def _has_grad(optimizer: torch.optim.Optimizer) -> bool:
+    return any(
+        param.grad is not None
+        for group in optimizer.param_groups
+        for param in group["params"]
+    )
+
+
+class OptimizationDict(OptimizationABC):
+    """One optimizer and LR scheduler per component over one shared backward
+    pass and one shared GradScaler.
+
+    ``learning_rate`` is the first component's first-group learning rate.
+    Each component's scheduler steps that component's learning rate alone.
+    Setting one learning rate for all components (LR tuning) is not supported.
+    """
+
+    def __init__(
+        self,
+        entries: Mapping[str, _OptimizerEntry],
+        enable_automatic_mixed_precision: bool,
+        use_gradient_accumulation: bool = False,
+        get_checkpoint: Callable[
+            [int], Checkpoint | NoCheckpoint
+        ] = lambda _: NoCheckpoint(),
+    ):
+        if len(entries) == 0:
+            raise ValueError("OptimizationDict requires at least one component.")
+        self._entries = dict(entries)
+        if enable_automatic_mixed_precision:
+            self.gscaler: torch.amp.GradScaler | None = torch.amp.GradScaler("cuda")
+        else:
+            self.gscaler = None
+        self._accumulated_loss = torch.tensor(0.0, device=get_device())
+        self._use_gradient_accumulation = use_gradient_accumulation
+        self._get_checkpoint = get_checkpoint
+
+    @property
+    def _first(self) -> _OptimizerEntry:
+        return next(iter(self._entries.values()))
+
+    def checkpoint(self, module: nn.Module, step: int) -> nn.Module:
+        return self._get_checkpoint(step)(module)
+
+    @contextlib.contextmanager
+    def autocast(self):
+        enabled = self.gscaler is not None
+        dtype = torch.bfloat16 if enabled else None
+        with torch.amp.autocast("cuda", enabled=enabled, dtype=dtype):
+            yield
+
+    @property
+    def learning_rate(self) -> float:
+        return self._first.optimizer.param_groups[0]["lr"]
+
+    @property
+    def learning_rates(self) -> dict[str, float]:
+        return {
+            key: entry.optimizer.param_groups[0]["lr"]
+            for key, entry in self._entries.items()
+        }
+
+    def set_learning_rate(self, lr: float):
+        raise NotImplementedError(
+            "Per-component optimization has one learning rate per component; "
+            "setting a single learning rate (LR tuning) is not supported."
+        )
+
+    def set_mode(self, modules: nn.ModuleList):
+        for m in modules:
+            m.train()
+
+    def step_scheduler(
+        self, valid_loss: float | None = None, is_iteration: bool = False
+    ):
+        for entry in self._entries.values():
+            _step_scheduler(entry.scheduler, valid_loss, is_iteration)
+
+    def detach_if_using_gradient_accumulation(self, state: TensorMapping) -> TensorDict:
+        if self._use_gradient_accumulation:
+            return {k: v.detach() for k, v in state.items()}
+        return dict(state)
+
+    def accumulate_loss(self, loss: torch.Tensor):
+        with torch.no_grad():
+            if torch.isnan(loss):
+                raise ValueError("Loss is NaN-valued during training.")
+        self._accumulated_loss += loss
+        if self._use_gradient_accumulation:
+            self._backward(loss)
+
+    def get_accumulated_loss(self) -> torch.Tensor:
+        return self._accumulated_loss
+
+    def _backward(self, loss: torch.Tensor):
+        if self.gscaler is not None:
+            self.gscaler.scale(loss).backward()
+        else:
+            loss.backward()
+
+    def _clip_gradients(self, entry: _OptimizerEntry):
+        if entry.max_grad_norm is None:
+            return
+        if self.gscaler is not None:
+            self.gscaler.unscale_(entry.optimizer)
+        params = itertools.chain.from_iterable(
+            group["params"] for group in entry.optimizer.param_groups
+        )
+        torch.nn.utils.clip_grad_norm_(params, entry.max_grad_norm)
+
+    def step_weights(self):
+        if not self._use_gradient_accumulation:
+            self._backward(self._accumulated_loss)
+        stepped = False
+        for entry in self._entries.values():
+            # GradScaler.step raises "No inf checks were recorded for this
+            # optimizer" when no param has a grad: a frozen component, or a
+            # single-component batch whose loss does not reach it.
+            if not _has_grad(entry.optimizer):
+                continue
+            self._clip_gradients(entry)
+            if self.gscaler is not None:
+                self.gscaler.step(entry.optimizer)
+            else:
+                entry.optimizer.step()
+            stepped = True
+        for entry in self._entries.values():
+            entry.optimizer.zero_grad()
+        # GradScaler.update raises "No inf checks were recorded prior to
+        # update" when no optimizer stepped.
+        if self.gscaler is not None and stepped:
+            self.gscaler.update()
+        self._accumulated_loss = torch.tensor(0.0, device=get_device())
+
+    def load_optimizer_state_for_finetuning(self, key: str, state: Mapping[str, Any]):
+        """Load one component's per-parameter running state from a saved
+        optimization state, keeping this config's hyperparameters and schedule.
+
+        ``state`` is either a single-optimizer state (e.g. an uncoupled
+        ``ckpt.tar``) or a per-component state holding ``key``. The shared
+        GradScaler starts fresh.
+
+        Raises:
+            ValueError: If a per-component ``state`` has no ``key`` entry, or
+                a single-optimizer ``state`` holds as many parameters as all
+                components together (one optimizer saved over all
+                components), or the saved parameter groups do not match
+                component ``key``'s, or one
+                but not both of the saved and the current optimizer is Muon.
+        """
+        if "components" in state:
+            if key not in state["components"]:
+                raise ValueError(
+                    f"Saved per-component optimization state has no {key!r} "
+                    f"entry; it has {sorted(state['components'])}."
+                )
+            state = state["components"][key]
+        else:
+            n_saved = _n_params(state["optimizer_state_dict"])
+            n_all = sum(
+                _n_params(entry.optimizer.state_dict())
+                for entry in self._entries.values()
+            )
+            if n_saved == n_all != _n_params(self._entries[key].optimizer.state_dict()):
+                raise ValueError(
+                    "Saved optimization state looks saved with one optimizer "
+                    f"over all components ({n_saved} parameters, the sum over "
+                    f"{sorted(self._entries)}); it cannot load into component "
+                    f"{key!r}. Set resume_optimizer_ckpt_path in a single "
+                    "optimization config instead, or give each component a "
+                    "per-component or uncoupled checkpoint."
+                )
+        _load_optimizer_state_for_finetuning(
+            self._entries[key].optimizer, state["optimizer_state_dict"]
+        )
+
+    def get_state(self):
+        return {
+            "components": {
+                key: {
+                    "optimizer_state_dict": entry.optimizer.state_dict(),
+                    "scheduler_state_dict": entry.scheduler.state_dict(),
+                }
+                for key, entry in self._entries.items()
+            },
+            "gscaler_state_dict": (
+                self.gscaler.state_dict() if self.gscaler is not None else None
+            ),
+        }
+
+    def load_state(self, state):
+        """
+        Raises:
+            ValueError: If ``state`` is a single-optimizer state, or its
+                components differ from this optimization's, or one but not
+                both of a saved and a current optimizer is Muon.
+        """
+        if "components" not in state:
+            raise ValueError(
+                "Optimization state holds a single optimizer over all "
+                "components; it cannot load into per-component optimizers. "
+                "Start the optimizers fresh, or set each component's "
+                "resume_optimizer_ckpt_path."
+            )
+        saved = set(state["components"])
+        if saved != set(self._entries):
+            raise ValueError(
+                f"Saved optimization components {sorted(saved)} differ from "
+                f"configured components {sorted(self._entries)}."
+            )
+        for key, entry in self._entries.items():
+            component_state = state["components"][key]
+            _load_optimizer_state(
+                entry.optimizer, component_state["optimizer_state_dict"]
+            )
+            entry.scheduler.load_state_dict(component_state["scheduler_state_dict"])
+        if self.gscaler is not None:
+            self.gscaler.load_state_dict(state["gscaler_state_dict"])
+
+
+_SHARED_OPTIMIZATION_FIELDS = (
+    "enable_automatic_mixed_precision",
+    "use_gradient_accumulation",
+    "checkpoint",
+)
+"""OptimizationConfig fields that act on the shared backward pass of a
+per-component optimization, so must agree across components."""
 
 
 @dataclasses.dataclass
@@ -525,10 +818,12 @@ class OptimizationConfig:
             return True
         return self.scheduler.type is not None
 
-    def build(self, modules: torch.nn.ModuleList, max_epochs: int) -> Optimization:
+    def build_optimizer_and_scheduler(
+        self, modules: OptimizationModules, max_epochs: int
+    ) -> tuple[torch.optim.Optimizer, LRScheduler]:
         named_parameters = [
             (f"{i}.{name}", param)
-            for i, module in enumerate(modules)
+            for i, module in enumerate(flatten_optimization_modules(modules))
             for name, param in module.named_parameters()
         ]
         optimizer = _build_optimizer(
@@ -538,7 +833,11 @@ class OptimizationConfig:
             self.kwargs,
             adamw_names=self.adamw_names,
         )
-        scheduler = self.scheduler.build(optimizer, max_epochs)
+        return optimizer, self.scheduler.build(optimizer, max_epochs)
+
+    def build(self, modules: OptimizationModules, max_epochs: int) -> Optimization:
+        """A per-component mapping is flattened in key order into one optimizer."""
+        optimizer, scheduler = self.build_optimizer_and_scheduler(modules, max_epochs)
         optimization = Optimization(
             optimizer=optimizer,
             scheduler=scheduler,
@@ -547,11 +846,49 @@ class OptimizationConfig:
             get_checkpoint=self.checkpoint.build,
             max_grad_norm=self.max_grad_norm,
         )
-        if self.resume_optimizer_ckpt_path is not None:
-            _load_finetune_optimization_state(
-                optimization, self.resume_optimizer_ckpt_path
-            )
+        finetuning_state = self.read_finetuning_state()
+        if finetuning_state is not None:
+            optimization.load_optimizer_state_for_finetuning(finetuning_state)
         return optimization
+
+    def read_finetuning_state(self) -> dict[str, Any] | None:
+        """The optimization state at ``resume_optimizer_ckpt_path``, if set."""
+        if self.resume_optimizer_ckpt_path is None:
+            return None
+        return _read_optimization_state(self.resume_optimizer_ckpt_path)
+
+    def build_entry(self, modules: nn.ModuleList, max_epochs: int) -> _OptimizerEntry:
+        """One component's optimizer, scheduler and clip norm."""
+        optimizer, scheduler = self.build_optimizer_and_scheduler(modules, max_epochs)
+        return _OptimizerEntry(
+            optimizer=optimizer, scheduler=scheduler, max_grad_norm=self.max_grad_norm
+        )
+
+    def build_dict(self, entries: Mapping[str, _OptimizerEntry]) -> OptimizationDict:
+        """Combine per-component entries under this config's fields that act on
+        the shared backward pass (``_SHARED_OPTIMIZATION_FIELDS``).
+        """
+        return OptimizationDict(
+            entries,
+            enable_automatic_mixed_precision=self.enable_automatic_mixed_precision,
+            use_gradient_accumulation=self.use_gradient_accumulation,
+            get_checkpoint=self.checkpoint.build,
+        )
+
+    def validate_agrees_with(self, configs: Mapping[str, "OptimizationConfig"]):
+        """
+        Raises:
+            ValueError: If a field that acts on the shared backward pass
+                (``_SHARED_OPTIMIZATION_FIELDS``) differs between this config
+                and any of ``configs``.
+        """
+        for name in _SHARED_OPTIMIZATION_FIELDS:
+            values = {key: getattr(config, name) for key, config in configs.items()}
+            if any(value != getattr(self, name) for value in values.values()):
+                raise ValueError(
+                    f"optimization.<component>.{name} must agree across "
+                    f"components, got {values}."
+                )
 
     def get_state(self) -> Mapping[str, Any]:
         return dataclasses.asdict(self)
@@ -559,6 +896,99 @@ class OptimizationConfig:
     @classmethod
     def from_state(cls, state: Mapping[str, Any]) -> "OptimizationConfig":
         return cls(**state)
+
+
+OptimizationConfigDict: TypeAlias = dict[str, OptimizationConfig]
+"""One OptimizationConfig per independently optimized component."""
+
+
+def parse_optimization_config(
+    value: OptimizationConfig | Mapping[str, Any], keys: Collection[str]
+) -> OptimizationConfig | OptimizationConfigDict:
+    """
+    Choose the form of ``value`` before dacite parses it, so an invalid
+    block raises its own error rather than dacite's ``UnionMatchError``.
+
+    Args:
+        value: An OptimizationConfig, or a mapping holding either one
+            OptimizationConfig's fields or one entry per component.
+        keys: The component names of the per-component form.
+
+    Returns:
+        The per-component form if ``value`` is a non-empty mapping whose keys
+        are all in ``keys``, else one OptimizationConfig (``{}`` included).
+
+    Raises:
+        ValueError: If ``value`` holds some but not only keys in ``keys``.
+    """
+    if isinstance(value, OptimizationConfig):
+        return value
+    if isinstance(value, Mapping) and set(value) & set(keys):
+        if set(value) <= set(keys):
+            return {key: _to_optimization_config(entry) for key, entry in value.items()}
+        raise ValueError(
+            "Optimization config mixes forms: the per-component form takes only "
+            f"the keys {sorted(keys)}, the single form only OptimizationConfig "
+            f"fields; got unexpected keys {sorted(set(value) - set(keys))} "
+            f"beside {sorted(set(value) & set(keys))}."
+        )
+    return _to_optimization_config(value)
+
+
+def _to_optimization_config(
+    value: OptimizationConfig | Mapping[str, Any],
+) -> OptimizationConfig:
+    if isinstance(value, OptimizationConfig):
+        return value
+    if not isinstance(value, Mapping):
+        raise TypeError(
+            f"Expected an OptimizationConfig or a mapping, got {type(value).__name__}."
+        )
+    return dacite.from_dict(
+        OptimizationConfig, dict(value), config=dacite.Config(strict=True)
+    )
+
+
+def validate_optimization_config_dict(
+    configs: OptimizationConfigDict, keys: Collection[str]
+) -> None:
+    """
+    Raises:
+        ValueError: If the keys of ``configs`` differ from ``keys``, or a
+            field that acts on the shared backward pass differs across entries.
+    """
+    missing = set(keys) - set(configs)
+    unknown = set(configs) - set(keys)
+    if missing or unknown:
+        raise ValueError(
+            f"Per-component optimization needs exactly the keys {sorted(keys)}; "
+            f"missing {sorted(missing)}, unknown {sorted(unknown)}."
+        )
+    next(iter(configs.values())).validate_agrees_with(configs)
+
+
+def build_optimization_dict(
+    configs: OptimizationConfigDict,
+    modules: Mapping[str, nn.ModuleList],
+    max_epochs: int,
+) -> OptimizationDict:
+    """Build one optimizer and scheduler per key of ``modules``, in its order.
+
+    Parameter names restart at ``0.<name>`` within each component, as for an
+    uncoupled stepper, so ``adamw_names`` and ``resume_optimizer_ckpt_path``
+    carry over from uncoupled configs.
+    """
+    validate_optimization_config_dict(configs, keys=modules.keys())
+    entries = {
+        key: configs[key].build_entry(component_modules, max_epochs)
+        for key, component_modules in modules.items()
+    }
+    optimization = next(iter(configs.values())).build_dict(entries)
+    for key in modules:
+        finetuning_state = configs[key].read_finetuning_state()
+        if finetuning_state is not None:
+            optimization.load_optimizer_state_for_finetuning(key, finetuning_state)
+    return optimization
 
 
 NestedTensor: TypeAlias = (
@@ -577,14 +1007,8 @@ def _tensors_to_device(obj: NestedTensor, device: torch.device):
     return obj
 
 
-def _load_finetune_optimization_state(optimization: Optimization, checkpoint_path: str):
-    """Load optimizer (and optionally grad scaler) state for fine-tuning.
-
-    Only loads the optimizer state dict and grad scaler state from the
-    checkpoint. Scheduler state and training counters are not restored, so
-    the current config's schedule starts from scratch. All freshly-built
-    optimizer per-group hyperparameters (lr, weight_decay, betas, eps, ...)
-    are preserved from the current job's TrainConfig.
+def _read_optimization_state(checkpoint_path: str) -> dict[str, Any]:
+    """Read a ckpt.tar's optimization state onto the training device.
 
     The checkpoint is loaded on CPU so that only the optimization state
     (not model weights, EMA, etc.) is transferred to the training device.
@@ -598,8 +1022,7 @@ def _load_finetune_optimization_state(optimization: Optimization, checkpoint_pat
         )
     optim_state = checkpoint["optimization"]
     del checkpoint
-    optim_state = _tensors_to_device(optim_state, get_device())
-    optimization.load_optimizer_state_for_finetuning(optim_state)
+    return _tensors_to_device(optim_state, get_device())
 
 
 class NullOptimization(OptimizationABC):
@@ -613,6 +1036,10 @@ class NullOptimization(OptimizationABC):
     @property
     def learning_rate(self) -> float:
         return float("nan")
+
+    @property
+    def learning_rates(self) -> dict[str, float]:
+        return {}
 
     def set_learning_rate(self, lr: float):
         pass
