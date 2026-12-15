@@ -277,6 +277,8 @@ class Optimization(OptimizationABC):
             ).item()
 
     def _grads_are_finite(self) -> bool:
+        # Clipping already reduced every gradient to a norm, which is
+        # non-finite iff some gradient element is; reuse it when available.
         if self._last_grad_norm is not None:
             return math.isfinite(self._last_grad_norm)
         grads = [

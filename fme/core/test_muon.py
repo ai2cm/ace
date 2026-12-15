@@ -255,7 +255,6 @@ def test_load_adamw_state_into_single_group_muon_raises():
             {
                 "optimizer_state_dict": adamw.state_dict(),
                 "scheduler_state_dict": optimization.scheduler.state_dict(),
-                "gscaler_state_dict": None,
             }
         )
 
@@ -462,7 +461,6 @@ def test_muon_loads_state_without_adjust_lr_fn():
         {
             "optimizer_state_dict": saved,
             "scheduler_state_dict": optimization.scheduler.state_dict(),
-            "gscaler_state_dict": None,
         }
     )
     assert optimization.optimizer.param_groups[0]["adjust_lr_fn"] is None
