@@ -1,0 +1,26 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
+
+# Speed sweep of best_inference_ckpt of SamudrACE2 jointpairs o2a2rs0 (wandb p40e5561):
+# 324 coupled steps of the free-running 1pctCO2 inference in ../runtime (same initial condition,
+# forcing, checkpoint, no output files), over coupled_steps_in_memory in {6, 18, 36, 54} and
+# forcing_loader.num_data_workers in {1, 4}, on titan (B200); jupiter (H100) runs 6, 18, 36 only:
+# device memory grows with coupled_steps_in_memory, and 54 is expected to exceed H100 memory.
+# Config tag: 1pct-ic0001-324steps-mem<coupled_steps_in_memory>-workers<num_data_workers>.
+# Row tag: o2a2rs0-<cluster>. Both appear in the Beaker job name and wandb run name.
+# Launched by hand, from the repo root:
+#   bash job_runner/inference.sh configs/experiments/SamudrACE2/coupled runtime-sweep
+# Checkpoint: Beaker dataset jamesd/SamudrACE2-p40e5561 (results_dataset column), as in ../runtime.
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem6-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem6-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem18-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem18-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem36-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem36-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem54-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-titan|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem54-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-jupiter|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem6-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||jupiter||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-jupiter|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem6-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||jupiter||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-jupiter|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem18-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||jupiter||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-jupiter|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem18-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||jupiter||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-jupiter|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem36-workers1|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||jupiter||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0-jupiter|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_1pct-ic0001-324steps-mem36-workers4|best_inference_ckpt|urgent|--min-runtime 1h||01M9XYVCR27FFWJTFW0BKXPN8M||jupiter||||1|

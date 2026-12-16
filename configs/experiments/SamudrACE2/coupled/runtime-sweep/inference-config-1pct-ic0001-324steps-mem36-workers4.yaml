@@ -1,0 +1,52 @@
+# job_runner/inference.sh configs/experiments/SamudrACE2/coupled runtime-sweep
+# Speed sweep: runtime/inference-config-1pct-ic0001-40yr-nofiles.yaml with
+# n_coupled_steps 324 (divisible by every coupled_steps_in_memory in the sweep: 6, 18, 36, 54),
+# coupled_steps_in_memory 36, forcing_loader.num_data_workers 4; nothing else changed.
+# The coupled forcing loader has no prefetch setting (CoupledForcingDataLoaderConfig).
+experiment_dir: /results
+n_coupled_steps: 324  # 4.4 years of 5-day ocean steps
+coupled_steps_in_memory: 36
+checkpoint_path: /ckpt.tar
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  log_to_file: true
+  project: ace-samudra-coupled-cm4
+  entity: ai2cm
+initial_condition:
+  ocean:
+    path: /climate-default/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_ocean_ic.nc
+    engine: netcdf4
+  atmosphere:
+    path: /climate-default/2026-12-15-om4-1pctco2-1deg-coupled-ic/0001-01-06_atmosphere_ic.nc
+    engine: netcdf4
+  start_indices:
+    times:
+    - '0001-01-06T00:00:00'
+forcing_loader:
+  num_data_workers: 4
+  ocean:
+    dataset:
+      merge:
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-1pctco2-1deg-coupled-ocean.zarr
+          engine: zarr
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-1pctco2-1deg-ocean-5daily.zarr
+          engine: zarr
+  atmosphere:
+    dataset:
+      merge:
+        - data_path: /climate-default
+          file_pattern: 2026-07-15-om4-1pctco2-1deg-coupled-atmosphere.zarr
+          engine: zarr
+        - data_path: /climate-default
+          file_pattern: 2026-06-19-CM4-1pctCO2-atmosphere-land-1deg-8layer-140yr.zarr
+          engine: zarr
+data_writer:
+  ocean:
+    save_prediction_files: false
+    save_monthly_files: false
+  atmosphere:
+    save_prediction_files: false
+    save_monthly_files: false
