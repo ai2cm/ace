@@ -12,6 +12,6 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # /ckpt.tar by the launcher but not read by these configs.
 # Launched by hand, from the repo root:
 #   bash job_runner/inference.sh configs/experiments/SamudrACE2/coupled hf-repo-check
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_hf-piC-ic0244-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_hf-1pct-ic0001-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_hf-4xCO2-ic0301-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|ran_inf_hf-piC-ic0244-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|ran_inf_hf-1pct-ic0001-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|ran_inf_hf-4xCO2-ic0301-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
