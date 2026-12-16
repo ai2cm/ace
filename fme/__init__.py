@@ -1,4 +1,4 @@
-__version__ = "2026.10.0"
+__version__ = "2026.12.0"
 
 
 from . import ace, coupled
