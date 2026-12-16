@@ -9,4 +9,4 @@ group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_
 # Checkpoint: Beaker dataset jamesd/SamudrACE2-p40e5561 (results_dataset column), a copy of the
 # training's best_inference_ckpt with its four empty Step-config copied_outputs keys removed, so
 # ace main (which has no copied_outputs field) can load it. Tensors bitwise identical to the original.
-SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|running_inf_1pct-ic0001-40yr-nofiles|best_inference_ckpt|urgent|--min-runtime 5h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|ran_inf_1pct-ic0001-40yr-nofiles|best_inference_ckpt|urgent|--min-runtime 5h||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
