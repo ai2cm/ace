@@ -10,6 +10,11 @@ differences to the alternating recipe (ufs1deg-era5-samudrace2-fto-then-alt.yaml
   -shortlead1ep   objective_per_batch {ocean: 1, atmosphere: 1}: the atmosphere is trained on its own schedule's
                   step loss in coupled batches (1-80 steps, last step) instead of joint pairs, and there are no
                   uncoupled atmosphere batches; per-component optimizers and the ocean schedule unchanged
+  -jointshortlead1ep   joint pairs kept, but at the short atmosphere leads of the atmosphere schedule: pairs
+                  [1, 1] x12, [1, 2] x4, [1, 4] x2, [1, 12], [1, 20] (drawn 0.6 / 0.2 / 0.1 / 0.05 / 0.05, ocean
+                  step 1, atmosphere 6 h to 5 d) in place of [1, 20] [2, 40] [3, 60] [4, 80]; objective_per_batch
+                  {ocean: 1, joint: 1}, no uncoupled atmosphere batches (the matched control is the epoch-1
+                  checkpoint of the joint-only twin, which has the original pairs)
 
     python make_ep1_twins.py
 """
@@ -38,6 +43,20 @@ del training["joint_pairs"], training["uncoupled_atmosphere"]
 del short["train_loader_uncoupled_atmosphere"]
 short["max_epochs"] = 1
 
-for tag, cfg in (("sharedopt1ep", shared), ("shortlead1ep", short)):
+jointshort = copy.deepcopy(base)
+training = jointshort["stepper_training"]
+training["objective_per_batch"] = {"ocean": 1.0, "joint": 1.0}
+training["joint_pairs"] = (
+    [[1, 1]] * 12 + [[1, 2]] * 4 + [[1, 4]] * 2 + [[1, 12], [1, 20]]
+)
+del training["uncoupled_atmosphere"]
+del jointshort["train_loader_uncoupled_atmosphere"]
+jointshort["max_epochs"] = 1
+
+for tag, cfg in (
+    ("sharedopt1ep", shared),
+    ("shortlead1ep", short),
+    ("jointshortlead1ep", jointshort),
+):
     (HERE / f"{BASE}-{tag}.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-print("wrote 2 configs")
+print("wrote 3 configs")
