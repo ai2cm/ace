@@ -1,0 +1,49 @@
+# SamudrACE2-CM4 inference: CM4 piControl from 0244-01-06; forcing covers 200 years.
+# Copy of inference_config_piControl.yaml from Beaker dataset 01MA030N8K67GBW5T200XDSN88
+# (jamesd/SamudrACE2-CM4-hf-repo-draft, mounted at /hf-repo): only paths mapped onto the mount,
+# experiment_dir -> /results, and wandb logging switched on.
+experiment_dir: /results
+n_coupled_steps: 72  # 5-day coupled steps: 360 days; must be a multiple of coupled_steps_in_memory
+coupled_steps_in_memory: 18
+checkpoint_path: /hf-repo/samudrACE2_CM4_ckpt.tar
+initial_condition:
+  ocean:
+    path: /hf-repo/initial_conditions/0244-01-06T00:00:00/ocean/initial_condition.nc
+  atmosphere:
+    path: /hf-repo/initial_conditions/0244-01-06T00:00:00/atmosphere/initial_condition.nc
+  start_indices:
+    first: 0
+    n_initial_conditions: 1
+forcing_loader:
+  num_data_workers: 1
+  atmosphere:
+    dataset:
+      data_path: /hf-repo/forcing_data
+      file_pattern: atmosphere_piControl_0244.nc
+      n_repeats: 201
+  ocean:
+    dataset:
+      data_path: /hf-repo/forcing_data
+      file_pattern: ocean_piControl_0244.nc
+      n_repeats: 201
+data_writer:  # monthly means only: 6-hourly atmosphere predictions are about 20 GB per simulated year
+  ocean:
+    save_prediction_files: false
+    save_monthly_files: false
+    files:
+      - label: monthly_mean
+        time_coarsen:
+          method: monthly_mean
+  atmosphere:
+    save_prediction_files: false
+    save_monthly_files: false
+    files:
+      - label: monthly_mean
+        time_coarsen:
+          method: monthly_mean
+logging:
+  log_to_screen: true
+  log_to_wandb: true
+  project: ace-samudra-coupled-cm4
+  entity: ai2cm
+  log_to_file: false

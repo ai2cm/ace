@@ -1,0 +1,17 @@
+group|tag|experiment_id|status|checkpoint|priority|min_runtime|override|results_dataset|workspace|cluster|ocean_results_dataset|atmos_results_dataset|shared_mem|n_gpus|segments
+
+# Check of the draft Hugging Face model repo allenai/SamudrACE2-CM4 before upload: each row runs one of the
+# repo's own inference_config_<scenario>.yaml (piControl from 0244-01-06, 1pctCO2 from 0001-01-06,
+# abrupt 4xCO2 from 0301-01-01; 72 coupled steps, monthly-mean files) on the repo's checkpoint, initial
+# conditions and forcing, read from Beaker dataset 01MA030N8K67GBW5T200XDSN88
+# (jamesd/SamudrACE2-CM4-hf-repo-draft, a copy of the draft repo, all files) mounted at /hf-repo.
+# The configs differ from the repo's only in paths (mount, experiment_dir /results) and wandb logging on.
+# The min_runtime column also carries the --dataset mount: job_runner/inference.sh passes it to gantry
+# unquoted, and has no column for a whole-dataset mount. results_dataset (the checkpoint copy
+# jamesd/SamudrACE2-p40e5561, byte-identical to the repo's samudrACE2_CM4_ckpt.tar) is mounted at
+# /ckpt.tar by the launcher but not read by these configs.
+# Launched by hand, from the repo root:
+#   bash job_runner/inference.sh configs/experiments/SamudrACE2/coupled hf-repo-check
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_hf-piC-ic0244-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_hf-1pct-ic0001-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
+SamudrACE2-ohybridsstdiag_a2p5-jointpairs|o2a2rs0|01M8Z84QWKD0NZE3HTSF3GFHKB|run_inf_hf-4xCO2-ic0301-72steps|best_inference_ckpt|urgent|--min-runtime 1h --dataset 01MA030N8K67GBW5T200XDSN88:/hf-repo||01M9XYVCR27FFWJTFW0BKXPN8M||titan||||1|
