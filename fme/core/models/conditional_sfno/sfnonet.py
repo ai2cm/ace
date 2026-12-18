@@ -44,11 +44,19 @@ from .s2convolutions import SpectralConvS2, validate_spectral_ratio
 from .makani.spectral_convolution import SpectralConv
 
 
-def validate_pos_embed_rank(pos_embed_rank: int | None, pos_embed: bool) -> None:
+def validate_pos_embed_rank(
+    pos_embed_rank: int | None, pos_embed: bool, embed_dim: int
+) -> None:
     if pos_embed_rank is None:
         return
     if pos_embed_rank < 1:
         raise ValueError(f"pos_embed_rank must be positive, got {pos_embed_rank}")
+    if pos_embed_rank >= embed_dim:
+        raise ValueError(
+            f"pos_embed_rank ({pos_embed_rank}) must be less than embed_dim "
+            f"({embed_dim}); at or above embed_dim the factorization is "
+            "over-parameterized relative to the full positional embedding"
+        )
     if not pos_embed:
         raise ValueError("pos_embed_rank requires pos_embed to be True")
 
@@ -101,8 +109,8 @@ class SFNONetConfig:
         pos_embed_rank: If set, factorize the learned positional embedding
             as an embed_dim x pos_embed_rank projection of a pos_embed_rank
             x H x W learned spatial basis, instead of learning a full
-            embed_dim x H x W tensor. Requires pos_embed. If None, the full
-            positional embedding is used.
+            embed_dim x H x W tensor. Requires pos_embed and must be less
+            than embed_dim. If None, the full positional embedding is used.
         drop_rate: Dropout rate.
         drop_path_rate: Stochastic depth rate (drop path).
         hard_thresholding_fraction: Fraction of spectral modes to retain.
@@ -179,7 +187,7 @@ class SFNONetConfig:
     clip_latent_global_means: bool = False
 
     def __post_init__(self):
-        validate_pos_embed_rank(self.pos_embed_rank, self.pos_embed)
+        validate_pos_embed_rank(self.pos_embed_rank, self.pos_embed, self.embed_dim)
         validate_spectral_ratio(
             self.spectral_ratio,
             self.embed_dim,

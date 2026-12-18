@@ -210,7 +210,8 @@ class NoiseConditionedSFNOBuilder(ModuleConfig):
         pos_embed: Whether to use a position embedding.
         pos_embed_rank: If set, factorize the learned position embedding as
             an embed_dim x pos_embed_rank projection of a pos_embed_rank x H x W
-            learned spatial basis. Requires pos_embed. If None, the full
+            learned spatial basis. Requires pos_embed and must be less than
+            embed_dim. If None, the full
             embed_dim x H x W position embedding is used.
         big_skip: Whether to use a big skip connection in the model.
         checkpointing: Whether to use checkpointing.
@@ -320,7 +321,7 @@ class NoiseConditionedSFNOBuilder(ModuleConfig):
             raise ValueError(
                 "context_pos_embed_dim and pos_embed should not both be set"
             )
-        validate_pos_embed_rank(self.pos_embed_rank, self.pos_embed)
+        validate_pos_embed_rank(self.pos_embed_rank, self.pos_embed, self.embed_dim)
         validate_spectral_ratio(
             self.spectral_ratio,
             self.embed_dim,

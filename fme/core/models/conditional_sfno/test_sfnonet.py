@@ -953,11 +953,17 @@ def test_low_rank_pos_embed_init_std_matches_full():
         (0, True, "must be positive"),
         (-1, True, "must be positive"),
         (4, False, "requires pos_embed"),
+        (16, True, "must be less than embed_dim"),
+        (17, True, "must be less than embed_dim"),
     ],
 )
 def test_pos_embed_rank_validation(pos_embed_rank: int, pos_embed: bool, match: str):
     with pytest.raises(ValueError, match=match):
-        SFNONetConfig(pos_embed_rank=pos_embed_rank, pos_embed=pos_embed)
+        SFNONetConfig(embed_dim=16, pos_embed_rank=pos_embed_rank, pos_embed=pos_embed)
+
+
+def test_pos_embed_rank_below_embed_dim_is_valid():
+    SFNONetConfig(embed_dim=16, pos_embed_rank=15)
 
 
 @pytest.mark.parallel
