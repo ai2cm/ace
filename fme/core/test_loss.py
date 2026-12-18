@@ -3,6 +3,9 @@ import pytest
 import torch
 
 from fme.core import metrics
+from fme.core.area_weights_provider import OceanAreaWeightsProvider
+from fme.core.coordinates import LatLonCoordinates
+from fme.core.dataset_info import DatasetInfo
 from fme.core.device import get_device
 from fme.core.gridded_ops import GriddedOperations, LatLonOperations
 from fme.core.loss import (
@@ -52,6 +55,33 @@ def test_loss_builds_and_runs(global_mean_type):
     result = loss(x, y)
     assert isinstance(result, list)
     assert all(isinstance(c, LossComponent) for c in result)
+
+
+def test_area_weighted_losses_use_ocean_area_weights_provider():
+    torch.manual_seed(0)
+    n_lat, n_lon = 4, 8
+    coordinates = LatLonCoordinates(
+        lat=torch.linspace(-67.5, 67.5, n_lat), lon=torch.arange(n_lon) * 45.0
+    )
+    areacello = 1e12 * (1.0 + torch.rand(n_lat, n_lon, dtype=torch.float64))
+    sea_surface_fraction = torch.rand(n_lat, n_lon, dtype=torch.float64)
+    sea_surface_fraction[1, 2] = 0.0
+    sea_surface_fraction[3, :2] = 0.0
+    land = (sea_surface_fraction == 0).to(get_device())
+    target = 1.0 + torch.rand(2, 3, n_lat, n_lon, device=get_device())
+    predicted = torch.where(land, target + 1.0, target)
+    config = LossConfig(type="AreaWeightedMSE", global_mean_type="LpLoss")
+
+    def total(dataset_info: DatasetInfo) -> torch.Tensor:
+        loss = config.build(gridded_operations=dataset_info.gridded_operations)
+        return _components_total(loss(predicted, target))
+
+    with_provider = DatasetInfo(
+        horizontal_coordinates=coordinates,
+        area_weights_provider=OceanAreaWeightsProvider(areacello, sea_surface_fraction),
+    )
+    assert total(with_provider) == 0
+    assert total(DatasetInfo(horizontal_coordinates=coordinates)) > 0
 
 
 @pytest.mark.medium_duration

@@ -5,6 +5,12 @@ from typing import Any
 
 import torch
 
+from fme.core.area_weights_provider import (
+    CHECKPOINT_KEY,
+    AreaWeightsProviderABC,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
+)
 from fme.core.atmosphere_data import HasAtmosphereVerticalIntegral
 from fme.core.coordinates import (
     HorizontalCoordinates,
@@ -50,6 +56,7 @@ class DatasetInfo:
         gridded_operations: GriddedOperations | None = None,
         img_shape: tuple[int, int] | None = None,
         all_labels: set[str] | None = None,
+        area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
     ):
         self._horizontal_coordinates = horizontal_coordinates
         self._vertical_coordinate = vertical_coordinate
@@ -59,6 +66,7 @@ class DatasetInfo:
         if all_labels is None:
             all_labels = set()
         self._all_labels = all_labels
+        self._area_weights_provider = area_weights_provider
 
         # The gridded_operations and img_shape arguments are only provided for backwards
         # compatibility with older serialized states that have these attributes instead
@@ -81,6 +89,7 @@ class DatasetInfo:
             and self._horizontal_coordinates == other._horizontal_coordinates
             and self._vertical_coordinate == other._vertical_coordinate
             and self._spatial_mask_provider == other._spatial_mask_provider
+            and self._area_weights_provider == other._area_weights_provider
             and self._timestep == other._timestep
             and self._variable_metadata == other._variable_metadata
         )
@@ -92,6 +101,7 @@ class DatasetInfo:
             f"vertical_coordinate={self._vertical_coordinate}, "
             f"timestep={self._timestep}), "
             f"spatial_mask_provider={self._spatial_mask_provider}, "
+            f"area_weights_provider={self._area_weights_provider}, "
             f"variable_metadata={self._variable_metadata}, "
             f"all_labels={self._all_labels})"
         )
@@ -173,7 +183,7 @@ class DatasetInfo:
         else:
             mp = self._spatial_mask_provider
         return self._horizontal_coordinates.get_gridded_operations(
-            spatial_mask_provider=mp
+            spatial_mask_provider=mp, area_weights_provider=self.area_weights_provider
         )
 
     @property
@@ -223,6 +233,10 @@ class DatasetInfo:
         return self._spatial_mask_provider
 
     @property
+    def area_weights_provider(self) -> AreaWeightsProviderABC:
+        return self._area_weights_provider
+
+    @property
     def timestep(self) -> datetime.timedelta:
         if self._timestep is None:
             raise MissingDatasetInfo("timestep")
@@ -249,6 +263,7 @@ class DatasetInfo:
             gridded_operations=self._gridded_operations,
             img_shape=self._img_shape,
             all_labels=self._all_labels,
+            area_weights_provider=self._area_weights_provider,
         )
 
     def get_state(self) -> dict[str, Any]:
@@ -285,6 +300,7 @@ class DatasetInfo:
             "gridded_operations": gridded_operations,
             "img_shape": img_shape,
             "all_labels": list(self._all_labels),
+            CHECKPOINT_KEY: self.area_weights_provider.get_state(),
         }
 
     @classmethod
@@ -327,6 +343,13 @@ class DatasetInfo:
             )
         else:
             spatial_mask_provider = None
+        area_weights_state = state.get(CHECKPOINT_KEY)
+        if area_weights_state is None:
+            area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider
+        else:
+            area_weights_provider = OceanAreaWeightsProvider.from_state(
+                area_weights_state
+            )
         if state.get("timestep") is not None:
             timestep = decode_timestep(state["timestep"])
         else:
@@ -341,6 +364,7 @@ class DatasetInfo:
             gridded_operations=gridded_ops,
             img_shape=img_shape,
             all_labels=set(state.get("all_labels", [])),
+            area_weights_provider=area_weights_provider,
         )
 
 

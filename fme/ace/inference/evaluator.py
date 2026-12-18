@@ -42,6 +42,7 @@ from fme.ace.stepper.time_length_probabilities import (
     TimeLengthProbabilities,
     TimeLengthSchedule,
 )
+from fme.core.area_weights_provider import warn_if_store_lacks_area_weights
 from fme.core.cli import prepare_config, prepare_directory
 from fme.core.cloud import makedirs
 from fme.core.dataset.data_typing import VariableMetadata
@@ -406,6 +407,10 @@ def run_evaluator_from_config(config: InferenceEvaluatorConfig):
             stepper_all_names=stepper_config.all_names,
         )
         dataset_info = data.dataset_info.update_variable_metadata(variable_metadata)
+        warn_if_store_lacks_area_weights(
+            stepper.training_dataset_info.area_weights_provider,
+            data.dataset_info.area_weights_provider,
+        )
 
     if config.validation is not None:
         timer.stop_outer("inference")

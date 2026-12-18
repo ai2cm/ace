@@ -166,8 +166,10 @@ def test_regional__raw_index():
     )
     # overwrite the area weights with ones for testing
     gridded_operations = lat_lon_coordinates.get_gridded_operations()
-    gridded_operations._cpu_area = torch.ones(n_lat, n_lon)
-    gridded_operations._device_area = torch.ones(n_lat, n_lon).to(device=get_device())
+    gridded_operations._cpu_area = {"latitude": torch.ones(n_lat, n_lon)}
+    gridded_operations._device_area = {
+        "latitude": torch.ones(n_lat, n_lon).to(device=get_device())
+    }
     agg = RegionalIndexAggregator(
         regional_weights=region.regional_weights,
         regional_mean=gridded_operations.regional_area_weighted_mean,

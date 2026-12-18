@@ -6,12 +6,23 @@ import pytest
 import torch
 
 from fme import get_device
+from fme.core.area_weights_provider import (
+    AreaWeightsProviderABC,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
+)
 from fme.core.constants import (
     DENSITY_OF_SEA_WATER_CM4,
     EARTH_RADIUS,
+    FREEZING_TEMPERATURE_KELVIN,
     SPECIFIC_HEAT_OF_SEA_WATER_CM4,
+    SPHERE_AREA_M2,
 )
-from fme.core.coordinates import DepthCoordinate, LatLonCoordinates
+from fme.core.coordinates import (
+    DepthCoordinate,
+    LatLonCoordinates,
+    NullVerticalCoordinate,
+)
 from fme.core.corrector.ocean import (
     OceanCorrectorConfig,
     OceanHeatContentBudgetConfig,
@@ -727,7 +738,9 @@ def _salt_coordinates(nlat: int, nlon: int) -> LatLonCoordinates:
 
 
 def _salt_dataset_info(
-    ocean_mask: torch.Tensor, layer_thickness: tuple[float, float]
+    ocean_mask: torch.Tensor,
+    layer_thickness: tuple[float, float],
+    area_weights_provider: AreaWeightsProviderABC = CosLatAreaWeightsProvider,
 ) -> DatasetInfo:
     """Lat-lon grid with non-uniform cell areas and a two-layer depth
     coordinate."""
@@ -744,6 +757,7 @@ def _salt_dataset_info(
         ),
         spatial_mask_provider=SpatialMaskProvider(masks),
         timestep=datetime.timedelta(seconds=5 * 24 * 3600),
+        area_weights_provider=area_weights_provider,
     )
 
 
@@ -1320,3 +1334,253 @@ def test_zos_global_mean_correction_config_round_trip():
         reference_global_mean=0.0
     )
     assert OceanCorrectorConfig.from_state({}).zos_global_mean_correction is None
+
+
+def _areacello_m2(nlat: int, nlon: int) -> torch.Tensor:
+    """Cell areas not uniform in longitude, so they differ from latitude
+    weights."""
+    return 1e10 * (0.5 + torch.rand(nlat, nlon, dtype=torch.float64))
+
+
+def _ohc_case_dataset_info(
+    case: _PartialLandOHCBudgetCase,
+    area_weights_provider: AreaWeightsProviderABC,
+    timestep_seconds: float,
+) -> DatasetInfo:
+    s = case.sea_surface_fraction
+    nlat, nlon = s.shape
+    return DatasetInfo(
+        horizontal_coordinates=_salt_coordinates(nlat, nlon),
+        vertical_coordinate=case.depth_coordinate,
+        spatial_mask_provider=SpatialMaskProvider({"mask_2d": (s > 0).to(s.dtype)}),
+        timestep=datetime.timedelta(seconds=timestep_seconds),
+        area_weights_provider=area_weights_provider,
+    )
+
+
+def test_ocean_heat_content_hfds_total_area_gradient_finite_on_land():
+    # hfds_total_area / s is guarded where s = 0
+    case = _partial_land_ohc_budget_case("total_area")
+    s = case.sea_surface_fraction
+    provider = OceanAreaWeightsProvider(_areacello_m2(*s.shape), s)
+    config = OceanCorrectorConfig(
+        ocean_heat_content_correction=OceanHeatContentBudgetConfig(
+            method="scaled_temperature",
+        )
+    )
+    corrector = config.get_corrector(_ohc_case_dataset_info(case, provider, 86400.0))
+    hfds_total_area = case.gen_data["hfds_total_area"].clone().requires_grad_(True)
+    gen_data = dict(case.gen_data, hfds_total_area=hfds_total_area)
+    corrected = corrector(case.input_data, gen_data, case.forcing_data, None)
+    corrected.corrected["thetao_0"].sum().backward()
+    assert hfds_total_area.grad is not None
+    assert torch.isfinite(hfds_total_area.grad).all()
+
+
+@pytest.mark.parametrize("hfds_type", ["total_area", "gen", "input"])
+@pytest.mark.parametrize("unaccounted_heating", [0.0, 2.5])
+def test_ocean_heat_content_correction_from_checkpoint_provider(
+    hfds_type: str, unaccounted_heating: float
+):
+    """Closes
+    sum(a s H_out) = sum(a s H_in) + sum(a F) dt + q dt sum(a s),
+    a = areacello, F per unit total cell area, q per unit ocean area.
+    """
+    case = _partial_land_ohc_budget_case(hfds_type)
+    s = case.sea_surface_fraction
+    areacello = _areacello_m2(*s.shape)
+    provider = OceanAreaWeightsProvider(areacello, s)
+    dt = 5 * 86400.0
+    config = OceanCorrectorConfig(
+        ocean_heat_content_correction=OceanHeatContentBudgetConfig(
+            method="scaled_temperature",
+            constant_unaccounted_heating=unaccounted_heating,
+        )
+    )
+    corrector = config.get_corrector(_ohc_case_dataset_info(case, provider, dt))
+    corrected = corrector(
+        case.input_data, case.gen_data, case.forcing_data, None
+    ).corrected
+
+    def integral(field: torch.Tensor) -> torch.Tensor:
+        return torch.nansum(areacello * field)
+
+    h_in = OceanData(case.input_data, case.depth_coordinate).ocean_heat_content
+    h_out = OceanData(corrected, case.depth_coordinate).ocean_heat_content
+    torch.testing.assert_close(
+        integral(s * h_out),
+        integral(s * h_in)
+        + integral(case.net_energy_flux_total_area) * dt
+        + unaccounted_heating * dt * integral(s),
+        rtol=1e-10,
+        atol=0.0,
+    )
+
+
+@pytest.mark.parametrize("unaccounted_heating", [0.0, 2.5])
+def test_legacy_checkpoint_corrector_matches_pr_head(unaccounted_heating: float):
+    """Corrector of a coupled ocean checkpoint that stores one area weight
+    a s / SPHERE_AREA_M2 (a = areacello) for every variable: heat with
+    scaled_temperature and zos corrections.
+
+    Expected outputs are closed forms of that checkpoint's training corrector:
+    every wet thetao_k (and sst - T_f) scales by
+    r = (sum a s H_in + dt sum a (F + q s)) / sum a s H_gen, with F =
+    hfds_total_area + hfgeou s per unit total cell area and q per unit ocean
+    area; zos shifts by reference - sum(a s m zos) / sum(a s m), m = mask_2d.
+    """
+    case = _partial_land_ohc_budget_case("total_area")
+    s = case.sea_surface_fraction.to(DEVICE)
+    nlat, nlon = s.shape
+    wet = s > 0
+    areacello = _areacello_m2(nlat, nlon).to(DEVICE)
+    dt = 5 * 86400.0
+    reference_zos = -0.00013
+    state = _ohc_case_dataset_info(
+        case, OceanAreaWeightsProvider(areacello, s), dt
+    ).get_state()
+    state["area_weights_provider"] = {"area_weights": areacello * s / SPHERE_AREA_M2}
+    dataset_info = DatasetInfo.from_state(state)
+    config = OceanCorrectorConfig(
+        ocean_heat_content_correction=OceanHeatContentBudgetConfig(
+            method="scaled_temperature",
+            constant_unaccounted_heating=unaccounted_heating,
+        ),
+        zos_global_mean_correction=ZosGlobalMeanCorrectionConfig(
+            reference_global_mean=reference_zos
+        ),
+    )
+    corrector = config.get_corrector(dataset_info)
+
+    def on_device(data: TensorMapping) -> dict[str, torch.Tensor]:
+        return {k: v.to(DEVICE) for k, v in data.items()}
+
+    torch.manual_seed(1)
+    forcing_data = on_device(case.forcing_data)
+    input_data = on_device(case.input_data)
+    input_data["sst"] = input_data["thetao_0"] + FREEZING_TEMPERATURE_KELVIN
+    gen_data = on_device(case.gen_data)
+    gen_data.update(
+        sst=gen_data["thetao_0"] + FREEZING_TEMPERATURE_KELVIN,
+        zos=torch.randn(nlat, nlon, dtype=torch.float64).to(DEVICE),
+    )
+    corrected = corrector(input_data, gen_data, forcing_data, None).corrected
+
+    cprho = SPECIFIC_HEAT_OF_SEA_WATER_CM4 * DENSITY_OF_SEA_WATER_CM4
+    dz = torch.tensor([10.0, 90.0, 900.0], dtype=torch.float64, device=DEVICE)
+
+    def column_heat(data: TensorMapping) -> torch.Tensor:
+        thetao = torch.stack([data[f"thetao_{k}"] for k in range(3)], -1)
+        return torch.where(wet, (thetao * cprho * dz).sum(-1), 0.0)
+
+    flux = (
+        gen_data["hfds_total_area"]
+        + forcing_data["hfgeou"] * s
+        + unaccounted_heating * s
+    )
+    r = (
+        (areacello * s * column_heat(input_data)).sum() + (areacello * flux).sum() * dt
+    ) / (areacello * s * column_heat(gen_data)).sum()
+    for k in range(3):
+        torch.testing.assert_close(
+            corrected[f"thetao_{k}"][wet],
+            gen_data[f"thetao_{k}"][wet] * r,
+            rtol=1e-12,
+            atol=0.0,
+        )
+    torch.testing.assert_close(
+        corrected["sst"][wet] - FREEZING_TEMPERATURE_KELVIN,
+        (gen_data["sst"][wet] - FREEZING_TEMPERATURE_KELVIN) * r,
+        rtol=1e-12,
+        atol=0.0,
+    )
+
+    w = areacello * s
+    zos_mean = (w * gen_data["zos"]).sum() / w.sum()
+    torch.testing.assert_close(
+        corrected["zos"][wet],
+        gen_data["zos"][wet] - zos_mean + reference_zos,
+        rtol=1e-12,
+        atol=1e-15,
+    )
+
+
+@pytest.mark.parametrize("weight_by_sea_surface_fraction", [True, False])
+def test_ocean_salt_content_correction_under_per_name_area_weights(
+    weight_by_sea_surface_fraction: bool,
+):
+    # totals over sum(a s) when weighted by s, else over the whole area of
+    # every cell with ocean, sum(a 1[s > 0]); a = areacello
+    torch.manual_seed(0)
+    ocean_mask = _salt_ocean_mask()
+    nlat, nlon = ocean_mask.shape
+    layer_thickness = (10.0, 20.0)
+    s = torch.rand(nlat, nlon, dtype=torch.float64) * ocean_mask
+    s[0, :] = 1.0
+    areacello = _areacello_m2(nlat, nlon)
+    provider = OceanAreaWeightsProvider(areacello, s).to(DEVICE)
+    dataset_info = _salt_dataset_info(ocean_mask, layer_thickness, provider)
+    constant, reference_salinity = 3e-9, 34.5
+    # the sea surface height budget needs weight_by_sea_surface_fraction
+    budget_config = (
+        SeaSurfaceHeightSaltBudgetConfig(reference_salinity_psu=reference_salinity)
+        if weight_by_sea_surface_fraction
+        else None
+    )
+    config = OceanCorrectorConfig(
+        ocean_salt_content_correction=OceanSaltContentBudgetConfig(
+            method="scaled_salinity",
+            budget_config=budget_config,
+            constant_unaccounted_salting=constant,
+            weight_by_sea_surface_fraction=weight_by_sea_surface_fraction,
+        )
+    )
+    corrector = config.get_corrector(dataset_info)
+    input_ssh = 0.5 * torch.randn(nlat, nlon, dtype=torch.float64)
+    gen_ssh = input_ssh + 1e-3 * torch.randn(nlat, nlon, dtype=torch.float64)
+    input_data, gen_data = _ssh_salt_states(ocean_mask, input_ssh, gen_ssh)
+    forcing_data = {"sea_surface_fraction": s.to(DEVICE)}
+    corrected = corrector(input_data, gen_data, forcing_data, None).corrected
+
+    fraction = s if weight_by_sea_surface_fraction else (s > 0).to(s.dtype)
+    area = (areacello * fraction).to(DEVICE)
+    ssh_change = (gen_data["SSH"] - input_data["SSH"]).nan_to_num()
+    dt = dataset_info.timestep.total_seconds()
+    expected_change = constant * dt * float(area.sum())
+    if weight_by_sea_surface_fraction:
+        expected_change -= reference_salinity * float((ssh_change * area).sum())
+    torch.testing.assert_close(
+        _total_salt_content(corrected, area, layer_thickness),
+        _total_salt_content(input_data, area, layer_thickness) + expected_change,
+        rtol=1e-12,
+        atol=0.0,
+    )
+
+
+def test_zos_global_mean_correction_under_per_name_area_weights():
+    # <z> = sum(a s m z) / sum(a s m), a = areacello, m = mask_2d
+    reference_global_mean = -0.0123
+    _, gen_data, forcing_data, _, s = _zos_setup(0.0)
+    mask = (s > 0).to(s.dtype)
+    nlat, nlon = mask.shape
+    areacello = _areacello_m2(nlat, nlon).to(DEVICE)
+    provider = OceanAreaWeightsProvider(areacello, s.double()).to(DEVICE)
+    dataset_info = DatasetInfo(
+        horizontal_coordinates=_salt_coordinates(nlat, nlon),
+        vertical_coordinate=NullVerticalCoordinate(),
+        spatial_mask_provider=SpatialMaskProvider({"mask_2d": mask}),
+        timestep=datetime.timedelta(seconds=3600),
+        area_weights_provider=provider,
+    )
+    config = OceanCorrectorConfig(
+        zos_global_mean_correction=ZosGlobalMeanCorrectionConfig(
+            reference_global_mean=reference_global_mean
+        )
+    )
+    corrector = config.get_corrector(dataset_info)
+    zos = corrector({}, gen_data, forcing_data, None).corrected["zos"]
+    w = areacello * s * mask
+    mean = (w * zos).sum(dim=(-2, -1)) / w.sum()
+    torch.testing.assert_close(
+        mean, torch.full_like(mean, reference_global_mean), atol=1e-6, rtol=0
+    )
