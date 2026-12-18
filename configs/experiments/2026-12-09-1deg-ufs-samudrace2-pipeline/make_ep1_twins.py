@@ -15,8 +15,8 @@ differences to the alternating recipe (ufs1deg-era5-samudrace2-fto-then-alt.yaml
                   step 1, atmosphere 6 h to 5 d) in place of [1, 20] [2, 40] [3, 60] [4, 80]; objective_per_batch
                   {ocean: 1, joint: 1}, no uncoupled atmosphere batches (the matched control is the epoch-1
                   checkpoint of the joint-only twin, which has the original pairs)
-  -shortlead3ep-resume, -jointshortlead3ep-resume   the same two configs continued to max_epochs 3 from the
-                  one-epoch results (EXISTING_RESULTS_DS)
+  -shortlead3ep-resume, -jointshortlead3ep-resume, -sharedopt3ep-resume   the same configs continued to
+                  max_epochs 3 from the one-epoch results (EXISTING_RESULTS_DS)
 
     python make_ep1_twins.py
 """
@@ -65,11 +65,15 @@ for tag, cfg in (
 # Continuations to epoch 3 from the one-epoch results (the joint-only twin kept its storms at epoch 1 and
 # lost them by epoch 3, so epoch 1 does not separate these two from a slow failure). The schedulers count
 # iterations, so the continued run follows the same learning-rate path as a 3-epoch run.
-for tag, cfg in (("shortlead3ep", short), ("jointshortlead3ep", jointshort)):
+for tag, cfg in (
+    ("shortlead3ep", short),
+    ("jointshortlead3ep", jointshort),
+    ("sharedopt3ep", shared),
+):
     cont = copy.deepcopy(cfg)
     cont["max_epochs"] = 3
     cont["resume_results"] = {"existing_dir": "/existing-results", "resume_wandb": True}
     (HERE / f"{BASE}-{tag}-resume.yaml").write_text(
         yaml.safe_dump(cont, sort_keys=False)
     )
-print("wrote 5 configs")
+print("wrote 6 configs")
