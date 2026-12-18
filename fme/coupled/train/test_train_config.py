@@ -1,3 +1,4 @@
+import dataclasses
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -15,7 +16,9 @@ from fme.ace.stepper.time_length_probabilities import (
 )
 from fme.core.dataset.xarray import XarrayDataConfig
 from fme.core.generics.aggregator import AggregatorSummary, InferenceSummary
+from fme.core.generics.lr_tuning import LRTuningConfig
 from fme.core.loss import StepLossConfig
+from fme.core.optimization import OptimizationConfig
 from fme.core.typing_ import Slice
 from fme.coupled.aggregator import InferenceEvaluatorAggregatorConfig
 from fme.coupled.data_loading.config import (
@@ -23,6 +26,7 @@ from fme.coupled.data_loading.config import (
     CoupledDatasetWithOptionalOceanConfig,
 )
 from fme.coupled.data_loading.inference import InferenceDataLoaderConfig
+from fme.coupled.optimization import ComponentOptimizationConfig
 from fme.coupled.stepper import ComponentTrainingConfig
 from fme.coupled.train.train_config import (
     InlineInferenceConfig,
@@ -701,3 +705,59 @@ class TestGetInferenceCallback:
         assert error == pytest.approx(0.5)
         assert "a/time_mean_norm/rmse/channel_mean" in logs
         assert "b/time_mean_norm/rmse/channel_mean" not in logs
+
+
+def _make_train_config_with_optimization(tmp_path, **kwargs) -> TrainConfig:
+    return TrainConfig(
+        train_loader=MagicMock(),
+        validation=_make_validation_config(),
+        stepper=_make_stepper_mock(),
+        stepper_training=_make_stepper_training_mock(),
+        logging=MagicMock(),
+        max_epochs=5,
+        save_checkpoint=False,
+        experiment_dir=str(tmp_path),
+        **kwargs,
+    )
+
+
+_COMPONENT_OPTIMIZATION = ComponentOptimizationConfig(
+    type="per_component",
+    atmosphere=OptimizationConfig(lr=1e-5),
+    ocean=OptimizationConfig(lr=1e-3),
+)
+
+
+def test_component_optimization_rejects_lr_tuning(tmp_path):
+    _make_train_config_with_optimization(
+        tmp_path, optimization=OptimizationConfig(), lr_tuning=LRTuningConfig()
+    )
+    with pytest.raises(ValueError, match="lr_tuning is not supported"):
+        _make_train_config_with_optimization(
+            tmp_path,
+            optimization=_COMPONENT_OPTIMIZATION,
+            lr_tuning=LRTuningConfig(),
+        )
+
+
+@pytest.mark.parametrize(
+    "data, expected_type",
+    [
+        ({"lr": 1e-3}, OptimizationConfig),
+        ({"type": "single", "lr": 1e-3}, OptimizationConfig),
+        (
+            {"type": "per_component", "atmosphere": {}, "ocean": {"lr": 1e-3}},
+            ComponentOptimizationConfig,
+        ),
+    ],
+    ids=["untagged", "single", "per_component"],
+)
+def test_optimization_form_selected_by_type(data, expected_type):
+    optimization_type = {f.name: f.type for f in dataclasses.fields(TrainConfig)}[
+        "optimization"
+    ]
+    holder = dataclasses.make_dataclass("Holder", [("optimization", optimization_type)])
+    parsed = dacite.from_dict(
+        holder, {"optimization": data}, config=dacite.Config(strict=True)
+    ).optimization
+    assert type(parsed) is expected_type
