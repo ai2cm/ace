@@ -11,7 +11,9 @@ from fme.core.histogram import (
     DynamicHistogram,
     DynamicHistogramAggregator,
     _normalize_histogram,
+    earth_movers_distance,
     histogram,
+    mean_absolute_deviation_from_median,
     trim_zero_bins,
 )
 
@@ -554,3 +556,193 @@ def test_compared_dynamic_tails_histograms_prediction_frac_is_prediction_over_ta
     assert wandb_result[
         "prediction_frac_of_target/1.0th-percentile/lower"
     ] == pytest.approx(2.0, rel=0.01)
+
+
+def test_earth_movers_distance_of_identical_histograms_is_zero():
+    counts = np.array([1, 0, 5, 2])
+    bin_edges = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+    assert earth_movers_distance(counts, counts, bin_edges) == 0.0
+
+
+def test_earth_movers_distance_of_shifted_histogram_is_the_shift():
+    bin_edges = np.linspace(-1.0, 2.0, 7)  # bins of width 0.5
+    counts = np.array([3, 1, 4, 0, 0, 0])
+    shifted = np.array([0, 0, 0, 3, 1, 4])
+    distance = earth_movers_distance(counts, shifted, bin_edges)
+    np.testing.assert_allclose(distance, 1.5)
+
+
+def test_earth_movers_distance_where_cdfs_cross():
+    # uniform on [0, 2] against all of the probability uniform on [0.5, 1.5],
+    # whose CDFs differ by at most 0.25 and cross at 1.0
+    bin_edges = np.array([0.0, 0.5, 1.5, 2.0])
+    distance = earth_movers_distance(
+        np.array([1, 2, 1]), np.array([0, 1, 0]), bin_edges
+    )
+    np.testing.assert_allclose(distance, 0.25)
+
+
+def test_earth_movers_distance_is_symmetric_and_ignores_total_counts():
+    rng = np.random.default_rng(0)
+    counts_a, counts_b = rng.integers(0, 10, size=(2, 20))
+    bin_edges = np.linspace(0.0, 1.0, 21)
+    distance = earth_movers_distance(counts_a, counts_b, bin_edges)
+    assert distance > 0
+    np.testing.assert_allclose(
+        earth_movers_distance(counts_b, counts_a, bin_edges), distance
+    )
+    np.testing.assert_allclose(
+        earth_movers_distance(7 * counts_a, counts_b, bin_edges), distance
+    )
+
+
+def test_earth_movers_distance_matches_numerical_integral_of_cdf_difference():
+    rng = np.random.default_rng(0)
+    counts_a, counts_b = rng.integers(0, 10, size=(2, 20))
+    bin_edges = np.cumsum(rng.uniform(0.1, 1.0, size=21))  # uneven bin widths
+    x = np.linspace(bin_edges[0], bin_edges[-1], 400001)
+    cdf_difference = np.interp(
+        x, bin_edges, np.insert(np.cumsum(counts_a) / counts_a.sum(), 0, 0.0)
+    ) - np.interp(x, bin_edges, np.insert(np.cumsum(counts_b) / counts_b.sum(), 0, 0.0))
+    expected = np.mean(np.abs(cdf_difference)) * (bin_edges[-1] - bin_edges[0])
+    np.testing.assert_allclose(
+        earth_movers_distance(counts_a, counts_b, bin_edges), expected, rtol=1e-4
+    )
+
+
+def test_earth_movers_distance_of_empty_histogram_is_nan():
+    bin_edges = np.array([0.0, 1.0, 2.0])
+    assert np.isnan(earth_movers_distance(np.zeros(2), np.ones(2), bin_edges))
+    assert np.isnan(earth_movers_distance(np.ones(2), np.zeros(2), bin_edges))
+
+
+@pytest.mark.parametrize(
+    "counts, bin_edges, expected",
+    [
+        pytest.param([1], [0.0, 1.0], 0.25, id="uniform_one_bin"),
+        pytest.param([1, 1, 1, 1], [0.0, 0.25, 0.5, 0.75, 1.0], 0.25, id="uniform"),
+        pytest.param([1, 0, 1], [0.0, 1.0, 2.0, 3.0], 1.0, id="two_separated_bins"),
+        # median is 0.75, in the middle of the bin [0.5, 1.0], so the mean
+        # deviation is 0.25 * 0.5 + 0.5 * 0.125 + 0.25 * 0.75
+        pytest.param([1, 2, 1], [0.0, 0.5, 1.0, 2.0], 0.375, id="median_in_bin"),
+    ],
+)
+def test_mean_absolute_deviation_from_median(counts, bin_edges, expected):
+    result = mean_absolute_deviation_from_median(np.array(counts), np.array(bin_edges))
+    np.testing.assert_allclose(result, expected)
+
+
+def test_mean_absolute_deviation_from_median_is_distance_to_the_median():
+    rng = np.random.default_rng(0)
+    bin_edges = np.linspace(0.0, 10.0, 11)
+    counts = rng.integers(1, 10, size=10)
+    # refine the bins so the median can be given a narrow bin of its own
+    fine_edges = np.linspace(0.0, 10.0, 10001)
+    fine_counts = np.repeat(counts, 1000)
+    deviation = mean_absolute_deviation_from_median(counts, bin_edges)
+    np.testing.assert_allclose(
+        mean_absolute_deviation_from_median(fine_counts, fine_edges), deviation
+    )
+    at_median = np.zeros_like(fine_counts)
+    i_median = np.argmax(np.cumsum(fine_counts) / fine_counts.sum() > 0.5)
+    at_median[i_median] = 1
+    np.testing.assert_allclose(
+        earth_movers_distance(fine_counts, at_median, fine_edges),
+        deviation,
+        rtol=1e-3,
+    )
+
+
+def test_mean_absolute_deviation_from_median_of_empty_histogram_is_nan():
+    assert np.isnan(
+        mean_absolute_deviation_from_median(np.zeros(2), np.array([0.0, 1.0, 2.0]))
+    )
+
+
+def test_compared_dynamic_histograms_emd_norm():
+    torch.manual_seed(0)
+    target = torch.randn(1000, 1000)
+    histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(
+        target={"same": target, "shifted": target, "median": target},
+        prediction={
+            "same": target,
+            "shifted": target + 0.5,
+            "median": torch.zeros_like(target),
+        },
+    )
+    emd_norm = histograms.get_emd_norm()
+    assert emd_norm["same"] == 0.0
+    # the mean absolute deviation of a standard normal is sqrt(2 / pi)
+    np.testing.assert_allclose(emd_norm["shifted"], 0.5 * np.sqrt(np.pi / 2), rtol=0.01)
+    # the constant prediction is spread across the bin which contains it
+    np.testing.assert_allclose(emd_norm["median"], 1.0, rtol=0.03)
+
+
+def test_compared_dynamic_histograms_emd_norm_is_scale_invariant():
+    torch.manual_seed(0)
+    target = torch.randn(100, 100)
+    prediction = 1.5 * torch.randn(100, 100) + 0.3
+    results = []
+    for scale in (1.0, 1000.0):
+        histograms = ComparedDynamicHistograms(n_bins=200)
+        histograms.record_batch(
+            target={"a": scale * target}, prediction={"a": scale * prediction}
+        )
+        results.append(histograms.get_emd_norm()["a"])
+    np.testing.assert_allclose(results[0], results[1], rtol=1e-4)
+
+
+def test_compared_dynamic_histograms_emd_norm_without_finite_values():
+    target = torch.arange(12.0).reshape(3, 4)
+    nans = torch.full_like(target, float("nan"))
+    histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(
+        target={"no_target": nans, "no_prediction": target},
+        prediction={"no_target": target, "no_prediction": nans},
+    )
+    emd_norm = histograms.get_emd_norm()
+    assert set(emd_norm) == {"no_prediction"}
+    assert np.isnan(emd_norm["no_prediction"])
+
+
+def test_compared_dynamic_histograms_emd_norm_with_extreme_prediction():
+    # the extreme value widens the bins until the target is in very few of
+    # them, so the value is finite but misses the differences within a bin
+    torch.manual_seed(0)
+    target = torch.randn(100, 100)
+    prediction = target + 0.5
+    prediction[0, 0] = 1e6
+    histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(target={"a": target}, prediction={"a": prediction})
+    emd_norm = histograms.get_emd_norm()["a"]
+    assert 0.0 < emd_norm < 0.5 * np.sqrt(np.pi / 2)
+
+
+def test_compared_dynamic_histograms_emd_norm_with_resolved_outlier():
+    # an outlier which leaves the target resolved by the bins still counts
+    torch.manual_seed(0)
+    target = torch.randn(1000, 1000)
+    prediction = target.clone()
+    prediction[0, :] = 50.0
+    histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(target={"a": target}, prediction={"a": prediction})
+    # 0.1% of the values are moved by about 50
+    np.testing.assert_allclose(
+        histograms.get_emd_norm()["a"], 0.05 * np.sqrt(np.pi / 2), rtol=0.05
+    )
+
+
+def test_compared_dynamic_histograms_emd_norm_is_finite_for_constant_target():
+    target = torch.full((4, 4), 280.0)
+    histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(target={"a": target}, prediction={"a": target})
+    assert histograms.get_emd_norm()["a"] == 0.0
+    histograms = ComparedDynamicHistograms(n_bins=200)
+    histograms.record_batch(target={"a": target}, prediction={"a": target + 0.1})
+    assert np.isfinite(histograms.get_emd_norm()["a"])
+
+
+def test_compared_dynamic_histograms_emd_norm_raises_without_data():
+    with pytest.raises(ValueError, match="No data"):
+        ComparedDynamicHistograms(n_bins=200).get_emd_norm()
