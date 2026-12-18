@@ -1,4 +1,5 @@
 import copy
+import logging
 import os
 from typing import Literal
 
@@ -633,44 +634,40 @@ def test_load_optimizer_state_for_finetuning_does_not_leak_hparams():
         assert "bogus_source_only_flag" not in group
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="GradScaler requires CUDA")
-def test_load_optimizer_state_for_finetuning_with_gscaler():
-    """load_optimizer_state_for_finetuning restores grad scaler state when AMP
-    is enabled on both the source and target Optimization."""
+_LEGACY_GSCALER_STATE = {
+    "scale": 65536.0,
+    "growth_factor": 2.0,
+    "backoff_factor": 0.5,
+    "growth_interval": 2000,
+    "_growth_tracker": 0,
+}
+
+
+@pytest.mark.parametrize("enable_amp", [False, True])
+def test_load_legacy_state_with_gscaler(enable_amp: bool):
+    """Checkpoints written before the GradScaler was removed carry a
+    ``gscaler_state_dict``; both load paths ignore it."""
     torch.manual_seed(0)
     model = nn.Linear(2, 2).to(fme.get_device())
-    x = torch.randn(10, 2).to(fme.get_device())
+    source = _build_optimization(nn.ModuleList([model]))
+    source.accumulate_loss(model(torch.randn(3, 2).to(fme.get_device())).sum())
+    source.step_weights()
+    state = source.get_state()
+    assert "gscaler_state_dict" not in state
+    state["gscaler_state_dict"] = _LEGACY_GSCALER_STATE
 
-    optimization = OptimizationConfig(
-        optimizer_type="Adam",
-        lr=0.001,
-        scheduler=SchedulerConfig(),
-        enable_automatic_mixed_precision=True,
-        kwargs={},
-    ).build(nn.ModuleList([model]), max_epochs=10)
-
-    for _ in range(3):
-        with optimization.autocast():
-            loss = model(x).sum()
-        optimization.accumulate_loss(loss)
-        optimization.step_weights()
-
-    saved_state = optimization.get_state()
-    assert saved_state["gscaler_state_dict"] != {}
-
-    model2 = copy.deepcopy(model)
-    optimization2 = OptimizationConfig(
-        optimizer_type="Adam",
-        lr=0.01,
-        scheduler=SchedulerConfig(),
-        enable_automatic_mixed_precision=True,
-        kwargs={},
-    ).build(nn.ModuleList([model2]), max_epochs=10)
-
-    optimization2.load_optimizer_state_for_finetuning(saved_state)
-
-    assert optimization2.gscaler is not None
-    assert optimization2.gscaler.state_dict() == saved_state["gscaler_state_dict"]
+    for load in ("load_state", "load_optimizer_state_for_finetuning"):
+        target = OptimizationConfig(
+            optimizer_type="Adam",
+            lr=0.001,
+            scheduler=SchedulerConfig(),
+            enable_automatic_mixed_precision=enable_amp,
+            kwargs={},
+        ).build(nn.ModuleList([copy.deepcopy(model)]), max_epochs=10)
+        getattr(target, load)(state)
+        assert target.optimizer.state_dict()["state"].keys() == (
+            source.optimizer.state_dict()["state"].keys()
+        )
 
 
 def test_optimization_config_build_no_resume_path():
@@ -838,37 +835,51 @@ def test_gradient_clipping(max_grad_norm, expect_clipped):
         assert optimization._last_grad_norm is None
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="AMP requires CUDA")
-def test_gradient_clipping_with_amp():
-    """_clip_gradients unscales via gscaler before clipping when AMP is active."""
+def _step_with_inf_grad(optimization: Optimization, model: nn.Linear):
+    handle = model.weight.register_hook(lambda g: torch.full_like(g, float("inf")))
+    x = torch.ones(1, model.in_features).to(fme.get_device())
+    optimization.accumulate_loss(model(x).sum())
+    optimization.step_weights()
+    handle.remove()
+
+
+@pytest.mark.parametrize("max_grad_norm", [None, 1.0])
+def test_amp_skips_step_on_non_finite_grad(max_grad_norm, caplog):
+    """Under AMP, a step with a non-finite gradient is skipped (weights
+    unchanged, grads cleared) and the next finite step is applied."""
     torch.manual_seed(0)
-    model = nn.Linear(10, 1).to("cuda")
+    model = nn.Linear(2, 1).to(fme.get_device())
     optimization = OptimizationConfig(
         optimizer_type="Adam",
         lr=0.001,
         scheduler=SchedulerConfig(),
         enable_automatic_mixed_precision=True,
         kwargs={},
-        max_grad_norm=0.01,
+        max_grad_norm=max_grad_norm,
     ).build(nn.ModuleList([model]), max_epochs=10)
+    before = copy.deepcopy(model.state_dict())
 
-    with optimization.autocast():
-        x = torch.ones(1, 10, device="cuda") * 1e4
-        optimization.accumulate_loss(model(x).sum())
+    with caplog.at_level(logging.WARNING):
+        _step_with_inf_grad(optimization, model)
+    assert "Skipping optimizer step" in caplog.text
+    for name, value in model.state_dict().items():
+        torch.testing.assert_close(value, before[name], rtol=0, atol=0)
+    assert all(p.grad is None or (p.grad == 0).all() for p in model.parameters())
 
-    assert optimization.gscaler is not None
-    unscale_calls = []
-    original_unscale = optimization.gscaler.unscale_
-
-    def spy_unscale(opt):
-        unscale_calls.append(True)
-        return original_unscale(opt)
-
-    optimization.gscaler.unscale_ = spy_unscale
+    x = torch.ones(1, 2).to(fme.get_device())
+    optimization.accumulate_loss(model(x).sum())
     optimization.step_weights()
+    assert not torch.equal(model.weight, before["weight"])
+    assert torch.isfinite(model.weight).all()
 
-    assert len(unscale_calls) == 1
-    assert optimization._last_grad_norm is not None
+
+def test_no_amp_steps_on_non_finite_grad():
+    """Without AMP, a non-finite gradient is applied as before (no skip)."""
+    torch.manual_seed(0)
+    model = nn.Linear(2, 1).to(fme.get_device())
+    optimization = _build_optimization(nn.ModuleList([model]))
+    _step_with_inf_grad(optimization, model)
+    assert not torch.isfinite(model.weight).all()
 
 
 def test_optimization_config_passes_max_grad_norm():
