@@ -117,7 +117,7 @@ inference:
         engine: zarr
     num_data_workers: 8
   aggregator:
-    log_histograms: false
+    log_histograms: true
 optimization:
   use_gradient_accumulation: true
   enable_automatic_mixed_precision: false

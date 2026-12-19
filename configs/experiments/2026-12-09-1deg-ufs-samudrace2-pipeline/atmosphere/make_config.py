@@ -9,6 +9,7 @@ Base: ace2p5-rs2-era5-ft-cm4stats-2026-11-18.yaml, the config of the fine-tune b
   statistics  mounted at /atmos_stats by the launcher: the statistics of Jeremy's 6-hourly ACE2.5-ERA5 paper model
               adapted by build_era5_stats.py (wind-stress sign, PRMSL in hPa, CM4 carbon_dioxide and lake_fraction)
   extra store read from weka, not from a Beaker dataset
+  histograms  logged by the inline inference (log_histograms true)
 
     python make_config.py
 """
@@ -67,6 +68,9 @@ inf["loader"]["start_indices"]["times"] = [
     t.replace("1996-", "1980-") for t in inf["loader"]["start_indices"]["times"]
 ]
 inf["loader"]["dataset"] = merged([(None, None)])
+# Troy 2026-12-19: keep histograms (precipitation distribution) in every atmosphere training run. The run
+# 01MA5DZ7Y3ZV135Q0F56SAPBRD was launched before this change, with log_histograms false.
+inf["aggregator"]["log_histograms"] = True
 (HERE / "ace2p5-rs2-era5-ft-era5stats.yaml").write_text(
     yaml.safe_dump(cfg, sort_keys=False)
 )
