@@ -107,9 +107,12 @@ All scripts run from this directory; W&B group `ace25-snow-retrain`, outputs und
 ## Runs
 
 Result datasets are each experiment's last job's; preempted jobs resumed from their own checkpoints
-as new jobs in the same experiment. Each fine-tune starts from its stage-1 run's result dataset,
+as new jobs in the same experiment. Each fine-tune starts from its stage-1 run's result dataset
+(for the ACE2S-architecture `rs1-ep45` and `rs2-ep45` ones, that of the run continuing to epoch 45),
 except the `cm4-masked-naive-rs0-ep15` ones, which start from `01M9029B9HZQ6NYZF56WXGWDCC`, a copy
-of that run's `ema_ckpt_0015.tar` made while it continued to epoch 45.
+of that run's `ema_ckpt_0015.tar` made while it continued to epoch 45, and
+`cm4-masked-naive-ace2s-arch-rs0-ep15-ft0`, which starts from `01M9HY9F7EMWQW76PC1JC7ARXQ`, the
+same kind of copy.
 
 | run | Beaker experiment | result dataset |
 |---|---|---|
@@ -137,14 +140,25 @@ of that run's `ema_ckpt_0015.tar` made while it continued to epoch 45.
 | `era5-masked-naive-rs0-ep40-ft0` | `01M905GHKAG4DZHAQY84RMKAFF` | `01M905GHKHD9M6KX2SN7M6ARJM` |
 | `era5-masked-naive-rs1-ep40-ft0` | `01M9056T2982GDAJ6CRPJJ4PSY` | `01M9056T2EPJGJBEDFRC24RCKA` |
 | `era5-control-rs0-ep40-ft0` | `01M91J4ZG6WP1Z5DJTQJ8PPPQA` | `01M91J4ZGCBHTF4ZMQ09T9NZ50` |
+| `cm4-masked-naive-ace2s-arch-rs0` (45 epochs) | `01M9FEX7PY3VDAJN4NA506N8EC` | `01M9FEX7QE83ZWPVFGQJ6W3AA8` |
+| `cm4-masked-naive-ace2s-arch-rs1` | `01M9FEXDX51Y71K9PYG236NPK0` | `01M9FEXDXE4C5ABXQ9F6ZQF8GN` |
+| `cm4-masked-naive-ace2s-arch-rs1`, epochs 16-45 | `01M9VG8YBW815SRAK21MW4706Q` | `01M9YP7PAP513C7WKJZRD7Z7ZC` |
+| `cm4-masked-naive-ace2s-arch-rs2` | `01M9FEXM5JQZ60PKN48TQK8EEQ` | `01M9FEXM5ZZ1PE9B0XABEBD7WW` |
+| `cm4-masked-naive-ace2s-arch-rs2`, epochs 16-45 | `01M9VG95F50X4Z5NBJ6YA23VS9` | `01M9VG95FA8JM8426ZYABPNJCQ` |
+| `cm4-masked-naive-ace2s-arch-rs0-ep15-ft0` | `01M9HYJHC989MB2TY5XS881KA0` | `01M9HYJHD44VK55ATN31FPN939` |
+| `cm4-masked-naive-ace2s-arch-rs1-ep15-ft0` | `01M9H9P35MDVHCK1GJWSXCY9N1` | `01M9H9P35VT2DJMYB5WE4ZMM5N` |
+| `cm4-masked-naive-ace2s-arch-rs2-ep15-ft0` | `01M9H9PBYEGWTN7HYXBW40H09J` | `01M9PWXBCFFVXC413M68MET40F` |
+| `cm4-masked-naive-ace2s-arch-rs0-ep45-ft0` | `01M9Q3HAX5QD209Z30VP354W7S` | `01M9Q3HAXQA2QYXX7H6BX2NGN2` |
+| `cm4-masked-naive-ace2s-arch-rs1-ep45-ft0` | `01M9ZCA9RA4VG2T02F0206AWGQ` | `01MA2HE5AY2K0VEPY2VG7CB911` |
+| `cm4-masked-naive-ace2s-arch-rs2-ep45-ft0` | `01M9YV41YV7125EWAKF2EGK23Q` | `01M9YV41Z5VN6Q9974CJBKA53J` |
 
 ## Selected checkpoints
 
 Each CM4 fine-tune's evaluated checkpoint is `training_checkpoints/ema_ckpt_<epoch>.tar` in its
-result dataset, chosen by the rule under **Checkpoint choice** from the 48 screens. Screen error is
-`time_mean_norm/rmse/channel_mean` over 0001-0090. Every fine-tune had at least one stable epoch;
-the three unstable screens were all from stage-1 seed rs2 (ft0 epoch 20, ft1 epochs 15 and 20). The
-ERA5 fine-tunes are evaluated at epoch 10, fixed in advance.
+result dataset, chosen by the rule under **Checkpoint choice**, for the ACE2.5 fine-tunes from 48
+screens. Screen error is `time_mean_norm/rmse/channel_mean` over 0001-0090. Every ACE2.5 fine-tune
+had at least one stable epoch; the three unstable screens were all from stage-1 seed rs2 (ft0 epoch
+20, ft1 epochs 15 and 20). The ERA5 fine-tunes are evaluated at epoch 10, fixed in advance.
 
 | fine-tune | stable epochs | selected epoch | screen error |
 |---|---|---|---|
@@ -160,3 +174,12 @@ ERA5 fine-tunes are evaluated at epoch 10, fixed in advance.
 | `cm4-masked-naive-rs3-ep15-ft1` | 5, 10, 15, 20 | 5 | 0.0207 |
 | `cm4-control-rs0-ep15-ft0` | 5, 10, 15, 20 | 20 | 0.0136 |
 | `cm4-control-rs1-ep15-ft0` | 5, 10, 15, 20 | 10 | 0.0183 |
+| `cm4-masked-naive-ace2s-arch-rs0-ep45-ft0` | 5, 10, 15, 20 | 15 | 0.0169 |
+| `cm4-masked-naive-ace2s-arch-rs1-ep45-ft0` | 5, 10, 15, 20 | 15 | 0.0267 |
+| `cm4-masked-naive-ace2s-arch-rs2-ep45-ft0` | 3, 4, 5 | 4 | 0.0190 |
+
+The ACE2S-architecture rows come from their own screens at fine-tune epochs 5, 10, 15 and 20, by
+the same rule. `rs2-ep45-ft0` broke at fine-tune epoch 5: its screen there passes the drift limits
+but has 3.9 times epoch 4's screen error, and from epoch 10 all 8 members drift. Its epochs 3 and 4
+were screened as well, and epoch 4 is evaluated. The `ep15` fine-tunes broke in their inline
+rollouts by fine-tune epoch 2-4 and are not evaluated.
