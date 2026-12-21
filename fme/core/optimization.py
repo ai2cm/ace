@@ -217,6 +217,9 @@ class Optimization(OptimizationABC):
     def learning_rate(self) -> float:
         return self.optimizer.param_groups[0]["lr"]
 
+    def get_learning_rate_logs(self) -> dict[str, float]:
+        return {"lr": self.learning_rate}
+
     def set_mode(self, modules: nn.ModuleList):
         """
         Sets the mode of the module to train.
@@ -471,6 +474,8 @@ class OptimizationConfig:
             the Trainer overrides this state via ``Optimization.load_state``.
             Loading a non-Muon optimizer state into Muon, or vice versa, is
             an error.
+        type: Tag selecting this configuration where it is one option of a
+            union of optimization configurations.
     """
 
     optimizer_type: Literal["Adam", "AdamW", "FusedAdam", "Muon"] = "Adam"
@@ -487,6 +492,7 @@ class OptimizationConfig:
     )
     resume_optimizer_ckpt_path: str | None = None
     adamw_names: list[str] = dataclasses.field(default_factory=list)
+    type: Literal["single"] = "single"
 
     def __post_init__(self):
         if self.optimizer_type == "FusedAdam":
@@ -613,6 +619,9 @@ class NullOptimization(OptimizationABC):
     @property
     def learning_rate(self) -> float:
         return float("nan")
+
+    def get_learning_rate_logs(self) -> dict[str, float]:
+        return {"lr": self.learning_rate}
 
     def set_learning_rate(self, lr: float):
         pass

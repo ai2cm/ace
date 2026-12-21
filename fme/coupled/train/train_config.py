@@ -1,4 +1,5 @@
 import dataclasses
+import functools
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -11,6 +12,7 @@ from fme.core.derived_variables import get_derived_variable_metadata
 from fme.core.distributed import Distributed
 from fme.core.ema import EMAConfig, EMATracker
 from fme.core.generics.lr_tuning import LRTuningConfig, ValidateStepper
+from fme.core.generics.optimization import OptimizationABC
 from fme.core.generics.train_stepper import TrainStepperABC
 from fme.core.generics.trainer import (
     AggregatorBuilderABC,
@@ -26,7 +28,7 @@ from fme.core.generics.trainer import (
 )
 from fme.core.generics.validation import run_validation_loop
 from fme.core.logging_utils import LoggingConfig
-from fme.core.optimization import Optimization, OptimizationConfig
+from fme.core.optimization import OptimizationConfig
 from fme.core.rand import set_seed
 from fme.core.typing_ import Slice
 from fme.core.weight_ops import CopyWeightsConfig
@@ -45,6 +47,7 @@ from fme.coupled.data_loading.getters import (
 from fme.coupled.data_loading.gridded_data import GriddedData, InferenceGriddedData
 from fme.coupled.data_loading.inference import InferenceDataLoaderConfig
 from fme.coupled.dataset_info import CoupledDatasetInfo
+from fme.coupled.optimization import ComponentOptimizationConfig
 from fme.coupled.requirements import (
     CoupledDataRequirements,
     CoupledTrainDataRequirements,
@@ -351,7 +354,11 @@ class TrainConfig:
             run's loss is used for checkpoint selection. Each entry can specify
             a name (used as wandb log prefix) and weight.
         stepper: Configuration for the coupled stepper.
-        optimization: Configuration for the optimization.
+        optimization: Configuration for one optimizer over both components'
+            parameters, or, with ``type: per_component``, one optimizer and
+            learning rate schedule per component. LR tuning is not supported
+            with the per-component form, whose learning rates are logged as
+            ``lr/atmosphere`` and ``lr/ocean``.
         logging: Configuration for logging.
         max_epochs: Total number of epochs to train for.
         save_checkpoint: Whether to save checkpoints. If false, no checkpoints
@@ -407,7 +414,7 @@ class TrainConfig:
     validation: InlineValidationConfig | list[InlineValidationConfig]
     stepper: CoupledStepperConfig
     stepper_training: CoupledTrainStepperConfig
-    optimization: OptimizationConfig
+    optimization: OptimizationConfig | ComponentOptimizationConfig
     logging: LoggingConfig
     max_epochs: int
     save_checkpoint: bool
@@ -450,7 +457,17 @@ class TrainConfig:
                 f"Inference names {sorted(reserved_overlap)} collide with "
                 f"reserved names {sorted(self._RESERVED_NAMES)}"
             )
-        if self.lr_tuning is not None and self.optimization.has_lr_schedule:
+        if self.lr_tuning is not None and isinstance(
+            self.optimization, ComponentOptimizationConfig
+        ):
+            raise ValueError(
+                "lr_tuning is not supported with per-component optimization."
+            )
+        if (
+            self.lr_tuning is not None
+            and isinstance(self.optimization, OptimizationConfig)
+            and self.optimization.has_lr_schedule
+        ):
             raise ValueError(
                 "lr_tuning and optimization.scheduler cannot both be specified; "
                 "lr_tuning is an alternative form of learning rate scheduling"
@@ -589,8 +606,14 @@ class TrainConfig:
             entries.append((entry, data, name))
         return entries
 
-    def _get_optimization(self, parameters) -> Optimization:
-        return self.optimization.build(parameters, self.max_epochs)
+    def _get_optimization(
+        self, modules: torch.nn.ModuleList, n_atmosphere_modules: int
+    ) -> OptimizationABC:
+        if isinstance(self.optimization, ComponentOptimizationConfig):
+            return self.optimization.build(
+                modules, n_atmosphere_modules, self.max_epochs
+            )
+        return self.optimization.build(modules, self.max_epochs)
 
     def _get_stepper(self, dataset_info: CoupledDatasetInfo) -> CoupledTrainStepper:
         return self.stepper_training.get_train_stepper(
@@ -673,7 +696,10 @@ class TrainConfig:
         return Trainer(
             train_data=train_data,
             stepper=stepper,
-            build_optimization=self._get_optimization,
+            build_optimization=functools.partial(
+                self._get_optimization,
+                n_atmosphere_modules=len(stepper.atmosphere.modules),
+            ),
             build_ema=self._get_ema,
             params=self.get_trainer_params(),
             aggregator_builder=aggregator_builder,
