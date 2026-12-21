@@ -1706,7 +1706,7 @@ _OBJECTIVE_RNG_OFFSET = 685
 
 Realm = Literal["ocean", "atmosphere"]
 _REALMS: tuple[Realm, ...] = ("ocean", "atmosphere")
-Objective = Literal["ocean", "atmosphere", "joint"]
+Objective = Literal["ocean", "atmosphere", "joint", "both"]
 
 
 @dataclasses.dataclass
@@ -1722,11 +1722,14 @@ class ObjectivePerBatchConfig:
         ocean: Weight of the ocean objective (its schedule's losses).
         joint: Weight of the joint objective (the loss of one pair drawn from
             ``joint_pairs``); > 0 requires ``joint_pairs``.
+        both: Weight of the simultaneous objective: the ocean and the
+            atmosphere schedules' losses optimized together in one batch, as
+            when ``objective_per_batch`` is absent (without a joint pair).
         uncoupled_atmosphere: Weight of uncoupled atmosphere batches, drawn
             from ``TrainConfig.train_loader_uncoupled_atmosphere`` and stepped
             by the atmosphere alone. Unlike the other weights it sets the data
             loader's share of these batches per epoch,
-            ``uncoupled_atmosphere / (atmosphere + ocean + joint +
+            ``uncoupled_atmosphere / (atmosphere + ocean + joint + both +
             uncoupled_atmosphere)``, not a per-batch draw; > 0 requires
             ``stepper_training.uncoupled_atmosphere``.
     """
@@ -1734,6 +1737,7 @@ class ObjectivePerBatchConfig:
     atmosphere: float = 0.0
     ocean: float = 0.0
     joint: float = 0.0
+    both: float = 0.0
     uncoupled_atmosphere: float = 0.0
 
     def __post_init__(self):
@@ -1741,6 +1745,7 @@ class ObjectivePerBatchConfig:
             "ocean": self.ocean,
             "atmosphere": self.atmosphere,
             "joint": self.joint,
+            "both": self.both,
             "uncoupled_atmosphere": self.uncoupled_atmosphere,
         }
         negative = [name for name, w in weights.items() if w < 0]
@@ -1751,12 +1756,17 @@ class ObjectivePerBatchConfig:
         if sum(self.as_dict().values()) <= 0:
             raise ValueError(
                 "objective_per_batch needs at least one weight > 0 among "
-                "atmosphere, ocean and joint."
+                "atmosphere, ocean, joint and both."
             )
 
     def as_dict(self) -> dict[Objective, float]:
         """Weights of the objectives drawn per coupled batch."""
-        return {"ocean": self.ocean, "atmosphere": self.atmosphere, "joint": self.joint}
+        return {
+            "ocean": self.ocean,
+            "atmosphere": self.atmosphere,
+            "joint": self.joint,
+            "both": self.both,
+        }
 
     def uncoupled_atmosphere_share(self) -> float:
         """Share of each epoch's batches that are uncoupled atmosphere batches."""
@@ -1871,12 +1881,20 @@ class CoupledStepperTrainLoss:
             rng = self._get_objective_rng()
             index = int(rng.choice(len(eligible), p=weights / weights.sum()))
             drawn = [eligible[index]]
-        self._schedule_realms = frozenset(r for r in _REALMS if r in drawn)
+        if "both" in drawn:
+            self._schedule_realms = frozenset(_REALMS)
+        else:
+            self._schedule_realms = frozenset(r for r in _REALMS if r in drawn)
         self._joint_drawn = "joint" in drawn
 
     def _objective_has_loss(self, objective: Objective) -> bool:
         if objective == "joint":
             return len(self._joint_pairs) > 0
+        if objective == "both":
+            return all(
+                self._schedules[realm].n_required_forward_steps() > 0
+                for realm in _REALMS
+            )
         return self._schedules[objective].n_required_forward_steps() > 0
 
     def _draw_joint_pair(self) -> None:
@@ -2139,7 +2157,11 @@ class CoupledTrainStepperConfig:
             null_realms = [
                 realm
                 for realm, config in component_configs.items()
-                if self.objective_per_batch.as_dict()[realm] > 0 and config.loss_is_null
+                if (
+                    self.objective_per_batch.as_dict()[realm] > 0
+                    or self.objective_per_batch.both > 0
+                )
+                and config.loss_is_null
             ]
             if null_realms:
                 raise ValueError(

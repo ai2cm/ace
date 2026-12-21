@@ -138,7 +138,7 @@ def test_uncoupled_atmosphere_share_and_coupled_draw_weights():
         atmosphere=1.0, ocean=1.0, joint=2.0, uncoupled_atmosphere=4.0
     )
     assert objective.uncoupled_atmosphere_share() == 0.5
-    assert set(objective.as_dict()) == {"atmosphere", "ocean", "joint"}
+    assert set(objective.as_dict()) == {"atmosphere", "ocean", "joint", "both"}
 
 
 def test_eval_objective_draw_excludes_uncoupled_atmosphere():

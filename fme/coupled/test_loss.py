@@ -748,6 +748,39 @@ def test_objective_deterministic_for_fixed_seed():
     assert len(set(seq_a)) == 2
 
 
+def test_both_objective_optimizes_both_realms():
+    # "both" alone: every batch optimizes the two schedules together, as when
+    # objective_per_batch is absent.
+    loss_obj = _objective_loss(ObjectivePerBatchConfig(both=1.0))
+    assert set(_draw_objectives(loss_obj, 20)) == {frozenset({"ocean", "atmosphere"})}
+
+
+def test_both_objective_mixes_with_single_realm_draws():
+    loss_obj = _objective_loss(
+        ObjectivePerBatchConfig(atmosphere=1.0, ocean=1.0, both=2.0)
+    )
+    n_draws = 4000
+    draws = _draw_objectives(loss_obj, n_draws)
+    # binomial std <= 0.008 at n_draws=4000; 0.03 is ~4 sigma
+    for realms, share in (
+        (frozenset({"atmosphere"}), 0.25),
+        (frozenset({"ocean"}), 0.25),
+        (frozenset({"ocean", "atmosphere"}), 0.5),
+    ):
+        assert draws.count(realms) / n_draws == pytest.approx(share, abs=0.03)
+
+
+def test_both_objective_drops_out_when_a_realm_has_no_loss():
+    # Ocean has no loss this batch, so "both" is not eligible and the
+    # atmosphere objective takes the whole draw.
+    loss_obj = _objective_loss(
+        ObjectivePerBatchConfig(atmosphere=1.0, both=5.0),
+        ocean_n_steps=_ZERO_STEPS,
+        atmos_n_steps=2,
+    )
+    assert set(_draw_objectives(loss_obj, 20)) == {frozenset({"atmosphere"})}
+
+
 # n_inner_steps = 2, as in step_and_target_gen
 _OCEAN_LATER_PAIR = JointPair(ocean_step=1, atmosphere_step=2, n_inner_steps=2)
 _ATMOS_LATER_PAIR = JointPair(ocean_step=0, atmosphere_step=3, n_inner_steps=2)
