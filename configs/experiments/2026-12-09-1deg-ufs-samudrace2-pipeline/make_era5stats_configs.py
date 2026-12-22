@@ -11,6 +11,7 @@ and two stage-2 arms that add one batch type to alternating (objective_per_batch
                                    schedule of ufs1deg-era5-samudrace2-jointpairs-ftjoint-randco2.yaml)
   fto-then-alt-era5stats-joint     + joint-pair batches [1, 20] [2, 40] [3, 60] [4, 80] (arm C)
   fto-then-alt-era5stats-both      + simultaneous batches: ocean and atmosphere schedules optimized together (arm D)
+  fto-then-alt-era5stats-both-randco2   arm D + arm B's uncoupled random-CO2 atmosphere batches, 1:1:1:1 (arm E)
 The launchers must mount the new atmosphere and its statistics (ATMOS_DS, ATMOS_STATS_DS).
 
     python make_era5stats_configs.py <constant_unaccounted_heating in W/m2> [output directory]
@@ -98,4 +99,14 @@ for suffix in ("", "-resume"):
         "both": 1.0,
     }
     write(f"fto-then-alt-era5stats-both{suffix}", arm_d)
-print("wrote 10 configs with constant", uh)
+
+    # arm E: arm D + arm B's uncoupled random-CO2 atmosphere batches
+    arm_e = copy.deepcopy(arm_b)
+    arm_e["stepper_training"]["objective_per_batch"] = {
+        "atmosphere": 1.0,
+        "ocean": 1.0,
+        "both": 1.0,
+        "uncoupled_atmosphere": 1.0,
+    }
+    write(f"fto-then-alt-era5stats-both-randco2{suffix}", arm_e)
+print("wrote 12 configs with constant", uh)
