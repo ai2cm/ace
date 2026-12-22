@@ -9,6 +9,8 @@ import xarray as xr
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.data.sampler import RandomSampler
 
+from fme.ace.data_loading.batch_data import PrognosticState
+from fme.ace.data_loading.inference import local_ic_range
 from fme.core.dataset.merged import MergeNoConcatDatasetConfig, TimePaddedMergedDataset
 from fme.core.dataset.xarray import XarrayDataConfig, XarrayDataset
 from fme.core.device import using_gpu
@@ -321,6 +323,20 @@ def get_inference_data(
         initial_time = (
             initial_condition.ocean_data.as_batch_data().time
         )  # used only if no ocean forcing is specified
+        # Keep global times for the dataset, but match the state to its local forcing.
+        dist = Distributed.get_instance()
+        if dist.world_size > 1:
+            start, end = local_ic_range(
+                initial_time.sizes["sample"], dist.rank, dist.world_size
+            )
+            local = slice(start, end)
+            batch = initial_condition.as_batch_data()
+            initial_condition = CoupledPrognosticState(
+                ocean_data=PrognosticState(batch.ocean_data.select_sample_slice(local)),
+                atmosphere_data=PrognosticState(
+                    batch.atmosphere_data.select_sample_slice(local)
+                ),
+            )
     dataset = InferenceDataset(
         config,
         total_coupled_steps,

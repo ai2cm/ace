@@ -33,6 +33,7 @@ from fme.core.dataset.xarray import (
     _get_vertical_coordinate,
     get_horizontal_coordinates,
 )
+from fme.core.distributed import Distributed
 from fme.core.spatial_mask_provider import SpatialMaskProvider
 from fme.core.typing_ import Slice
 from fme.coupled.data_loading.batch_data import CoupledBatchData, CoupledPrognosticState
@@ -727,8 +728,14 @@ def test_coupled_data_loader_merge_no_concat(tmp_path):
     assert set(inference_batch.atmosphere_data.data.keys()) == set(atmos_names)
 
 
-@pytest.mark.parametrize("n_initial_conditions", [1, 2])
-def test_get_forcing_data(tmp_path, n_initial_conditions):
+@pytest.mark.parametrize(
+    "n_initial_conditions,world_size,rank", [(1, 1, 0), (2, 1, 0), (4, 2, 0), (4, 2, 1)]
+)
+def test_get_forcing_data(
+    tmp_path, n_initial_conditions, world_size, rank, monkeypatch
+):
+    monkeypatch.setattr(Distributed, "world_size", property(lambda self: world_size))
+    monkeypatch.setattr(Distributed, "rank", property(lambda self: rank))
     calendar = "proleptic_gregorian"
     ocean_names = ["bar"]
     atmos_names = ["foo"]
@@ -785,13 +792,18 @@ def test_get_forcing_data(tmp_path, n_initial_conditions):
             atmosphere_data=PrognosticState(atmos_initial_condition),
         ),  # type: ignore
     )
+    local_size = n_initial_conditions // world_size
+    local = slice(rank * local_size, (rank + 1) * local_size)
+    ocean_initial_condition = ocean_initial_condition.select_sample_slice(local)
+    atmos_initial_condition = atmos_initial_condition.select_sample_slice(local)
+    assert data.n_initial_conditions == local_size
     batch_data = next(iter(data.loader))
     assert isinstance(batch_data, CoupledBatchData)
     assert isinstance(batch_data.ocean_data.data["bar"], torch.Tensor)
     assert isinstance(batch_data.atmosphere_data.data["foo"], torch.Tensor)
-    assert batch_data.ocean_data.data["bar"].shape[0] == n_initial_conditions
+    assert batch_data.ocean_data.data["bar"].shape[0] == local_size
     assert batch_data.ocean_data.data["bar"].shape[1] == total_coupled_steps + 1
-    assert batch_data.atmosphere_data.data["foo"].shape[0] == n_initial_conditions
+    assert batch_data.atmosphere_data.data["foo"].shape[0] == local_size
     assert (
         batch_data.atmosphere_data.data["foo"].shape[1]
         == total_coupled_steps * inner_steps + 1
