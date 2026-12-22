@@ -6,6 +6,7 @@ heat-content corrector constant and both coupled stages are redone. Each config 
 constant replaced (the constant comes from the new atmosphere's own run over the replay SST, amip_constant.py):
   fto-era5stats                 ufs1deg-era5-samudrace2-fto.yaml (ocean trained, atmosphere frozen)
   fto-then-alt-era5stats        ufs1deg-era5-samudrace2-fto-then-alt.yaml (arm A, alternating)
+  fto-then-alt-era5stats-seed{1,2,3}   arm A with only the seed changed
 and two stage-2 arms that add one batch type to alternating (objective_per_batch written out, 1:1:1):
   fto-then-alt-era5stats-randco2   + uncoupled atmosphere batches on the CM4 random-CO2 runs (arm B; loader and
                                    schedule of ufs1deg-era5-samudrace2-jointpairs-ftjoint-randco2.yaml)
@@ -62,6 +63,10 @@ for suffix in ("", "-resume"):
     alt = load(f"fto-then-alt{suffix}")
     assert alt["seed"] == 0 and set_constant(alt) == 1
     write(f"fto-then-alt-era5stats{suffix}", alt)
+    for seed in (1, 2, 3):
+        alt_seed = copy.deepcopy(alt)
+        alt_seed["seed"] = seed
+        write(f"fto-then-alt-era5stats-seed{seed}{suffix}", alt_seed)
 
     training = alt["stepper_training"]
     assert training.pop("optimize_single_component_per_batch") is True
@@ -109,4 +114,4 @@ for suffix in ("", "-resume"):
         "uncoupled_atmosphere": 1.0,
     }
     write(f"fto-then-alt-era5stats-both-randco2{suffix}", arm_e)
-print("wrote 12 configs with constant", uh)
+print("wrote 18 configs with constant", uh)
