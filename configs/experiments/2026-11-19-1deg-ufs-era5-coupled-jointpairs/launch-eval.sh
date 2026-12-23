@@ -22,6 +22,7 @@ BEAKER_USERNAME=$(beaker account whoami --format=json | jq -r '.[0].name')
 cd "$REPO_ROOT"
 launch() {  # job name, config file
   local JOB=$1 C=$2
+  [ -n "${THROTTLE_CMD:-}" ] && $THROTTLE_CMD   # optional: wait for a free slot before submitting
   out=$(gantry run --name "$JOB" --task-name "$JOB" \
     --description "1deg UFS + ERA5 coupled evaluator (${C}) of ${CKPT_DS}:${CKPT_FILE}" \
     --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
@@ -33,10 +34,10 @@ launch() {  # job name, config file
     --env WANDB_JOB_TYPE=inference --env WANDB_RUN_GROUP=samudra-ufs1deg-era5-coupled-eval \
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
     --dataset "${CKPT_DS}:${CKPT_FILE}:/ckpt.tar" \
-    --dataset "${FRAC_DS}:/era5frac/${FRAC_ZARR}" \
+    $(grep -q /era5frac "$SCRIPT_DIR/eval/$C" && printf -- "--dataset %s:/era5frac/%s" "$FRAC_DS" "$FRAC_ZARR") \
     --gpus 1 --shared-memory 200GiB --budget ai2/atec-climate \
     --allow-dirty --system-python --install "pip install --no-deps ." \
-    -- python -I -m fme.coupled.evaluator "${SCRIPT_PATH}/eval/${C}" 2>&1) || true
+    -- bash -c "python -I -m fme.coupled.evaluator ${SCRIPT_PATH}/eval/${C}${POST_RM:+ && rm -f $POST_RM}" 2>&1) || true   # POST_RM: files dropped from /results before the upload
   echo "$out" | grep -qm1 "beaker.org/ex/" && echo "launched $JOB: $(echo "$out" | grep -om1 'https://beaker.org/ex/[A-Z0-9]*')" || { echo "FAILED $JOB: $(echo "$out" | tail -3)"; return 1; }
 }
 if [ -n "$HINDCAST_YEARS" ]; then
