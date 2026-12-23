@@ -25,7 +25,6 @@ from fme.core.corrector.registry import CorrectionSequence
 from fme.core.corrector.state import CorrectorState
 from fme.core.dataset_info import DatasetInfo
 from fme.core.loss import StepLossConfig
-from fme.core.normalizer import NetworkAndLossNormalizationConfig, NormalizationConfig
 from fme.core.ocean import OceanConfig, SlabOceanConfig
 from fme.core.optimization import (
     NullOptimization,
@@ -2913,6 +2912,7 @@ def _joint_stepper_and_batch(
     atmosphere_loss_weight: float = 1.0,
     atmosphere_n_steps: int | None = None,
     seed: int = 0,
+    joint_ablation: str = "none",
 ):
     """Trainable stepper with an atmosphere output (a_flux) forcing the ocean,
     so both pair edges exist."""
@@ -2925,6 +2925,7 @@ def _joint_stepper_and_batch(
         ),
         joint_pairs=joint_pairs,
         objective_per_batch=objective_per_batch,
+        joint_ablation=joint_ablation,  # type: ignore[arg-type]
     )
     train_stepper, coupled_data, _, _ = get_train_stepper_and_batch(
         train_stepper_config=train_stepper_config,
@@ -3001,6 +3002,40 @@ def test_joint_pair_cross_component_gradient(
     assert joint[later].abs().sum() > 0
     assert earlier_alone[earlier].abs().sum() > 0
     assert not torch.allclose(joint[earlier], earlier_alone[earlier])
+
+
+def test_joint_ablation_ocean_later():
+    # The ablations act on the gradient-accumulation detaches, so they need
+    # use_gradient_accumulation (as every joint-pairs training config has).
+    use_gradient_accumulation = True
+
+    def _grads(joint_ablation: str, ocean_loss_weight: float = 1.0):
+        train_stepper, coupled_data = _joint_stepper_and_batch(
+            [_OCEAN_LATER],
+            joint_ablation=joint_ablation,
+            ocean_loss_weight=ocean_loss_weight,
+        )
+        optimization = _build_optimization(train_stepper, use_gradient_accumulation)
+        return _component_grads(train_stepper, coupled_data, optimization)
+
+    full = _grads("none")
+    atmosphere_alone = _grads("none", ocean_loss_weight=0.0)  # L_joint = L_A
+    # no_cross_gradient: the atmosphere sees its own step loss only, the ocean
+    # its own step loss only.
+    no_cross = _grads("no_cross_gradient")
+    assert torch.allclose(no_cross["atmosphere"], atmosphere_alone["atmosphere"])
+    assert not torch.allclose(no_cross["atmosphere"], full["atmosphere"])
+    assert torch.allclose(no_cross["ocean"], full["ocean"])
+    # no_atmosphere_loss: the atmosphere sees the ocean step loss across the
+    # edge only, so full = atmosphere-alone + this.
+    no_atmos_loss = _grads("no_atmosphere_loss")
+    assert no_atmos_loss["atmosphere"].abs().sum() > 0
+    assert torch.allclose(
+        no_atmos_loss["atmosphere"] + atmosphere_alone["atmosphere"],
+        full["atmosphere"],
+        atol=1e-6,
+    )
+    assert torch.allclose(no_atmos_loss["ocean"], full["ocean"])
 
 
 @pytest.mark.parametrize("pair", [_OCEAN_LATER, _ATMOS_LATER])
