@@ -60,9 +60,15 @@ else:
     for f, v in (
         ("centering", mean),
         ("scaling-full-field", std),
-        ("scaling-residual", res),
+        ("scaling-residual", None),
     ):
         d = xr.open_dataset(f"{base}/{f}.nc").load()
+        if v is None:
+            # The channel is prescribed over open water and constant within a 5-day block, so its own
+            # 6-hourly-difference scale (printed above) is tiny and would give this trivial output a loss weight
+            # far above the real fields. It takes the skin temperature's residual scale instead.
+            v = float(d["surface_temperature"])
+            print("residual scale set to surface_temperature's:", v)
         d["bulk_sea_surface_temperature"] = xr.DataArray(
             np.asarray(v, dtype=d["surface_temperature"].dtype), attrs={"units": "K"}
         )
