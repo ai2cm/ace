@@ -11,7 +11,7 @@
 # ufs_replay_dataflow` (see scripts/ufs-replay/Makefile: DATE-DATASET_NAME);
 # update it again to match whenever that pipeline is re-run.
 runs:
-  2026-08-07-ufs-replay-ocean-1deg-19level-1994-2023: ""
+  2026-10-06-ufs-replay-ocean-1deg-19level-1994-2023: ""
 data_output_directory: gs://vcm-ml-intermediate
 stats:
   output_directory: gs://vcm-ml-intermediate/ufs-replay-ocean-1deg-19level-daily-stats
@@ -21,6 +21,16 @@ stats:
   end_date: "2021-12-31"
 time_coarsen:
   factor: 4 # 6-hourly -> daily
+  # Explicit full-extent spatial chunks, as in the 5-day config: the raw store's static 2-D fields carry their own
+  # chunking, and xpartition requires every variable's inner chunks to divide its shards.
+  chunking:
+    time: 1
+    lat: 180
+    lon: 360
+  sharding:
+    time: 360
+    lat: 180
+    lon: 360
   data_output_directory: gs://vcm-ml-intermediate/ufs-replay-ocean-1deg-19level-daily
   stats_output_directory: gs://vcm-ml-intermediate/ufs-replay-ocean-1deg-19level-daily-stats
   snapshot_names:
