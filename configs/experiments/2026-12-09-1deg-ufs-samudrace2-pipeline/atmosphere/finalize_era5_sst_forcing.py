@@ -85,6 +85,24 @@ for i in sorted(
     h = c[NEW].isel(time=i).values
     assert np.isfinite(a).all() and np.isfinite(h).all()
     worst = max(worst, float(np.abs(a - ts).max()), float(np.abs(h - held).max()))
+# every value of both fields finite and physical, read chunk by chunk
+from concurrent.futures import ThreadPoolExecutor
+
+
+def scan(k):
+    lo = np.inf
+    for v in ("surface_temperature", NEW):
+        x = g[v][k : k + 20]
+        if not np.isfinite(x).all():
+            return -np.inf
+        lo = min(lo, float(x.min()))
+    return lo
+
+
+with ThreadPoolExecutor(32) as pool:
+    lows = np.array(list(pool.map(scan, range(0, len(times), 20))))
+print("chunks scanned:", len(lows), "lowest value:", lows.min())
+assert np.isfinite(lows).all() and lows.min() > 180
 print("max abs difference from recomputation at sampled times:", worst)
 assert worst < 1e-3
 # every chunk file present: no NaN / zero blocks left unwritten

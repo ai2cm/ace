@@ -11,9 +11,9 @@ sea_surface_temperature (bulk, NaN over land and in about 20% of the partly-land
   surface_temperature      open_fraction * sst_held + (1 - open_fraction) * ERA5 skin temperature where sst_held is
                            finite, ERA5 skin temperature elsewhere; open_fraction = ERA5 ocean_fraction (1 - land -
                            sea ice) of that 6-hourly step.                         ["train ACE as it is coupled"]
-  sea_surface_temperature  sst_held where finite, FILL elsewhere; FILL = area-weighted mean of sst_held over its finite
-                           cells in a sample of training-year blocks. finalize_era5_sst_forcing.py renames this
-                           channel bulk_sea_surface_temperature.
+  bulk_sea_surface_temperature  sst_held where finite, FILL elsewhere; FILL = area-weighted mean of sst_held over its finite
+                           cells in a sample of training-year blocks. Named apart from the raw
+                           sea_surface_temperature of the ERA5 store.
                                                                                   ["SST as its own input channel"]
 
 Same grid, dimension names and time encoding as the ERA5 store, so it can go first in a merge with it.
@@ -67,11 +67,12 @@ with ThreadPoolExecutor(32) as p:
     FILL = round(float(np.mean(list(p.map(block_mean, sample)))), 2)
 print("FILL", FILL, "from", len(sample), "blocks", flush=True)
 
-names = ["surface_temperature", "sea_surface_temperature"]
+NEW = "bulk_sea_surface_temperature"
+names = ["surface_temperature", NEW]
 attrs = {
     "surface_temperature": dict(e.surface_temperature.attrs)
     | {"note": "open-water part = ERA5 sea_surface_temperature held over 5-day blocks"},
-    "sea_surface_temperature": dict(e.sea_surface_temperature.attrs)
+    NEW: dict(e.sea_surface_temperature.attrs)
     | {"note": f"held over 5-day blocks; {FILL} K where ERA5 has no SST"},
 }
 full = xr.Dataset(
@@ -112,37 +113,49 @@ full.to_zarr(
 g = zarr.open_group(out, mode="r+")
 
 
-def one(k):
-    a, b = bounds[k]
-    sst = e["sea_surface_temperature"].isel(time=a).values.astype("float32")
+def block_start(i):
+    """Index of the start of the 5-day block that holds time index i."""
+    return max(i0 + ((i - i0) // BLOCK) * BLOCK, 0)
+
+
+def one(c):
+    # One storage chunk per task: the 5-day blocks are offset from the chunk grid, and two threads writing parts of
+    # the same chunk lose each other's data (the first build did this and left a third of the steps unwritten).
+    a, b = c * BLOCK, min((c + 1) * BLOCK, nt)
     skin = e["surface_temperature"].isel(time=slice(a, b)).values.astype("float32")
     of = e["ocean_fraction"].isel(time=slice(a, b)).values.astype("float32")
-    ok = np.isfinite(sst)
     assert (
         np.isfinite(skin).all()
         and np.isfinite(of).all()
         and of.min() >= -1e-6
         and of.max() <= 1 + 1e-6
     )
-    s = np.where(ok, sst, 0.0)[None]
-    ts = np.where(ok[None], of * s + (1 - of) * skin, skin).astype("float32")
-    held = np.broadcast_to(
-        np.where(ok, sst, np.float32(FILL))[None], skin.shape
-    ).astype("float32")
+    starts_here = [block_start(i) for i in range(a, b)]
+    ssts = {
+        j: e["sea_surface_temperature"].isel(time=j).values.astype("float32")
+        for j in sorted(set(starts_here))
+    }
+    sst = np.stack([ssts[j] for j in starts_here])
+    ok = np.isfinite(sst)
+    ts = np.where(ok, of * np.where(ok, sst, 0.0) + (1 - of) * skin, skin).astype(
+        "float32"
+    )
+    held = np.where(ok, sst, np.float32(FILL)).astype("float32")
     assert np.isfinite(ts).all() and np.isfinite(held).all()
     g["surface_temperature"][a:b] = ts
-    g["sea_surface_temperature"][a:b] = held
-    open_ = ok[None] & (of > 0.99)
-    return float((ts - skin)[open_].mean()), int(ok.sum())
+    g[NEW][a:b] = held
+    open_ = ok & (of > 0.99)
+    return float((ts - skin)[open_].mean()), int(ok[0].sum())
 
 
-with ThreadPoolExecutor(48) as p:
-    for k, (d, n) in enumerate(p.map(one, range(len(bounds)))):
+n_chunks = int(np.ceil(nt / BLOCK))
+with ThreadPoolExecutor(96) as p:
+    for k, (d, n) in enumerate(p.map(one, range(n_chunks))):
         if k % 500 == 0:
             print(
                 k,
-                len(bounds),
-                str(times[bounds[k][0]]),
+                n_chunks,
+                str(times[k * BLOCK]),
                 "open-ocean new minus skin",
                 round(d, 3),
                 "cells with SST",
@@ -156,6 +169,6 @@ print(
     str(c.time.values[0]),
     str(c.time.values[-1]),
     float(c.surface_temperature.isel(time=100000).mean()),
-    float(c.sea_surface_temperature.isel(time=100000).mean()),
+    float(c[NEW].isel(time=100000).mean()),
 )
 print("BUILD_DONE")
