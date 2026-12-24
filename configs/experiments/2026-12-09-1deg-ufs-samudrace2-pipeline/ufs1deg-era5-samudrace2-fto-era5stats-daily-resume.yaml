@@ -8,7 +8,7 @@ validate_using_ema: true
 evaluate_before_training: true
 ema:
   decay: 0.999
-max_epochs: 3
+max_epochs: 6
 inference:
 - name: inference_10yr
   weight: 1.0

@@ -67,7 +67,14 @@ for suffix, extra in (
     ("", {}),
     (
         "-resume",
-        {"resume_results": {"existing_dir": "/existing-results", "resume_wandb": True}},
+        # the resumed run continues past epoch 3 (Troy 2026-12-24: train longer if it is still improving)
+        {
+            "resume_results": {
+                "existing_dir": "/existing-results",
+                "resume_wandb": True,
+            },
+            "max_epochs": 6,
+        },
     ),
 ):
     (HERE / f"{NAME}{suffix}.yaml").write_text(
