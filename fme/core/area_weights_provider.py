@@ -1,0 +1,222 @@
+import abc
+import logging
+from collections.abc import Mapping
+from typing import Any, final
+
+import torch
+
+from fme.core.constants import SPHERE_AREA_M2
+from fme.core.device import get_device
+
+_RTOL = 1e-5
+
+PER_CELL_AREA_NAMES = frozenset(
+    {
+        "net_energy_flux_into_ocean_column",
+        "hfds_total_area",
+        "implied_tendency_of_ocean_heat_content_due_to_advection",
+        "ocean_salt_content",
+        "ocean_salt_content_tendency",
+        "implied_tendency_of_ocean_salt_content_due_to_advection",
+        "net_virtual_salt_flux_into_ocean_column",
+        "net_salt_flux_into_ocean_column",
+        "sea_ice_fraction",
+        "sea_surface_fraction",
+    }
+)
+"""Names whose values are per unit total cell area, not per unit ocean area."""
+
+PER_CELL_AREA_PREFIXES = ("interval_average_sea_ice_fraction",)
+
+AREA_WEIGHT_NAMES = ("areacello", "sea_surface_fraction")
+"""Dataset variables an ``OceanAreaWeightsProvider`` is built from."""
+
+CHECKPOINT_KEY = "area_weights_provider"
+"""Key of the provider state in a serialized ``DatasetInfo``."""
+
+OCEAN_KEY = "ocean"
+CELL_KEY = "cell"
+
+
+def is_per_cell_area(name: str | None) -> bool:
+    if name is None:
+        return False
+    return name in PER_CELL_AREA_NAMES or name.startswith(PER_CELL_AREA_PREFIXES)
+
+
+class AreaWeightsProviderABC(abc.ABC):
+    @abc.abstractmethod
+    def weights_by_key(self) -> Mapping[str, torch.Tensor]:
+        """2-D (lat, lon) weights, keyed by ``weight_key``. Empty if null."""
+        ...
+
+    @abc.abstractmethod
+    def weight_key(self, name: str | None) -> str:
+        """Key in ``weights_by_key`` of the weights for a variable name."""
+        ...
+
+    @abc.abstractmethod
+    def to(self, device: str) -> "AreaWeightsProviderABC": ...
+
+    @abc.abstractmethod
+    def get_state(self) -> dict[str, Any] | None: ...
+
+    @final
+    def merge(self, other: "AreaWeightsProviderABC") -> "AreaWeightsProviderABC":
+        """Combine the providers of two datasets merged along variables.
+
+        Null + P -> P, P + P -> P, P + Q (unequal) -> ValueError.
+        """
+        if other == CosLatAreaWeightsProvider:
+            return self
+        if self == CosLatAreaWeightsProvider:
+            return other
+        if self != other:
+            raise ValueError(
+                "Merged datasets have different area weights (areacello and "
+                "sea_surface_fraction)."
+            )
+        return self
+
+
+class _CosLatAreaWeightsProvider(AreaWeightsProviderABC):
+    """Holds no weights; ``LatLonOperations`` supplies the cos(lat) weights."""
+
+    def weights_by_key(self) -> Mapping[str, torch.Tensor]:
+        return {}
+
+    def weight_key(self, name: str | None) -> str:
+        raise ValueError("CosLatAreaWeightsProvider has no weights.")
+
+    def to(self, device: str) -> "_CosLatAreaWeightsProvider":
+        return self
+
+    def get_state(self) -> None:
+        return None
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, _CosLatAreaWeightsProvider)
+
+    def __hash__(self) -> int:
+        return hash(_CosLatAreaWeightsProvider)
+
+    def __repr__(self) -> str:
+        return "CosLatAreaWeightsProvider"
+
+
+CosLatAreaWeightsProvider = _CosLatAreaWeightsProvider()
+
+
+def _allclose(a: torch.Tensor, b: torch.Tensor) -> bool:
+    if a.shape != b.shape:
+        return False
+    # atol=0: weights are O(1/n_cells), far below default atol
+    return torch.allclose(a.cpu(), b.cpu().to(a.dtype), rtol=_RTOL, atol=0.0)
+
+
+def _check_finite(name: str, tensor: torch.Tensor) -> None:
+    if not torch.isfinite(tensor).all():
+        raise ValueError(f"{name} must be finite.")
+
+
+class OceanAreaWeightsProvider(AreaWeightsProviderABC):
+    """
+    Per-variable area weights for area-weighted reductions on a lat-lon grid.
+
+    Built from the time-invariant dataset variables ``areacello`` (cell area,
+    m2) and ``sea_surface_fraction`` (1)::
+
+        J: horizontal cell index
+        w_J(name) = areacello_J * 1[sea_surface_fraction_J > 0] / SPHERE_AREA_M2
+                        if is_per_cell_area(name)
+                  = areacello_J * sea_surface_fraction_J / SPHERE_AREA_M2
+                        otherwise, and for name None
+        <x>_name = sum_J(w_J(name) * mask_J * x_J) / sum_J(w_J(name) * mask_J)
+
+    where ``mask_J`` is the mask the ``SpatialMaskProvider`` returns for the
+    variable name. Per-ocean-area names (the default) are averaged over ocean
+    area; names in ``PER_CELL_AREA_NAMES`` (values per unit total cell area)
+    over the total area of cells with any ocean. In both cases
+    ``area_weighted_sum(x, name) * SPHERE_AREA_M2`` is the global integral of
+    x, in units of x times m2.
+
+    Args:
+        areacello: 2-D (lat, lon) cell area, finite.
+        sea_surface_fraction: 2-D (lat, lon) ocean fraction of each cell,
+            finite, same shape as ``areacello``.
+    """
+
+    def __init__(self, areacello: torch.Tensor, sea_surface_fraction: torch.Tensor):
+        _check_finite("areacello", areacello)
+        _check_finite("sea_surface_fraction", sea_surface_fraction)
+        if areacello.shape != sea_surface_fraction.shape:
+            raise ValueError(
+                f"areacello shape {tuple(areacello.shape)} differs from "
+                f"sea_surface_fraction shape {tuple(sea_surface_fraction.shape)}"
+            )
+        self._areacello = areacello
+        self._sea_surface_fraction = sea_surface_fraction
+        wet = (sea_surface_fraction > 0).to(areacello.dtype)
+        self._weights = {
+            OCEAN_KEY: areacello * sea_surface_fraction / SPHERE_AREA_M2,
+            CELL_KEY: areacello * wet / SPHERE_AREA_M2,
+        }
+
+    def weights_by_key(self) -> Mapping[str, torch.Tensor]:
+        return self._weights
+
+    def weight_key(self, name: str | None) -> str:
+        return CELL_KEY if is_per_cell_area(name) else OCEAN_KEY
+
+    def to(self, device: str) -> "OceanAreaWeightsProvider":
+        return OceanAreaWeightsProvider(
+            self._areacello.to(device), self._sea_surface_fraction.to(device)
+        )
+
+    def get_state(self) -> dict[str, Any]:
+        return {
+            "areacello": self._areacello,
+            "sea_surface_fraction": self._sea_surface_fraction,
+        }
+
+    @classmethod
+    def from_state(cls, state: dict[str, Any]) -> "OceanAreaWeightsProvider":
+        if "area_weights" in state:  # for SamudrACE2-CM4 p40e5561 ckpts
+            area_weights = state["area_weights"].to(get_device(), copy=True)
+            return cls(
+                area_weights * SPHERE_AREA_M2, (area_weights > 0).to(area_weights.dtype)
+            )
+        return cls(
+            state["areacello"].to(get_device(), copy=True),
+            state["sea_surface_fraction"].to(get_device(), copy=True),
+        )
+
+    def __eq__(self, other) -> bool:
+        if not isinstance(other, OceanAreaWeightsProvider):
+            return False
+        return _allclose(self._areacello, other._areacello) and _allclose(
+            self._sea_surface_fraction, other._sea_surface_fraction
+        )
+
+    def __repr__(self) -> str:
+        return f"OceanAreaWeightsProvider(shape={tuple(self._areacello.shape)})"
+
+
+def area_weighting_label(provider: AreaWeightsProviderABC) -> str:
+    """Short label of how a provider weights area-weighted reductions."""
+    if provider == CosLatAreaWeightsProvider:
+        return "cos_lat"
+    return "per_name"
+
+
+STORE_LACKS_AREA_WEIGHTS = (
+    "The checkpoint has ocean area weights but the dataset lacks areacello or "
+    "sea_surface_fraction; inference metrics use cos(lat) weights."
+)
+
+
+def warn_if_store_lacks_area_weights(
+    checkpoint: AreaWeightsProviderABC, store: AreaWeightsProviderABC
+) -> None:
+    if checkpoint != CosLatAreaWeightsProvider and store == CosLatAreaWeightsProvider:
+        logging.warning(STORE_LACKS_AREA_WEIGHTS)

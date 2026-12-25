@@ -5,6 +5,11 @@ from typing import Any
 import pytest
 import torch
 
+from fme.core.area_weights_provider import (
+    AreaWeightsProviderABC,
+    CosLatAreaWeightsProvider,
+    OceanAreaWeightsProvider,
+)
 from fme.core.coordinates import (
     DepthCoordinate,
     HybridSigmaPressureCoordinate,
@@ -471,3 +476,57 @@ class TestOceanVerticalCoordinate:
         info = DatasetInfo(vertical_coordinate=_make_hybrid_sigma_pressure_coordinate())
         with pytest.raises(RuntimeError, match="ocean vertical coordinate"):
             info.ocean_vertical_coordinate
+
+
+def _area_weights_dataset_info(
+    area_weights_provider: AreaWeightsProviderABC,
+) -> DatasetInfo:
+    return DatasetInfo(
+        horizontal_coordinates=LatLonCoordinates(
+            lat=torch.linspace(-60.0, 60.0, 4, device=get_device()),
+            lon=torch.arange(8, device=get_device()) * 45.0,
+        ),
+        timestep=datetime.timedelta(hours=1),
+        area_weights_provider=area_weights_provider,
+    )
+
+
+def _area_weights_provider(seed: int = 0) -> OceanAreaWeightsProvider:
+    torch.manual_seed(seed)
+    return OceanAreaWeightsProvider(
+        torch.rand(4, 8, device=get_device()), torch.rand(4, 8, device=get_device())
+    )
+
+
+def test_dataset_info_area_weights_provider_round_trip():
+    dataset_info = _area_weights_dataset_info(_area_weights_provider())
+    reloaded = DatasetInfo.from_state(dataset_info.get_state())
+    assert reloaded == dataset_info
+    assert reloaded != _area_weights_dataset_info(CosLatAreaWeightsProvider)
+    x = torch.randn(2, 4, 8, device=get_device())
+    torch.testing.assert_close(
+        reloaded.gridded_operations.area_weighted_mean(x),
+        dataset_info.gridded_operations.area_weighted_mean(x),
+    )
+
+
+def test_dataset_info_state_without_area_weights_provider_loads_unchanged():
+    dataset_info = _area_weights_dataset_info(CosLatAreaWeightsProvider)
+    state = dataset_info.get_state()
+    assert state["area_weights_provider"] is None
+    del state["area_weights_provider"]  # as in checkpoints from before the key
+    reloaded = DatasetInfo.from_state(state)
+    assert reloaded == dataset_info
+    assert reloaded.area_weights_provider is CosLatAreaWeightsProvider
+    x = torch.randn(2, 4, 8, device=get_device())
+    latitude_ops = reloaded.horizontal_coordinates.get_gridded_operations()
+    torch.testing.assert_close(
+        reloaded.gridded_operations.area_weighted_mean(x),
+        latitude_ops.area_weighted_mean(x),
+    )
+
+
+def test_assert_compatible_with_ignores_area_weights_provider():
+    info_a = _area_weights_dataset_info(_area_weights_provider(0))
+    info_a.assert_compatible_with(_area_weights_dataset_info(_area_weights_provider(1)))
+    info_a.assert_compatible_with(_area_weights_dataset_info(CosLatAreaWeightsProvider))

@@ -54,18 +54,49 @@ def get_series_data(
     return data
 
 
+def get_reduction_areas_m2(
+    gridded_operations: GriddedOperations, series_data: list[SeriesData]
+) -> dict[str, float]:
+    """Area in m2 each variable's area-weighted mean is taken over; empty when
+    the grid does not report one.
+    """
+    names = sorted({datum.var_name for datum in series_data})
+    try:
+        return {name: gridded_operations.reduction_area_m2(name) for name in names}
+    except NotImplementedError:
+        return {}
+
+
 def series_data_to_dataset(
     series_data: list[SeriesData],
     variable_metadata: Mapping[str, VariableMetadata],
+    reduction_areas_m2: Mapping[str, float] | None = None,
+    area_weighting: str | None = None,
 ) -> xr.Dataset:
-    """Converts a list of series data to a dataset over forecast_step."""
+    """Converts a list of series data to a dataset over forecast_step.
+
+    Args:
+        series_data: Series to convert.
+        variable_metadata: Metadata written as attributes of each series.
+        reduction_areas_m2: Area in m2 each variable's mean is taken over,
+            written as the ``reduction_area_m2`` attribute; total = mean x area.
+        area_weighting: Label of the area weighting, written as the
+            ``area_weighting`` attribute.
+    """
+    if reduction_areas_m2 is None:
+        reduction_areas_m2 = {}
     data_vars = {}
     for datum in series_data:
         metadata = variable_metadata.get(
             datum.var_name, VariableMetadata("unknown_units", datum.var_name)
         )
+        attrs: dict[str, str | float] = dict(metadata.as_attrs())
+        if datum.var_name in reduction_areas_m2:
+            attrs["reduction_area_m2"] = reduction_areas_m2[datum.var_name]
+        if area_weighting is not None:
+            attrs["area_weighting"] = area_weighting
         data_vars[datum.get_xarray_key()] = xr.DataArray(
-            datum.data, dims=["forecast_step"], attrs=metadata.as_attrs()
+            datum.data, dims=["forecast_step"], attrs=attrs
         )
 
     if len(data_vars.values()) > 0:
@@ -345,7 +376,13 @@ class MeanAggregator:
         """
         Returns a dataset representation of the logs.
         """
-        return series_data_to_dataset(self._get_series_data(), self._variable_metadata)
+        series = self._get_series_data()
+        return series_data_to_dataset(
+            series,
+            self._variable_metadata,
+            reduction_areas_m2=get_reduction_areas_m2(self._gridded_operations, series),
+            area_weighting=self._gridded_operations.area_weighting,
+        )
 
 
 def data_to_table(data: dict[str, np.ndarray], init_step: int = 0) -> Table:
@@ -500,7 +537,13 @@ class SingleTargetMeanAggregator:
         """
         Returns a dataset representation of the logs.
         """
-        return series_data_to_dataset(self._get_series_data(), self._variable_metadata)
+        series = self._get_series_data()
+        return series_data_to_dataset(
+            series,
+            self._variable_metadata,
+            reduction_areas_m2=get_reduction_areas_m2(self._ops, series),
+            area_weighting=self._ops.area_weighting,
+        )
 
 
 @dataclasses.dataclass
