@@ -1,0 +1,60 @@
+# Atmosphere-only 1980-2023, historical CO2, TC tracker output and histograms, for a model trained on the ERA5 store's own
+# conventions (ACE2.5-ERA5-6HR): only the 2026-03-19 ERA5 store, no PRMSL rescaling, no UFS fraction or extra stores.
+# Surface: CLIMATOLOGICAL sea surface temperature (build_era5_sst_climatology.py store first in the merge).
+aggregator:
+  log_histograms: true
+  log_zonal_mean_images: false
+checkpoint_path: /ckpt.tar
+data_writer:
+  files:
+  - format:
+      name: zarr
+    label: tc_band_6h
+    lat_extent:
+    - -60.0
+    - 60.0
+    lon_extent:
+    - 0.0
+    - 360.0
+    names:
+    - PRMSL
+    - UGRD10m
+    - VGRD10m
+    - air_temperature_3
+    save_reference: false
+  names:
+  - surface_temperature
+  - PRATEsfc
+  - TMP2m
+  - PRMSL
+  save_monthly_files: true
+  save_prediction_files: false
+experiment_dir: /results
+forward_steps_in_memory: 40
+loader:
+  dataset:
+    merge:
+    - data_path: /climate-default
+      file_pattern: 2026-12-25-era5-1deg-6h-climatological-sst-1980-2025.zarr
+      engine: zarr
+      subset:
+        start_time: '1980-01-01T00:00:00'
+        stop_time: '2025-12-31T18:00:00'
+    - data_path: /climate-default
+      file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
+      engine: zarr
+      subset:
+        start_time: '1980-01-01T00:00:00'
+        stop_time: '2025-12-31T18:00:00'
+  num_data_workers: 2
+  start_indices:
+    times:
+    - '1980-01-09T18:00:00'
+logging:
+  entity: ai2cm
+  log_to_file: true
+  log_to_screen: true
+  log_to_wandb: true
+  project: ace-samudra-coupled-cm4
+n_forward_steps: 63800
+seed: 1
