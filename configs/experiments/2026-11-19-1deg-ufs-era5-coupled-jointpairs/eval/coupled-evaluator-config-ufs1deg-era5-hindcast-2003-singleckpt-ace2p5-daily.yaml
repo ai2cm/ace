@@ -2,7 +2,7 @@
 experiment_dir: /results
 checkpoint_path: /ckpt.tar
 n_coupled_steps: 640
-coupled_steps_in_memory: 10
+coupled_steps_in_memory: 5
 loader:
   num_data_workers: 2
   dataset:
