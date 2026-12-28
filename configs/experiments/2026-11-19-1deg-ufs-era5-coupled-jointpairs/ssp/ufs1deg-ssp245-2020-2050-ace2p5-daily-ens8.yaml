@@ -1,7 +1,7 @@
 # 2020 start (2020-01-05T18), 8-member ensemble in one job (n_ensemble_per_ic), 11250 daily coupled steps (ends 2050-10-24): twin of ufs1deg-hist-ssp245-1993-2050-ace2p5-daily.yaml.
 experiment_dir: /results
 n_coupled_steps: 11250
-coupled_steps_in_memory: 50
+coupled_steps_in_memory: 5  # 8 members with a 50-step window ran out of GPU memory (80 GB)
 checkpoint_path: /ckpt.tar
 logging:
   log_to_screen: true
