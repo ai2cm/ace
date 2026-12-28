@@ -1,6 +1,6 @@
-# 2020 start (2020-01-05T18, 11289 daily coupled steps, same end date), seed 1: twin of ufs1deg-hist-ssp245-1993-2050-ace2p5-daily.yaml.
+# 2020 start (2020-01-05T18), 8-member ensemble in one job (n_ensemble_per_ic), 11250 daily coupled steps (ends 2050-10-24): twin of ufs1deg-hist-ssp245-1993-2050-ace2p5-daily.yaml.
 experiment_dir: /results
-n_coupled_steps: 11289
+n_coupled_steps: 11250
 coupled_steps_in_memory: 50
 checkpoint_path: /ckpt.tar
 logging:
@@ -73,4 +73,5 @@ data_writer:
     - specific_total_water_7
 aggregator:
   log_global_mean_time_series: true
+n_ensemble_per_ic: 8
 seed: 1
