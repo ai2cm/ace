@@ -1,6 +1,6 @@
 # Atmosphere-only SSP2-4.5 run with prescribed SST, 2015-01-20 .. 2050-12 (52400 6-hourly steps), for the ERA5-statistics
 # ACE2.5 atmosphere of paper 2 and for atmospheres lifted from its stage-2 coupled checkpoints (Troy 2026-12-28: does the
-# atmosphere alone respond correctly). ace-ssp245-ace2p5-era5ft.yaml with a shorter run and more saved radiation terms.
+# atmosphere alone respond correctly). ace-ssp245-ace2p5-era5ft.yaml with a shorter run.
 # Launch with ARM=ace2p5-era5stats EXTRA_DS=01M7B2PMF6F1YC9DQCRTZ07A69 JOB_SUFFIX=-<which atmosphere>.
 experiment_dir: /results
 n_forward_steps: 52400
