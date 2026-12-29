@@ -21,7 +21,7 @@ cd "$REPO_ROOT"
 launch() {  # job name, config file
   local JOB=$1 C=$2
   out=$(gantry run --name "$JOB" --task-name "$JOB" \
-    --description "1deg UFS + ERA5 historical + SSP2-4.5 coupled run 1993-2050 (${C}) of ${CKPT_DS}:${CKPT_FILE}" \
+    --description "${DESC:-1deg UFS + ERA5 historical + SSP2-4.5 coupled run 1993-2050} (${C}) of ${CKPT_DS}:${CKPT_FILE}" \
     --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
     --workspace ai2/ace --priority "$PRIORITY" --min-runtime "$MIN_RUNTIME" \
     $(for X in $CLUSTERS; do printf -- "--cluster %s " "$X"; done) \
