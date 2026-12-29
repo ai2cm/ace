@@ -123,15 +123,39 @@ lf = uu.land_fraction.astype("float32")
 of = (1.0 - lf - sif).astype("float32")
 if os.path.exists(FRAC6H):
     f6 = xr.open_zarr(FRAC6H)
+    print("6-hourly fractions store variables:", sorted(f6.data_vars), flush=True)
     for t in days[:6]:
         day = f6.sel(time=slice(t - pd.Timedelta(hours=18), t)).mean("time")
-        for v, mine in (("sea_ice_fraction", sif), ("ocean_fraction", of)):
+        for v, mine in (
+            ("sea_ice_fraction", sif),
+            ("ocean_fraction", of),
+            ("land_fraction", lf),
+        ):
             ref = day[v].values
             got = mine.sel(time=t).values if "time" in mine.dims else mine.values
+            d = np.abs(ref - got)
             print(
-                f"fractions check {str(t)[:10]} {v}: max |daily mean of the 6-hourly store - built| {np.nanmax(np.abs(ref - got)):.4f}",
+                f"fractions check {str(t)[:10]} {v}: max {np.nanmax(d):.4f} mean {np.nanmean(d):.5f} p99.9 {np.nanpercentile(d, 99.9):.4f} "
+                f"cells > 0.05: {int((d > 0.05).sum())} of {d.size}; global mean ref {np.nanmean(ref):.5f} built {np.nanmean(got):.5f}",
                 flush=True,
             )
+        # is the 6-hourly store's ice constant within the day and across a 5-day block? (it may hold the 5-day replay ice)
+        i6 = f6.sea_ice_fraction.sel(
+            time=slice(t - pd.Timedelta(days=5), t + pd.Timedelta(days=5))
+        )
+        step = (
+            np.abs(i6.diff("time"))
+            .max(
+                ("lat", "lon")
+                if "lat" in i6.dims
+                else [d_ for d_ in i6.dims if d_ != "time"]
+            )
+            .values
+        )
+        print(
+            f"   6-hourly store ice: max |change| between consecutive steps over +-5 d: {np.round(step, 3).tolist()}",
+            flush=True,
+        )
 if checks_only:
     sys.exit(0)
 
