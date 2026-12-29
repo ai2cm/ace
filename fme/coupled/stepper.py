@@ -273,6 +273,19 @@ class CoupledStepperConfig:
             ocean fraction to replace the ocean fraction variable specified in the
             atmosphere's OceanConfig. If the atmosphere uses the ocean fraction as
             an ML forcing, the generated ocean fraction is also passed as an input.
+        atmosphere_output_rename: Optional mapping from ocean forcing names to
+            atmosphere output names when the two components use different names
+            for the same quantity. Uses the same ``{target: source}`` convention
+            as ``CheckpointModelConfig.rename`` in downscaling, e.g.
+            ``eastward_surface_wind_stress: eastward_surface_stress`` couples the
+            ocean input to the atmosphere checkpoint output name.
+        atmosphere_output_scale: Optional factors applied to atmosphere outputs
+            when they are passed to the ocean as forcings, keyed by the ocean
+            forcing name (after any rename). Covers sign conventions that differ
+            between the components, e.g. ``eastward_surface_wind_stress: -1.0``
+            when the atmosphere's stress is the stress on the ocean and the
+            ocean was trained on the momentum flux out of the atmosphere. Keys
+            must be ocean forcings the atmosphere provides.
 
     """
 
@@ -280,8 +293,11 @@ class CoupledStepperConfig:
     atmosphere: ComponentConfig
     sst_name: str = "sst"
     ocean_fraction_prediction: CoupledOceanFractionConfig | None = None
+    atmosphere_output_rename: dict[str, str] | None = None
+    atmosphere_output_scale: dict[str, float] | None = None
 
     def __post_init__(self):
+        self._validate_atmosphere_output_rename()
         self._validate_component_configs()
 
         atmosphere_ocean_config = self.atmosphere.stepper.get_ocean()
@@ -299,9 +315,13 @@ class CoupledStepperConfig:
         ).to_pytimedelta()
 
         # calculate forcing sets
+        self._atmosphere_to_ocean_forcing_names = (
+            self._compute_atmosphere_to_ocean_forcing_names()
+        )
+        self._validate_atmosphere_output_scale()
         self._ocean_forcing_exogenous_names = list(
-            self.ocean.stepper.input_only_names.difference(
-                self.atmosphere.stepper.output_names
+            set(self.ocean.stepper.input_only_names).difference(
+                self._atmosphere_to_ocean_forcing_names
             )
         )
         unfiltered_atmosphere_forcing_names = list(
@@ -324,11 +344,6 @@ class CoupledStepperConfig:
         self._shared_forcing_exogenous_names = list(
             set(self._ocean_forcing_exogenous_names).intersection(
                 self._atmosphere_forcing_exogenous_names
-            )
-        )
-        self._atmosphere_to_ocean_forcing_names = list(
-            self.ocean.stepper.input_only_names.intersection(
-                self.atmosphere.stepper.output_names
             )
         )
         extra_forcings_names = [self.sst_name]
@@ -528,6 +543,60 @@ class CoupledStepperConfig:
         """Atmosphere forcing variables that are outputs of the ocean."""
         return self._ocean_to_atmosphere_forcing_names
 
+    def atmosphere_output_name_for_ocean_forcing(self, ocean_forcing_name: str) -> str:
+        """Atmosphere output tensor name used to force the given ocean input."""
+        if self.atmosphere_output_rename is None:
+            return ocean_forcing_name
+        return self.atmosphere_output_rename.get(ocean_forcing_name, ocean_forcing_name)
+
+    def _compute_atmosphere_to_ocean_forcing_names(self) -> list[str]:
+        return [
+            name
+            for name in self.ocean.stepper.input_only_names
+            if self.atmosphere_output_name_for_ocean_forcing(name)
+            in self.atmosphere.stepper.output_names
+        ]
+
+    def _validate_atmosphere_output_scale(self) -> None:
+        if self.atmosphere_output_scale is None:
+            return
+        for name, factor in self.atmosphere_output_scale.items():
+            if name not in self._atmosphere_to_ocean_forcing_names:
+                raise ValueError(
+                    f"atmosphere_output_scale key {name!r} is not an ocean forcing "
+                    "taken from the atmosphere (ocean input-only name that the "
+                    "atmosphere outputs, after atmosphere_output_rename); got "
+                    f"{self._atmosphere_to_ocean_forcing_names}"
+                )
+            if not np.isfinite(factor) or factor == 0:
+                raise ValueError(
+                    f"atmosphere_output_scale[{name!r}]={factor} must be a nonzero "
+                    "finite number"
+                )
+
+    def atmosphere_output_scale_for_ocean_forcing(
+        self, ocean_forcing_name: str
+    ) -> float:
+        """Factor applied to the atmosphere output forcing the given ocean input."""
+        if self.atmosphere_output_scale is None:
+            return 1.0
+        return float(self.atmosphere_output_scale.get(ocean_forcing_name, 1.0))
+
+    def _validate_atmosphere_output_rename(self) -> None:
+        if self.atmosphere_output_rename is None:
+            return
+        for ocean_name, atmos_name in self.atmosphere_output_rename.items():
+            if ocean_name not in self.ocean.stepper.input_only_names:
+                raise ValueError(
+                    f"atmosphere_output_rename key {ocean_name!r} is not an ocean "
+                    "input-only name."
+                )
+            if atmos_name not in self.atmosphere.stepper.output_names:
+                raise ValueError(
+                    f"atmosphere_output_rename[{ocean_name!r}]={atmos_name!r} is not "
+                    "an atmosphere output name."
+                )
+
     def _validate_component_configs(self):
         # validate atmosphere's OceanConfig
         atmosphere_ocean_config = self.atmosphere.stepper.get_ocean()
@@ -575,10 +644,8 @@ class CoupledStepperConfig:
 
         # all ocean inputs that are atmosphere outputs must be "next step"
         # forcings according to the ocean stepper config
-        atmosphere_to_ocean_forcing_names = list(
-            self.ocean.stepper.input_only_names.intersection(
-                self.atmosphere.stepper.output_names
-            )
+        atmosphere_to_ocean_forcing_names = (
+            self._compute_atmosphere_to_ocean_forcing_names()
         )
         missing_next_step_forcings = list(
             set(atmosphere_to_ocean_forcing_names).difference(
@@ -1225,8 +1292,13 @@ class CoupledStepper:
         # get time-averaged forcings from atmosphere
         forcings_from_atmosphere = {
             **{
-                k: atmos_gen[k].mean(time_dim, keepdim=True)
-                for k in self._atmosphere_to_ocean_forcing_names
+                ocean_name: self._config.atmosphere_output_scale_for_ocean_forcing(
+                    ocean_name
+                )
+                * atmos_gen[
+                    self._config.atmosphere_output_name_for_ocean_forcing(ocean_name)
+                ].mean(time_dim, keepdim=True)
+                for ocean_name in self._atmosphere_to_ocean_forcing_names
             },
             **{
                 k: atmos_forcings[k].mean(time_dim, keepdim=True)

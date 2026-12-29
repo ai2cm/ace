@@ -28,5 +28,5 @@ out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --dataset "${CKPT_DS}:${CKPT_FILE}:/ckpt.tar" \
   --gpus 1 --shared-memory 100GiB --budget ai2/atec-climate \
   --allow-dirty --system-python --install "pip install --no-deps ." \
-  -- python -I -m fme.ace.inference "${SCRIPT_PATH}/ace2p5-amip-${PERIOD}-ufs-sst-sstchannel.yaml" 2>&1) || true
+  -- python -I -m fme.ace.inference "${SCRIPT_PATH}/${CFG:-ace2p5-amip-${PERIOD}-ufs-sst-sstchannel.yaml}" 2>&1) || true
 echo "$out" | grep -qm1 "beaker.org/ex/" && echo "launched $JOB: $(echo "$out" | grep -om1 'https://beaker.org/ex/[A-Z0-9]*')" || { echo "FAILED $JOB: $(echo "$out" | tail -3)"; exit 1; }
