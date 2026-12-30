@@ -16,6 +16,6 @@ out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --weka climate-default:/climate-default \
   --dataset "01M6SM21BWEG1DJ2XNM4WVARAJ:/era5frac/2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr" \
   --budget ai2/atec-climate \
-  --allow-dirty --system-python --install "pip install --no-deps ." \
+  --allow-dirty --system-python --install "pip install --no-deps . && pip install dask" \
   -- python "${SCRIPT_PATH}/build_era5_daily_ufs_coupled_store.py" /climate-default ${CHECKS_ONLY:+--checks-only} 2>&1) || true
 echo "$out" | grep -qm1 "beaker.org/ex/" && echo "launched $JOB: $(echo "$out" | grep -om1 'https://beaker.org/ex/[A-Z0-9]*')" || { echo "FAILED $JOB: $(echo "$out" | tail -3)"; exit 1; }
