@@ -9,7 +9,7 @@ training_checkpoints/ema_ckpt_0003.tar, EMA weights). What changes relative to t
   - ocean data: the DAILY GLO12 1deg store on the UFS level grid with the cm4vars layout, stamps 18Z
     (2026-12-29-glo12-ocean-1deg-19level-1day-2022-2026-cm4vars.zarr); fractions for the atmosphere from GLO12 (the
     2026-12-08 store: 5-daily ice interpolated to 6 h, the same construction as the UFS fractions store); both on weka;
-  - train 2022-06-01..2024-12-31 (945 daily states), 2025 held out: validation on 2025 is logged only, and the inline
+  - train 2022-06-01..2024-12-31 (945 daily states, 905 window starts to 2024-11-21), 2025 held out: validation on 2025 (ocean starts to 2025-11-21) is logged only, and the inline
     rollouts that select the checkpoint (eight 350-day runs) stay inside the training period;
   - ocean normalization: GLO12 daily training-period statistics for the ocean state; the placeholder channels and the ten
     forcing fields the atmosphere supplies keep the daily UFS values the checkpoint was trained with (dataset in launch.sh);
@@ -38,8 +38,13 @@ OCEAN = "2026-12-29-glo12-ocean-1deg-19level-1day-2022-2026-cm4vars.zarr"
 FRAC = "2026-12-08-era5-1deg-6h-glo12-coupled-fractions-2022-2025.zarr"
 UFS_OCEAN = "2026-12-23-ufs-replay-ocean-1deg-19level-daily-1994-2023-cm4vars.zarr"
 UFS_FRAC = "2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr"
-TRAIN = ("2022-06-01T18:00:00", "2024-12-31T18:00:00")
+TRAIN = ("2022-06-01T18:00:00", "2024-11-21T18:00:00")
 VAL = ("2025-01-01T18:00:00", "2025-12-31T18:00:00")
+# A subset bounds the window START times; a 40-day window runs past stop_time when the store has later data. The daily
+# GLO12 store runs to 2026-12-27, so: training starts stop 40 days before 2025 (no window reaches the held-out year), and
+# the validation ocean starts stop 40 days before the ERA5 store's end (first submission: 365 ocean starts against 1297
+# atmosphere starts -> IndexError). The UFS configs never met this because the UFS ocean store ends inside the subset.
+VAL_OCEAN = ("2025-01-01T18:00:00", "2025-11-21T18:00:00")
 EPOCHS = 20
 N_INLINE = 350  # coupled 24-hour steps
 ZERO_WEIGHT = ["hfds_total_area", "tauuo", "tauvo", "wfo"]
@@ -52,15 +57,21 @@ INLINE_STARTS = [
     for t in pd.date_range("2022-06-03T18:00", periods=8, freq="80D")
 ]
 assert pd.Timestamp(INLINE_STARTS[-1]) + pd.Timedelta(days=N_INLINE) <= pd.Timestamp(
-    TRAIN[1]
+    "2024-12-31T18:00"
 )
+assert pd.Timestamp(TRAIN[1]) + pd.Timedelta(days=40) == pd.Timestamp(
+    "2024-12-31T18:00"
+)
+assert pd.Timestamp(VAL_OCEAN[1]) + pd.Timedelta(days=40) == pd.Timestamp(VAL[1])
 
 
-def retarget(node, subset):
+def retarget(node, subset, ocean_subset=None):
     """Point every dataset block at the GLO12 stores and set its time subset."""
     if isinstance(node, dict):
+        is_ocean = False
         if node.get("file_pattern") == UFS_OCEAN:
             node["file_pattern"] = OCEAN
+            is_ocean = True
         if node.get("file_pattern") == UFS_FRAC:
             node["file_pattern"] = FRAC
             node["data_path"] = "/climate-default"
@@ -68,12 +79,13 @@ def retarget(node, subset):
             if subset is None:
                 node.pop("subset", None)
             else:
-                node["subset"] = {"start_time": subset[0], "stop_time": subset[1]}
+                use = ocean_subset if (is_ocean and ocean_subset) else subset
+                node["subset"] = {"start_time": use[0], "stop_time": use[1]}
         for v in node.values():
-            retarget(v, subset)
+            retarget(v, subset, ocean_subset)
     elif isinstance(node, list):
         for v in node:
-            retarget(v, subset)
+            retarget(v, subset, ocean_subset)
 
 
 def build(uh: float) -> dict:
@@ -93,7 +105,7 @@ def build(uh: float) -> dict:
     cfg["train_loader"]["dataset"] = first
     (val,) = cfg["validation"]
     val["name"] = "val_2025"
-    retarget(val["loader"]["dataset"], VAL)
+    retarget(val["loader"]["dataset"], VAL, VAL_OCEAN)
     assert cfg["optimization"]["scheduler"]["kwargs"]["total_iters"] == 300
     cfg["stepper_training"]["ocean"]["loss"]["weights"] = {v: 0.0 for v in ZERO_WEIGHT}
     ohc = cfg["stepper"]["ocean"]["stepper"]["step"]["config"]["corrector"]["config"][

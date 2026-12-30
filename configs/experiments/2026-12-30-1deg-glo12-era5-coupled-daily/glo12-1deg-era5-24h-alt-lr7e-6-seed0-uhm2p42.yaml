@@ -68,7 +68,7 @@ train_loader:
       engine: zarr
       subset:
         start_time: '2022-06-01T18:00:00'
-        stop_time: '2024-12-31T18:00:00'
+        stop_time: '2024-11-21T18:00:00'
     atmosphere:
       merge:
       - data_path: /climate-default
@@ -76,7 +76,7 @@ train_loader:
         engine: zarr
         subset:
           start_time: '2022-06-01T18:00:00'
-          stop_time: '2024-12-31T18:00:00'
+          stop_time: '2024-11-21T18:00:00'
       - data_path: /climate-default
         file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
         engine: zarr
@@ -85,13 +85,13 @@ train_loader:
             PRMSL: 0.01
         subset:
           start_time: '2022-06-01T18:00:00'
-          stop_time: '2024-12-31T18:00:00'
+          stop_time: '2024-11-21T18:00:00'
       - data_path: /climate-default
         file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
         engine: zarr
         subset:
           start_time: '2022-06-01T18:00:00'
-          stop_time: '2024-12-31T18:00:00'
+          stop_time: '2024-11-21T18:00:00'
 validation:
 - name: val_2025
   evaluate_all_steps: false
@@ -107,7 +107,7 @@ validation:
         engine: zarr
         subset:
           start_time: '2025-01-01T18:00:00'
-          stop_time: '2025-12-31T18:00:00'
+          stop_time: '2025-11-21T18:00:00'
       atmosphere:
         merge:
         - data_path: /climate-default
