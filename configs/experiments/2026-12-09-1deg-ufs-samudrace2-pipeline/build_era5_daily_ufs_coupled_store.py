@@ -6,7 +6,7 @@ daily ERA5 stores stamp a day at its window END (00Z; snapshots at 00Z, means ov
 ocean store stamps the same window 6 h earlier (T18). So the ERA5 samples are relabelled by -6 h, nothing is
 re-averaged. Writes two NEW stores (refuses to touch an existing path; never writes into a source store):
 
-  <out>/2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr     (training / coupled runs, ~190 GB raw)
+  <out>/2026-12-31-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr     (training / coupled runs, ~190 GB raw)
       the 61 outputs + DSWRFtoa, HGTsfc, global_mean_co2 of the model, read from the 2026-08-13 daily store and the
       2026-07-24 daily store (PRMSL, stresses), time 1994-01-02T00..2023-10-11T00 relabelled -6 h;
       land_fraction from the UFS ocean store; sea_ice_fraction = ocean_sea_ice_fraction * sea_surface_fraction of the
@@ -64,6 +64,12 @@ for v in names:
         continue
     fields[v] = b[v] if v in b and v not in a else a[v]
     assert v in a or v in b, f"{v} in neither daily ERA5 store"
+# hybrid level coefficients (scalars, no time axis): the coupled trainer reads the atmosphere's vertical coordinate
+# from the data, and the dry-air correction fails without it (the 2026-12-30 main store was written without them)
+vcoord = sorted(v for v in a.data_vars if v.startswith(("ak_", "bk_")))
+assert len(vcoord) == 18, vcoord
+for v in vcoord:
+    fields[v] = a[v]
 era = xr.Dataset(fields)
 era = era.assign_coords(time=era.time.values - SHIFT)
 lat, lon = (
@@ -160,9 +166,12 @@ if checks_only:
     sys.exit(0)
 
 # ---- write ----
-main = f"{out}/2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
+main = f"{out}/2026-12-31-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
 forc = f"{out}/2026-12-30-era5-1deg-daily-ufs-sst-atmos-forcing-1994-2023.zarr"
-for p in (main, forc):
+main_only = (
+    "--main-only" in sys.argv
+)  # the forcing store needs no vertical coordinate and is kept as built
+for p in (main,) if main_only else (main, forc):
     assert not os.path.exists(p), f"{p} exists; not writing into an existing store"
 tdim = {"time": era.time}
 full = era.assign(
@@ -177,6 +186,9 @@ for v in full.data_vars:
 for v in full.variables:
     full[v].encoding = {}
 full.chunk({"time": 73}).to_zarr(main, mode="w", zarr_format=3)
+if main_only:
+    print("BUILD_OK", main, dict(full.sizes), flush=True)
+    sys.exit(0)
 sst = (uu.sst if float(uu.sst.isel(time=0).max()) > 200 else uu.sst + 273.15).astype(
     "float32"
 )

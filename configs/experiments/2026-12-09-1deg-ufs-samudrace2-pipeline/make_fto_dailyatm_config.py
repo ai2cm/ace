@@ -28,7 +28,7 @@ import yaml
 HERE = pathlib.Path(__file__).resolve().parent
 BASE = "ufs1deg-era5-samudrace2-fto-era5stats-daily"
 NAME = "ufs1deg-era5-samudrace2-fto-ace2p5daily-daily"
-STORE = "2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
+STORE = "2026-12-31-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"  # 12-30 store lacks ak/bk
 STEPPER = "inputs/ace2p5-era5-daily-rs1-stepper-config.yaml"
 STRESS = {
     "eastward_surface_wind_stress": "eastward_surface_stress",
