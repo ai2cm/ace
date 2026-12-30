@@ -1,4 +1,4 @@
-# coupled-evaluator-config-ufs1deg-era5-fullrecord-1994-singleckpt-ace2p5-daily.yaml with the CO2 input held at its 1994 annual mean (0.0003583387522665816); the free run is otherwise unchanged (Troy 2026-12-30: is the ocean warming forced?).
+# coupled-evaluator-config-ufs1deg-era5-fullrecord-1994-singleckpt-ace2p5-daily.yaml with the CO2 input held at its 1994 annual mean (358.3387522665816 ppmv; the model's input is carbon_dioxide in the extra store); the free run is otherwise unchanged (Troy 2026-12-30: is the ocean warming forced?).
 experiment_dir: /results
 checkpoint_path: /ckpt.tar
 n_coupled_steps: 10850
@@ -21,11 +21,12 @@ loader:
         overwrite:
           multiply_scalar:
             PRMSL: 0.01
-          constant:
-            global_mean_co2: 0.0003583387522665816
       - data_path: /climate-default
         file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
         engine: zarr
+        overwrite:
+          constant:
+            carbon_dioxide: 358.3387522665816
   start_indices:
     times:
     - '1994-01-05T18:00:00'
