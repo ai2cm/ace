@@ -6,14 +6,14 @@ daily ERA5 stores stamp a day at its window END (00Z; snapshots at 00Z, means ov
 ocean store stamps the same window 6 h earlier (T18). So the ERA5 samples are relabelled by -6 h, nothing is
 re-averaged. Writes two NEW stores (refuses to touch an existing path; never writes into a source store):
 
-  <out>/2026-12-29-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr     (training / coupled runs, ~190 GB raw)
+  <out>/2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr     (training / coupled runs, ~190 GB raw)
       the 61 outputs + DSWRFtoa, HGTsfc, global_mean_co2 of the model, read from the 2026-08-13 daily store and the
       2026-07-24 daily store (PRMSL, stresses), time 1994-01-02T00..2023-10-11T00 relabelled -6 h;
       land_fraction from the UFS ocean store; sea_ice_fraction = ocean_sea_ice_fraction * sea_surface_fraction of the
       daily UFS store at the same stamp (whole-cell fraction, 0 where there is no ocean);
       ocean_fraction = 1 - land_fraction - sea_ice_fraction (the coupled-atmosphere convention of the 6-hourly
       2026-11-05 fractions store; CHECK below compares against its daily mean).
-  <out>/2026-12-29-era5-1deg-daily-ufs-sst-atmos-forcing-1994-2023.zarr  (atmosphere-only constant run, ~20 GB raw)
+  <out>/2026-12-30-era5-1deg-daily-ufs-sst-atmos-forcing-1994-2023.zarr  (atmosphere-only constant run, ~20 GB raw)
       the 6 forcings above plus surface_temperature = replay sst (K) where sea_surface_fraction > 0, ERA5 skin
       temperature elsewhere: the ocean surface the coupled model hands this atmosphere.
 
@@ -160,8 +160,8 @@ if checks_only:
     sys.exit(0)
 
 # ---- write ----
-main = f"{out}/2026-12-29-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
-forc = f"{out}/2026-12-29-era5-1deg-daily-ufs-sst-atmos-forcing-1994-2023.zarr"
+main = f"{out}/2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
+forc = f"{out}/2026-12-30-era5-1deg-daily-ufs-sst-atmos-forcing-1994-2023.zarr"
 for p in (main, forc):
     assert not os.path.exists(p), f"{p} exists; not writing into an existing store"
 tdim = {"time": era.time}
@@ -170,6 +170,10 @@ full = era.assign(
     sea_ice_fraction=sif,
     ocean_fraction=of.broadcast_like(era.PRESsfc) if "time" not in of.dims else of,
 )
+# broadcast_like puts the static field's own dims first (lat, lon, time): the loaders need time first
+full = full.transpose("time", ...)
+for v in full.data_vars:
+    assert "time" not in full[v].dims or full[v].dims[0] == "time", (v, full[v].dims)
 for v in full.variables:
     full[v].encoding = {}
 full.chunk({"time": 73}).to_zarr(main, mode="w", zarr_format=3)
@@ -182,6 +186,9 @@ ts = xr.where((ssf > 0) & np.isfinite(sst), sst, era.surface_temperature).astype
 f = full[["DSWRFtoa", "HGTsfc", "global_mean_co2"] + fractions].assign(
     surface_temperature=ts
 )
+f = f.transpose("time", ...)
+for v in f.data_vars:
+    assert "time" not in f[v].dims or f[v].dims[0] == "time", (v, f[v].dims)
 for v in f.variables:
     f[v].encoding = {}
 f.chunk({"time": 73}).to_zarr(forc, mode="w", zarr_format=3)

@@ -35,7 +35,7 @@ inference:
         engine: zarr
       atmosphere:
         data_path: /climate-default
-        file_pattern: 2026-12-29-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
+        file_pattern: 2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
         engine: zarr
   aggregator:
     log_zonal_mean_images: false
@@ -62,7 +62,7 @@ train_loader:
           stop_time: '2001-12-31T18:00:00'
       atmosphere:
         data_path: /climate-default
-        file_pattern: 2026-12-29-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
+        file_pattern: 2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
         engine: zarr
         subset:
           start_time: '1994-01-05T18:00:00'
@@ -76,7 +76,7 @@ train_loader:
           stop_time: '2021-12-31T18:00:00'
       atmosphere:
         data_path: /climate-default
-        file_pattern: 2026-12-29-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
+        file_pattern: 2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
         engine: zarr
         subset:
           start_time: '2012-01-01T18:00:00'
@@ -99,7 +99,7 @@ validation:
           stop_time: '2023-10-10T18:00:00'
       atmosphere:
         data_path: /climate-default
-        file_pattern: 2026-12-29-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
+        file_pattern: 2026-12-30-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr
         engine: zarr
         subset:
           start_time: '2022-01-03T18:00:00'
