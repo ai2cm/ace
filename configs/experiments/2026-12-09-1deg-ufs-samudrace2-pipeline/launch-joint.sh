@@ -32,6 +32,9 @@ case "$VARIANT" in alt|alt-*|fta-*)   # alternating stage 2 (make_alt_config.py 
   DESC="SamudrACE2 weights, ALTERNATING stage 2"
   case "$VARIANT" in fta-*) DESC="SamudrACE2 weights, FTA stage 2 (ocean frozen)" ;; esac ;;
 esac
+RUN=(torchrun --nproc_per_node="${N_GPUS}" -m fme.coupled.train "${CFG}")
+# SNAPSHOTS=1: keep a copy of every latest checkpoint (run_with_snapshots.sh; set checkpoint_every_n_batches in the config)
+[ -n "${SNAPSHOTS:-}" ] && RUN=(bash "${SCRIPT_PATH}/run_with_snapshots.sh" "${N_GPUS}" "${CFG}")
 out=$(gantry run --name "$JOB" --task-name "$JOB" \
   --description "1deg UFS + ERA5 coupled FT, ${DESC}, atmosphere ${ATMOS_DS}:${ATMOS_CKPT}, ocean ${OCEAN_DS}:${OCEAN_CKPT}" \
   --beaker-image "$(cat "$REPO_ROOT/latest_deps_only_image.txt")" \
@@ -51,5 +54,5 @@ out=$(gantry run --name "$JOB" --task-name "$JOB" \
   ${EXISTING_RESULTS_DS:+--dataset "${EXISTING_RESULTS_DS}:/existing-results"} \
   --gpus "$N_GPUS" --shared-memory 840GiB --budget ai2/atec-climate \
   --allow-dirty --system-python --install "pip install --no-deps ." \
-  -- torchrun --nproc_per_node="${N_GPUS}" -m fme.coupled.train "${CFG}" 2>&1) || true
+  -- "${RUN[@]}" 2>&1) || true
 echo "$out" | grep -qm1 "beaker.org/ex/" && echo "launched $JOB: $(echo "$out" | grep -om1 'https://beaker.org/ex/[A-Z0-9]*')" || { echo "FAILED $JOB: $(echo "$out" | tail -3)"; exit 1; }
