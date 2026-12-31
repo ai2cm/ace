@@ -10,7 +10,7 @@ Single coupled checkpoint at /ckpt.tar (it carries the GLO12 masks and its train
 - hindcast-calib-2023-2024: 18 in-sample starts Jan 2023 .. Jun 2024 x 4 members, 180 steps (drift by lead).
 - s2s-n<K>-hindcast-<Y>: the sub-seasonal design of the UFS paper suite (monthly starts, 50 one-day steps, daily
   atmosphere prediction + target files for the MJO and weekly land scores, seed K): n1..n8 for held-out 2025
-  (Jan-Nov starts; the ERA5 stores end 2025-12-31) and n1 for the in-sample years 2023 and 2024 (drift by lead).
+  (Jan-Nov starts; the ERA5 stores end 2025-12-31) and n1..n8 for the in-sample years 2023 and 2024 (drift by lead).
 """
 
 import copy
@@ -148,7 +148,7 @@ S2S_ATMOS = ["ULWRFtoa", "PRESsfc", "TMP2m", "PRATEsfc"] + [
     f"eastward_wind_{k}" for k in range(8)
 ]
 S2S = {}
-for year, seeds in ((2023, [1]), (2024, [1]), (2025, range(1, 9))):
+for year, seeds in ((2023, range(1, 9)), (2024, range(1, 9)), (2025, range(1, 9))):
     starts = [first_stamp(f"{year}-{m:02d}-01") for m in range(1, 13)]
     starts = [
         t for t in starts if pd.Timestamp(t) + pd.Timedelta(days=50) <= STAMPS[-1]
