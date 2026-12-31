@@ -31,6 +31,8 @@ forcing_loader:
       data_path: /histssp/ocean
       file_pattern: ocean_forcing_hist_ssp245_1993_2050.zarr
       engine: zarr
+      subset:
+        start_time: '1994-01-01T18:00:00'
 data_writer:
   ocean:
     save_prediction_files: false

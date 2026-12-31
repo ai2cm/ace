@@ -21,6 +21,10 @@ cfg["initial_condition"]["atmosphere"]["path"] = (
     "/climate-default/2026-12-31-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
 )
 cfg["initial_condition"]["start_indices"]["times"] = [START]
+# the two forcing stores must start at the same time: the daily atmosphere forcing starts 1994-01-01T18
+cfg["forcing_loader"]["ocean"]["dataset"]["subset"] = {
+    "start_time": "1994-01-01T18:00:00"
+}
 n = (pd.Timestamp(LAST) - pd.Timestamp(START)).days - 2
 cfg["n_coupled_steps"] = n - n % cfg["coupled_steps_in_memory"]
 RENAME = {
