@@ -33,12 +33,17 @@ ice = np.nan_to_num(ds["ocean_sea_ice_fraction"].values, nan=1.0) > 0
 LAT, LON = np.meshgrid(ds[lat].values, ds[lon].values, indexing="ij")
 box = (np.abs(LAT) <= 5) & (LON >= 190) & (LON <= 240)
 MEMBERS = [(0, 1), (1, 1), (2, 1), (0, -1), (1, -1), (2, -1)]
+# largest perturbation allowed in a cell (a few coastal and ice-edge cells of the reanalyses differ by far more)
+CLIP = {"thetao": 3.0, "so": 1.0, "uo": 0.5, "vo": 0.5, "zos": 0.3}
+W = np.cos(np.deg2rad(LAT))
 for n, (m, sign) in enumerate(MEMBERS, 1):
     out = ds.copy(deep=True)
     for v in V3:
         for k in range(19):
             p = sign * pert[v].isel(member=m, layer=k).values
-            p = np.where(np.isfinite(p) & ~ice, p, 0.0).astype("float32")
+            p = np.clip(
+                np.where(np.isfinite(p) & ~ice, p, 0.0), -CLIP[v], CLIP[v]
+            ).astype("float32")
             new = out[f"{v}_{k}"].values + p
             if v == "so":
                 new = np.where(np.isfinite(new), np.maximum(new, 0.0), new)
@@ -50,7 +55,18 @@ for n, (m, sign) in enumerate(MEMBERS, 1):
                     flush=True,
                 )
     p = sign * pert["zos"].isel(member=m).values
-    p = np.where(np.isfinite(p) & ~ice, p, 0.0).astype("float32")
+    # the reanalyses differ in their global-mean sea level and its trend; the model's sea level has no global mean
+    ok = np.isfinite(p)
+    p = p - (np.where(ok, p, 0.0) * W).sum((1, 2), keepdims=True) / (ok * W).sum(
+        (1, 2), keepdims=True
+    )
+    p = np.clip(np.where(ok & ~ice, p, 0.0), -CLIP["zos"], CLIP["zos"]).astype(
+        "float32"
+    )
+    print(
+        f"member {n} zos: rms perturbation Nino3.4 {np.sqrt((p[:, box] ** 2).mean()):.3f} m",
+        flush=True,
+    )
     out["zos"] = (out["zos"].dims, (out["zos"].values + p).astype(out["zos"].dtype))
     if "sst" in out:
         d = out["thetao_0"].values - ds["thetao_0"].values
