@@ -1,0 +1,67 @@
+# Seasonal hindcast 2005 of the 24-hour model from PERTURBED ocean initial conditions, member p4 (pertic/make_perturbed_ocean_ic.py):
+# coupled inference, 12 starts, 400 one-day coupled steps, noise seed 104, daily SST saved. Generated inline 2026-12-31.
+aggregator:
+  log_global_mean_time_series: false
+checkpoint_path: /ckpt.tar
+coupled_steps_in_memory: 5
+data_writer:
+  ocean:
+    save_prediction_files: true
+    save_monthly_files: false
+    names:
+    - sst
+  atmosphere:
+    save_prediction_files: false
+    save_monthly_files: false
+experiment_dir: /results
+forcing_loader:
+  atmosphere:
+    dataset:
+      merge:
+      - data_path: /era5frac
+        engine: zarr
+        file_pattern: 2026-11-05-era5-1deg-6h-ufs-coupled-fractions-1994-2023.zarr
+      - data_path: /climate-default
+        engine: zarr
+        file_pattern: 2026-03-19-era5-1deg-8layer-1940-2025.zarr
+        overwrite:
+          multiply_scalar:
+            PRMSL: 0.01
+      - data_path: /climate-default
+        engine: zarr
+        file_pattern: 2026-11-17-era5-1deg-ace2p5-extra-1940-2025.zarr
+  num_data_workers: 2
+  ocean:
+    dataset:
+      data_path: /climate-default
+      engine: zarr
+      file_pattern: 2026-12-23-ufs-replay-ocean-1deg-19level-daily-1994-2023-cm4vars.zarr
+initial_condition:
+  atmosphere:
+    engine: zarr
+    path: /climate-default/2026-03-19-era5-1deg-8layer-1940-2025.zarr
+  ocean:
+    path: /ic/ic_p4.nc
+    engine: netcdf4
+  start_indices:
+    times:
+    - '2005-01-02T18:00:00'
+    - '2005-02-01T18:00:00'
+    - '2005-03-03T18:00:00'
+    - '2005-04-02T18:00:00'
+    - '2005-05-02T18:00:00'
+    - '2005-06-01T18:00:00'
+    - '2005-07-01T18:00:00'
+    - '2005-08-05T18:00:00'
+    - '2005-09-04T18:00:00'
+    - '2005-10-04T18:00:00'
+    - '2005-11-03T18:00:00'
+    - '2005-12-03T18:00:00'
+logging:
+  entity: ai2cm
+  log_to_file: true
+  log_to_screen: true
+  log_to_wandb: true
+  project: ace-samudra-coupled-cm4
+n_coupled_steps: 400
+seed: 104
