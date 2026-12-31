@@ -3,7 +3,9 @@
 
 ufs1deg-hist-ssp245-1993-2050-ace2p5-daily.yaml with: the atmosphere initial condition from the daily coupled store
 (which starts in 1994, so the run starts 1994-01-05T18), the step count to the end of 2050, and this atmosphere's
-stress names. The atmosphere forcing mounted at the same path must be the daily store of make_daily_atmos_forcing.py.
+stress names. The atmosphere forcing mounted at the same path must be the daily store of make_daily_atmos_forcing.py,
+and the ocean forcing the daily ocean forcing store cut to start at the same stamp (1994-01-01T18): inference data
+cannot be subset in the config.
 
     python make_dailyatm_ssp_config.py
 """
@@ -15,16 +17,15 @@ import yaml
 
 HERE = pathlib.Path(__file__).resolve().parent
 BASE = "ufs1deg-hist-ssp245-1993-2050-ace2p5-daily"
-START, LAST = "1994-01-05T18:00:00", "2050-12-30T18:00:00"
+START, LAST = (
+    "1994-01-05T18:00:00",
+    "2050-12-07T18:00:00",
+)  # last stamp of the ocean forcing
 cfg = yaml.safe_load((HERE / f"{BASE}.yaml").read_text())
 cfg["initial_condition"]["atmosphere"]["path"] = (
     "/climate-default/2026-12-31-era5-1deg-8layer-daily-ufs-coupled-1994-2023.zarr"
 )
 cfg["initial_condition"]["start_indices"]["times"] = [START]
-# the two forcing stores must start at the same time: the daily atmosphere forcing starts 1994-01-01T18
-cfg["forcing_loader"]["ocean"]["dataset"]["subset"] = {
-    "start_time": "1994-01-01T18:00:00"
-}
 n = (pd.Timestamp(LAST) - pd.Timestamp(START)).days - 2
 cfg["n_coupled_steps"] = n - n % cfg["coupled_steps_in_memory"]
 RENAME = {
