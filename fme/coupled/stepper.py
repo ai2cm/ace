@@ -2,6 +2,7 @@ import contextlib
 import dataclasses
 import datetime
 import logging
+import os
 import pathlib
 import warnings
 from collections.abc import Generator, Iterable, Sequence
@@ -1184,9 +1185,24 @@ class CoupledStepper:
         }
         # rename the ocean surface temperature variable using the corresponding
         # name in the atmosphere
-        forcings_from_ocean[self._config.surface_temperature_name] = (
-            forcings_from_ocean.pop(self._config.sst_name)
-        )
+        sst = forcings_from_ocean.pop(self._config.sst_name)
+        # Inference-time test (paper diagnosis of day-to-day SST noise): give the
+        # atmosphere a prognostic ocean temperature (e.g. thetao_0, degC) plus an
+        # offset instead of the ocean's separate sst output.
+        sst_source = os.environ.get("FME_COUPLED_SST_FROM")
+        if sst_source:
+            offset = float(os.environ.get("FME_COUPLED_SST_OFFSET", "273.15"))
+            alt = ocean_ic[sst_source].expand(*sizes) + offset
+            valid = torch.isfinite(sst) & (sst > 100.0) & torch.isfinite(alt)
+            if not getattr(self, "_logged_sst_source", False):
+                logging.info(
+                    f"atmosphere SST taken from {sst_source} + {offset}; rms "
+                    f"difference from {self._config.sst_name} at the first use: "
+                    f"{float((alt - sst)[valid].square().mean().sqrt()):.4f} K"
+                )
+                self._logged_sst_source = True
+            sst = torch.where(valid, alt, sst)
+        forcings_from_ocean[self._config.surface_temperature_name] = sst
         # get the SST mask (0 if land, 1 if sea surface)
         forcings_from_ocean = self._forcings_from_ocean_with_ocean_fraction(
             forcings_from_ocean, forcing_data

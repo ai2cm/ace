@@ -30,6 +30,7 @@ launch() {  # job name, config file
     $(for X in $CLUSTERS; do printf -- "--cluster %s " "$X"; done) \
     --weka climate-default:/climate-default \
     --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+    $(for X in ${EXTRA_ENV:-}; do printf -- "--env %s " "$X"; done) \
     --env WANDB_USERNAME="$BEAKER_USERNAME" --env WANDB_NAME="$JOB" \
     --env WANDB_JOB_TYPE=inference --env WANDB_RUN_GROUP=samudra-ufs1deg-era5-coupled-eval \
     --env-secret WANDB_API_KEY=wandb-api-key-ai2cm-sa \
